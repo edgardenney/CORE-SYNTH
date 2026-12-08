@@ -1,0 +1,59 @@
+# CORE//SYNTH Design Specification
+
+**Status:** proposal for review; research complete, architecture/user approval
+pending. Only the current prototype visuals are implemented.
+
+## Original design direction
+
+- An opaque, dark studio instrument with a graphite chassis and restrained
+  signal accents; matte surfaces carry dense information, raised depth is
+  reserved for controls.
+- Use one coherent lighting direction, crisp outlines and fixed panel gutters.
+  Avoid blur/glass surfaces, excessive glow and noisy skeuomorphism.
+- Use original geometry and iconography; do not reproduce the layout, knob
+  silhouette, marks, palette or artwork of a named commercial synth.
+- Every control gets stable anatomy: label, value, unit, range and host-friendly
+  interaction. Numeric readouts use tabular figures and remain readable at
+  normal Windows scaling.
+- Visual states use at least two cues (e.g. label plus color/shape). Keyboard
+  focus, reduced motion and keyboard/numeric entry are first-class.
+- Make the current 1160x720 presentation the initial density reference. Add
+  responsive resizing in a separate UI architecture milestone, not by stretching
+  this absolute-coordinate layout without tests.
+
+## Control families
+
+Interaction should be shared; appearance can vary by family:
+
+| Family | Typical parameters | Visual/interaction intent |
+|---|---|---|
+| Analog | waveform, pulse width, drift | Centered marker, tactile arc, bounded smooth drag |
+| Digital | FM index, ratio, phase | Precise ticks, typed values, explicit units |
+| Spectral | harmonic levels, morph | Harmonic bars/spectrum with numeric readout |
+| Wavetable | position, frame/morph | Position arc linked to frame display |
+| Modulation | route amount, source depth | Bipolar center and live range indicator |
+| Effects | time, feedback, wet, drive | Unit-aware controls grouped by effect |
+| Master/global | output, transpose, bend | High visibility, safe value ranges |
+
+## Interaction baseline proposal
+
+- Double-click resets to parameter default; typed numeric entry is available.
+- Host automation remains attached to the same stable parameter IDs and reports
+  user gestures to the host.
+- Right-click offers only actions that exist (reset, typed entry, copy/paste,
+  modulation assignment once implemented).
+- Do not add decorative controls or claim modulation where a destination is not
+  implemented.
+- Contrast values and Windows DPI behavior must be measured before calling the
+  design accessible or complete.
+
+## Pending UI decisions
+
+- Fixed-aspect scaled editor vs. responsive page layout; minimum dimensions.
+- Final color tokens, typography, focus treatment and reduced-motion behavior.
+- Five-engine lane navigation, harmonic editor and spectrum update policy.
+- Preset browser list/table, favorites, tags and current-preset modified state.
+- Modulation drag/drop and live-ring interaction.
+
+References: W3C WCAG 2.2 search result is in `RESEARCH.md`; it is guidance here,
+not a claim of standards compliance.
