@@ -1,0 +1,697 @@
+#include "PluginEditor.h"
+#include "FactoryPresets.h"
+
+namespace
+{
+const auto background = juce::Colour::fromRGB(12, 17, 24);
+const auto panel = juce::Colour::fromRGB(26, 34, 44);
+const auto border = juce::Colour::fromRGB(54, 68, 81);
+const auto muted = juce::Colour::fromRGB(151, 168, 183);
+const auto foreground = juce::Colour::fromRGB(229, 237, 241);
+const auto mint = juce::Colour::fromRGB(84, 220, 193);
+const auto blue = juce::Colour::fromRGB(107, 177, 235);
+const auto violet = juce::Colour::fromRGB(182, 161, 235);
+const auto amber = juce::Colour::fromRGB(235, 184, 116);
+
+// A fixed reference pitch makes the PolyBLEP shape reproducible; this is not a scope.
+constexpr float previewIncrement = 440.0f / 44100.0f;
+
+float previewPolyBlep(float phase)
+{
+    if (phase < previewIncrement)
+    {
+        const auto t = phase / previewIncrement;
+        return t + t - t * t - 1.0f;
+    }
+    if (phase > 1.0f - previewIncrement)
+    {
+        const auto t = (phase - 1.0f) / previewIncrement;
+        return t * t + t + t + 1.0f;
+    }
+    return 0.0f;
+}
+
+float previewSample(int engine, int type, float phase)
+{
+    const auto theta = juce::MathConstants<float>::twoPi * phase;
+    float analog = 0.0f;
+    switch (type)
+    {
+        case 0: analog = std::sin(theta); break;
+        case 1: analog = 2.0f * phase - 1.0f - previewPolyBlep(phase); break;
+        case 2:
+            analog = (phase < 0.5f ? 1.0f : -1.0f) + previewPolyBlep(phase)
+                   - previewPolyBlep(std::fmod(phase + 0.5f, 1.0f));
+            break;
+        default: analog = 2.0f * std::abs(2.0f * phase - 1.0f) - 1.0f; break;
+    }
+    switch (engine)
+    {
+        case 1: return 0.55f * std::sin(theta) + 0.28f * std::sin(2.0f * theta)
+                     + 0.17f * std::sin(3.0f * theta);
+        case 2: return 0.7f * analog + 0.3f * std::sin(theta * 5.0f + phase * 17.0f);
+        case 3: return std::sin(theta) * (1.0f - std::exp(-12.0f * phase))
+                     * (phase < 0.5f ? 1.0f : -0.35f);
+        default: return analog;
+    }
+}
+
+void drawPanel(juce::Graphics& g, juce::Rectangle<float> area, const juce::String& title,
+               const juce::String& detail, juce::Colour accent)
+{
+    g.setColour(juce::Colours::black.withAlpha(0.25f));
+    g.fillRoundedRectangle(area.translated(0.0f, 3.0f), 7.0f);
+    g.setGradientFill(juce::ColourGradient(panel.brighter(0.08f), area.getX(), area.getY(),
+                                            panel.darker(0.08f), area.getX(), area.getBottom(), false));
+    g.fillRoundedRectangle(area, 7.0f);
+    g.setColour(border);
+    g.drawRoundedRectangle(area.reduced(0.5f), 7.0f, 1.0f);
+    g.setColour(accent);
+    g.fillRoundedRectangle(area.getX() + 14.0f, area.getY() + 15.0f, 3.0f, 13.0f, 1.5f);
+    g.setFont(juce::Font(juce::FontOptions(12.0f, juce::Font::bold)));
+    g.setColour(foreground);
+    g.drawText(title, area.getX() + 24.0f, area.getY() + 11.0f,
+               area.getWidth() - 48.0f, 20.0f, juce::Justification::centredLeft);
+    g.setFont(juce::Font(juce::FontOptions(10.0f)));
+    g.setColour(muted);
+    g.drawText(detail, area.getX() + 18.0f, area.getY() + 33.0f,
+               area.getWidth() - 36.0f, 16.0f, juce::Justification::centredLeft);
+}
+
+void caption(juce::Graphics& g, const juce::String& s, int x, int y, int width)
+{
+    g.setColour(muted);
+    g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+    g.drawText(s, x, y, width, 15, juce::Justification::centredLeft);
+}
+}
+
+CORESynthAudioProcessorEditor::SynthLookAndFeel::SynthLookAndFeel()
+{
+    setColour(juce::PopupMenu::backgroundColourId, juce::Colour::fromRGB(27, 38, 49));
+    setColour(juce::PopupMenu::textColourId, foreground);
+    setColour(juce::PopupMenu::highlightedBackgroundColourId, juce::Colour::fromRGB(54, 83, 91));
+    setColour(juce::PopupMenu::highlightedTextColourId, juce::Colours::white);
+}
+
+void CORESynthAudioProcessorEditor::SynthLookAndFeel::drawRotarySlider(
+    juce::Graphics& g, int x, int y, int width, int height, float position,
+    float startAngle, float endAngle, juce::Slider& slider)
+{
+    const auto size = juce::jmin(static_cast<float>(width), static_cast<float>(height)) - 8.0f;
+    const auto cx = static_cast<float>(x) + static_cast<float>(width) * 0.5f;
+    const auto cy = static_cast<float>(y) + static_cast<float>(height) * 0.5f;
+    const auto radius = size * 0.5f;
+    const auto accent = slider.findColour(juce::Slider::rotarySliderFillColourId)
+                            .withMultipliedAlpha(slider.isEnabled() ? 1.0f : 0.35f);
+
+    juce::Path track;
+    track.addCentredArc(cx, cy, radius, radius, 0.0f, startAngle, endAngle, true);
+    g.setColour(juce::Colour::fromRGB(64, 77, 89));
+    g.strokePath(track, juce::PathStrokeType(3.0f, juce::PathStrokeType::curved,
+                                             juce::PathStrokeType::rounded));
+    juce::Path value;
+    value.addCentredArc(cx, cy, radius, radius, 0.0f, startAngle,
+                        startAngle + position * (endAngle - startAngle), true);
+    g.setColour(accent);
+    g.strokePath(value, juce::PathStrokeType(3.0f, juce::PathStrokeType::curved,
+                                             juce::PathStrokeType::rounded));
+
+    const auto dial = juce::Rectangle<float>(cx - radius + 6.0f, cy - radius + 6.0f,
+                                              (radius - 6.0f) * 2.0f, (radius - 6.0f) * 2.0f);
+    g.setGradientFill(juce::ColourGradient(juce::Colour::fromRGB(100, 114, 125), cx, dial.getY(),
+                                            juce::Colour::fromRGB(37, 46, 55), cx, dial.getBottom(), false));
+    g.fillEllipse(dial);
+    g.setColour(juce::Colour::fromRGB(17, 24, 31));
+    g.drawEllipse(dial, 1.0f);
+    g.setColour(juce::Colours::white.withAlpha(0.12f));
+    g.drawEllipse(dial.reduced(3.0f), 1.0f);
+    const auto angle = startAngle + position * (endAngle - startAngle);
+    juce::Path pointer;
+    pointer.addRoundedRectangle(-1.3f, -radius + 9.0f, 2.6f, radius * 0.35f, 1.3f);
+    g.setColour(foreground);
+    g.fillPath(pointer, juce::AffineTransform::rotation(angle).translated(cx, cy));
+}
+
+void CORESynthAudioProcessorEditor::SynthLookAndFeel::drawComboBox(
+    juce::Graphics& g, int width, int height, bool, int, int, int, int, juce::ComboBox& box)
+{
+    const auto area = juce::Rectangle<float>(0.5f, 0.5f, static_cast<float>(width) - 1.0f,
+                                              static_cast<float>(height) - 1.0f);
+    g.setColour(box.isEnabled() ? juce::Colour::fromRGB(15, 23, 31)
+                                : juce::Colour::fromRGB(25, 30, 36));
+    g.fillRoundedRectangle(area, 4.0f);
+    g.setColour(box.isEnabled() ? border.brighter(0.15f) : border.withAlpha(0.45f));
+    g.drawRoundedRectangle(area, 4.0f, 1.0f);
+    juce::Path arrow;
+    arrow.startNewSubPath(static_cast<float>(width - 19), static_cast<float>(height) * 0.43f);
+    arrow.lineTo(static_cast<float>(width - 15), static_cast<float>(height) * 0.58f);
+    arrow.lineTo(static_cast<float>(width - 11), static_cast<float>(height) * 0.43f);
+    g.setColour(box.isEnabled() ? mint : muted.withAlpha(0.35f));
+    g.strokePath(arrow, juce::PathStrokeType(1.5f));
+}
+
+juce::Font CORESynthAudioProcessorEditor::SynthLookAndFeel::getComboBoxFont(juce::ComboBox&)
+{
+    return juce::Font(juce::FontOptions(13.0f));
+}
+
+CORESynthAudioProcessorEditor::LogoButton::LogoButton()
+    : juce::Button("CORE//SYNTH")
+{
+    setComponentID("about");
+    setTooltip("Par CORE//SYNTH");
+    setMouseCursor(juce::MouseCursor::PointingHandCursor);
+}
+
+void CORESynthAudioProcessorEditor::LogoButton::paintButton(juce::Graphics& g,
+                                                            bool isMouseOver, bool isButtonDown)
+{
+    g.setFont(juce::Font(juce::FontOptions(25.0f, juce::Font::bold)));
+    g.setColour(isMouseOver || isButtonDown ? mint : foreground);
+    g.drawText(getButtonText(), getLocalBounds(), juce::Justification::centredLeft);
+}
+
+CORESynthAudioProcessorEditor::WaveDisplay::WaveDisplay(juce::ComboBox& engineChoice,
+                                                        juce::ComboBox& waveChoice)
+    : engine(engineChoice), waveform(waveChoice)
+{
+    engine.addListener(this);
+    waveform.addListener(this);
+    setInterceptsMouseClicks(false, false);
+    setName("Oscillator waveform model, 440 Hz at 44.1 kHz");
+}
+
+CORESynthAudioProcessorEditor::WaveDisplay::~WaveDisplay()
+{
+    engine.removeListener(this);
+    waveform.removeListener(this);
+}
+
+void CORESynthAudioProcessorEditor::WaveDisplay::comboBoxChanged(juce::ComboBox*)
+{
+    repaint();
+}
+
+void CORESynthAudioProcessorEditor::WaveDisplay::paint(juce::Graphics& g)
+{
+    const auto area = getLocalBounds().toFloat();
+    g.setColour(juce::Colour::fromRGB(11, 20, 27));
+    g.fillRoundedRectangle(area, 4.0f);
+    g.setColour(border.withAlpha(0.8f));
+    g.drawRoundedRectangle(area.reduced(0.5f), 4.0f, 1.0f);
+
+    const int engineIndex = juce::jlimit(0, 3, engine.getSelectedId() - 1);
+    const int typeIndex = juce::jlimit(0, 3, waveform.getSelectedId() - 1);
+    const juce::StringArray waveNames { "SINE", "SAW", "SQUARE", "TRIANGLE" };
+    juce::String title;
+    switch (engineIndex)
+    {
+        case 1: title = "HARMONIC / 3 PARTIALS"; break;
+        case 2: title = "EXPERIMENTAL / TEXTURE A / " + waveNames[typeIndex]; break;
+        case 3: title = "EXPERIMENTAL / TEXTURE B"; break;
+        default: title = "ANALOG / " + waveNames[typeIndex]; break;
+    }
+    g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+    g.setColour(mint.withAlpha(0.9f));
+    g.drawText(title, 8, 3, getWidth() - 16, 15, juce::Justification::centredLeft);
+
+    const auto plot = area.withTrimmedTop(21.0f).reduced(8.0f, 4.0f);
+    g.setColour(juce::Colour::fromRGB(41, 65, 72).withAlpha(0.65f));
+    for (int i = 0; i <= 4; ++i)
+    {
+        const auto x = plot.getX() + plot.getWidth() * static_cast<float>(i) / 4.0f;
+        g.drawVerticalLine(juce::roundToInt(x), plot.getY(), plot.getBottom());
+    }
+    for (int i = 0; i <= 2; ++i)
+    {
+        const auto y = plot.getY() + plot.getHeight() * static_cast<float>(i) / 2.0f;
+        g.drawHorizontalLine(juce::roundToInt(y), plot.getX(), plot.getRight());
+    }
+
+    juce::Path wave;
+    constexpr int points = 256;
+    for (int i = 0; i <= points; ++i)
+    {
+        const auto t = static_cast<float>(i) / static_cast<float>(points);
+        const auto phase = juce::jmin(t, 0.999999f);
+        const auto x = plot.getX() + t * plot.getWidth();
+        const auto y = plot.getCentreY() - previewSample(engineIndex, typeIndex, phase)
+                                            * plot.getHeight() * 0.46f;
+        if (i == 0) wave.startNewSubPath(x, y);
+        else wave.lineTo(x, y);
+    }
+    g.setColour(mint.withAlpha(0.13f));
+    g.strokePath(wave, juce::PathStrokeType(4.0f, juce::PathStrokeType::curved,
+                                            juce::PathStrokeType::rounded));
+    g.setColour(mint);
+    g.strokePath(wave, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved,
+                                            juce::PathStrokeType::rounded));
+}
+
+void CORESynthAudioProcessorEditor::addKnob(const juce::String& id, const juce::String& name,
+                                             juce::Rectangle<int> bounds, juce::Colour colour)
+{
+    auto* knob = knobs.add(new juce::Slider());
+    knob->setComponentID(id);
+    knob->setName(name);
+    knob->setTooltip(name);
+    knob->setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+    knob->setTextBoxStyle(juce::Slider::TextBoxBelow, false, bounds.getWidth(), 18);
+    knob->setColour(juce::Slider::rotarySliderFillColourId, colour);
+    knob->setColour(juce::Slider::textBoxTextColourId, foreground);
+    knob->setColour(juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
+    knob->setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+    knob->setBounds(bounds);
+    addAndMakeVisible(knob);
+
+    auto* label = labels.add(new juce::Label());
+    label->setComponentID(id + "_label");
+    label->setText(name, juce::dontSendNotification);
+    label->setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+    label->setColour(juce::Label::textColourId, muted);
+    label->setJustificationType(juce::Justification::centred);
+    label->setBounds(bounds.getX() - 27, bounds.getBottom(), bounds.getWidth() + 54, 17);
+    addAndMakeVisible(label);
+    attachments.push_back(std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
+        processor.getAPVTS(), id, *knob));
+}
+
+void CORESynthAudioProcessorEditor::addChoice(const juce::String& id, const juce::String& name,
+                                               const juce::StringArray& options,
+                                               juce::Rectangle<int> bounds)
+{
+    auto* choice = choices.add(new juce::ComboBox());
+    choice->setComponentID(id);
+    choice->setName(name);
+    choice->setTooltip(name);
+    choice->addItemList(options, 1);
+    choice->setColour(juce::ComboBox::textColourId, foreground);
+    choice->setBounds(bounds);
+    addAndMakeVisible(choice);
+    choiceAttachments.add(new juce::AudioProcessorValueTreeState::ComboBoxAttachment(
+        processor.getAPVTS(), id, *choice));
+}
+
+CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProcessor& p)
+    : AudioProcessorEditor(&p), processor(p)
+{
+    setLookAndFeel(&lookAndFeel);
+    setSize(1160, 720);
+
+    addAndMakeVisible(logo);
+    logo.setBounds(24, 12, 230, 38);
+    logo.onClick = [this]
+    {
+        juce::AlertWindow::showMessageBoxAsync(
+            juce::MessageBoxIconType::InfoIcon, "Par CORE//SYNTH",
+            juce::String::fromUTF8(
+                "CORE//SYNTH ir 16 balsu hibrīdsintezators ar četriem oscilatoriem, "
+                "diviem filtriem, modulāciju un iebūvētiem efektiem. Rūpnīcas "
+                "bibliotēkā ir 200 analogas, digitālas un hibrīdas skaņas.\n\n"
+                "Harmonic ir aditīvs dzinējs. Texture A un B ir eksperimentālas "
+                "viļņformas, nevis sample vai granular dzinēji.\n\n"
+                "Idejas autors un veidotājs: EDGARS DZENIS"),
+            juce::String::fromUTF8("Aizvērt"), this);
+    };
+
+    const auto& factoryPresets = coresynth::getFactoryPresets();
+    for (std::size_t i = 0; i < factoryPresets.size(); ++i)
+        presetChoice.addItem(factoryPresets[i].name, static_cast<int>(i + 1));
+    presetChoice.setComponentID("factory_preset");
+    presetChoice.setTooltip("Factory preset");
+    presetChoice.setColour(juce::ComboBox::textColourId, foreground);
+    presetChoice.onChange = [this]
+    {
+        const auto id = presetChoice.getSelectedId();
+        if (id > 0)
+            selectPreset(id - 1);
+    };
+    addAndMakeVisible(presetChoice);
+    presetChoice.setBounds(286, 15, 390, 30);
+
+    const juce::StringArray tabNames { "OSC", "MIX", "FX", "MATRIX", "GLOBAL", "PRESETS" };
+    for (int i = 0; i < tabNames.size(); ++i)
+    {
+        auto* tab = tabs.add(new juce::TextButton(tabNames[i]));
+        tab->setComponentID("tab_" + tabNames[i].toLowerCase());
+        tab->setColour(juce::TextButton::buttonColourId, panel);
+        tab->setColour(juce::TextButton::buttonOnColourId, juce::Colour::fromRGB(37, 76, 78));
+        tab->setColour(juce::TextButton::textColourOffId, muted);
+        tab->setColour(juce::TextButton::textColourOnId, mint);
+        tab->onClick = [this, i] { showPage(static_cast<Page>(i)); };
+        addAndMakeVisible(tab);
+    }
+
+    presetFamilyFilter.setComponentID("preset_family_filter");
+    presetFamilyFilter.addItem("All families", 1);
+    presetFamilyFilter.addItem("Analog", 2);
+    presetFamilyFilter.addItem("Digital", 3);
+    presetFamilyFilter.addItem("Hybrid", 4);
+    presetFamilyFilter.setSelectedId(1, juce::dontSendNotification);
+    presetFamilyFilter.setColour(juce::ComboBox::textColourId, foreground);
+    presetFamilyFilter.onChange = [this] { refreshPresetList(); };
+    addAndMakeVisible(presetFamilyFilter);
+
+    presetGenreFilter.setComponentID("preset_genre_filter");
+    presetGenreFilter.addItem("All genres", 1);
+    juce::StringArray genres;
+    for (const auto& preset : factoryPresets)
+        if (!genres.contains(preset.genre))
+            genres.add(preset.genre);
+    for (int i = 0; i < genres.size(); ++i)
+        presetGenreFilter.addItem(genres[i], i + 2);
+    presetGenreFilter.setSelectedId(1, juce::dontSendNotification);
+    presetGenreFilter.setColour(juce::ComboBox::textColourId, foreground);
+    presetGenreFilter.onChange = [this] { refreshPresetList(); };
+    addAndMakeVisible(presetGenreFilter);
+
+    presetSearch.setComponentID("preset_search");
+    presetSearch.setTextToShowWhenEmpty("Search 200 factory sounds...", muted);
+    presetSearch.setColour(juce::TextEditor::backgroundColourId, panel.darker(0.35f));
+    presetSearch.setColour(juce::TextEditor::textColourId, foreground);
+    presetSearch.setColour(juce::TextEditor::outlineColourId, border);
+    presetSearch.onTextChange = [this] { refreshPresetList(); };
+    addAndMakeVisible(presetSearch);
+
+    presetBrowser.setComponentID("preset_browser");
+    presetBrowser.setTooltip("Choose a factory sound");
+    presetBrowser.setColour(juce::ComboBox::textColourId, foreground);
+    presetBrowser.onChange = [this]
+    {
+        const auto id = presetBrowser.getSelectedId();
+        if (id > 0)
+            selectPreset(id - 1);
+    };
+    addAndMakeVisible(presetBrowser);
+
+    presetDescription.setComponentID("preset_description");
+    presetDescription.setColour(juce::Label::textColourId, foreground);
+    presetDescription.setFont(juce::Font(juce::FontOptions(16.0f)));
+    presetDescription.setJustificationType(juce::Justification::centred);
+    addAndMakeVisible(presetDescription);
+
+    for (int i = 0; i < 4; ++i)
+    {
+        const auto prefix = "osc" + juce::String(i + 1);
+        const int x = 20 + i * 282;
+        addChoice(prefix + "_engine", "Oscillator " + juce::String(i + 1) + " engine",
+                  { "Analog", "Harmonic", "Texture A (exp)", "Texture B (exp)" },
+                  { x + 18, 200, 145, 27 });
+        auto* engine = choices.getLast();
+        addChoice(prefix + "_type", "Analog and Texture A waveform",
+                  { "Sine", "Saw", "Square", "Triangle" }, { x + 18, 254, 145, 27 });
+        auto* waveform = choices.getLast();
+        engine->onChange = [engine, waveform]
+        {
+            waveform->setEnabled(engine->getSelectedId() == 1 || engine->getSelectedId() == 3);
+        };
+        engine->onChange();
+        auto* display = waveDisplays.add(new WaveDisplay(*engine, *waveform));
+        display->setComponentID(prefix + "_display");
+        display->setBounds(x + 18, 110, 238, 68);
+        addAndMakeVisible(display);
+        addKnob(prefix + "_level", "LEVEL", { x + 184, 184, 64, 49 }, mint);
+        addKnob(prefix + "_pan", "PAN", { x + 184, 244, 64, 45 }, blue);
+        addKnob(prefix + "_detune", "TUNE", { x + 184, 244, 64, 45 }, mint);
+    }
+
+    for (int i = 0; i < 2; ++i)
+    {
+        const auto n = juce::String(i + 1);
+        const int x = 38 + i * 187;
+        addChoice("filter" + n + "_type", "Filter " + n + " type",
+                  { "Low-pass", "Band-pass", "High-pass", "Bypass" },
+                  { x, 376, 166, 26 });
+        addKnob("cutoff" + n, "CUTOFF " + n, { x + 4, 410, 66, 68 }, blue);
+        addKnob("resonance" + n, "RES " + n, { x + 96, 410, 66, 68 }, blue);
+    }
+
+    const juce::StringArray envIds { "attack", "decay", "sustain", "release" };
+    const juce::StringArray envNames { "ATTACK", "DECAY", "SUSTAIN", "RELEASE" };
+    for (int i = 0; i < envIds.size(); ++i)
+        addKnob(envIds[i], envNames[i], { 439 + i * 78, 410, 64, 68 }, violet);
+
+    addKnob("lfo_rate", "LFO RATE", { 795, 410, 68, 68 }, amber);
+    addKnob("lfo_depth", "LFO DEPTH", { 898, 410, 68, 68 }, amber);
+    addKnob("master", "MASTER", { 1030, 410, 68, 68 }, mint);
+    addKnob("glide", "GLIDE", { 1030, 500, 68, 68 }, mint);
+    addKnob("transpose", "TRANSPOSE", { 850, 500, 68, 68 }, mint);
+    addKnob("bend_range", "BEND RANGE", { 940, 500, 68, 68 }, mint);
+
+    addKnob("fx_drive", "DRIVE", { 60, 410, 72, 68 }, amber);
+    addKnob("fx_drive_mix", "DRIVE MIX", { 160, 410, 72, 68 }, amber);
+    addKnob("fx_delay_time", "TIME", { 400, 410, 72, 68 }, blue);
+    addKnob("fx_delay_feedback", "FEEDBACK", { 500, 410, 72, 68 }, blue);
+    addKnob("fx_delay_mix", "DELAY MIX", { 600, 410, 72, 68 }, blue);
+    addKnob("fx_reverb_room", "ROOM", { 780, 410, 72, 68 }, violet);
+    addKnob("fx_reverb_damping", "DAMPING", { 880, 410, 72, 68 }, violet);
+    addKnob("fx_reverb_mix", "REVERB MIX", { 980, 410, 72, 68 }, violet);
+
+    const juce::StringArray matrixIds {
+        "mx_lfo_cutoff", "mx_lfo_pitch", "mx_lfo_pan",
+        "mx_env_cutoff", "mx_env_pitch", "mx_vel_cutoff", "mx_vel_level"
+    };
+    const juce::StringArray matrixNames {
+        "LFO > CUTOFF", "LFO > PITCH", "LFO > PAN",
+        "ENV > CUTOFF", "ENV > PITCH", "VEL > CUTOFF", "VEL > LEVEL"
+    };
+    for (int i = 0; i < matrixIds.size(); ++i)
+        addKnob(matrixIds[i], matrixNames[i], { 67 + i * 155, 574, 70, 70 },
+                i < 3 ? amber : (i < 5 ? violet : blue));
+
+    resized();
+    refreshPresetList();
+}
+
+CORESynthAudioProcessorEditor::~CORESynthAudioProcessorEditor()
+{
+    setLookAndFeel(nullptr);
+}
+
+void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
+{
+    g.setGradientFill(juce::ColourGradient(juce::Colour::fromRGB(23, 33, 43), 0.0f, 0.0f,
+                                            background, 0.0f, static_cast<float>(getHeight()), false));
+    g.fillAll();
+    g.setColour(muted);
+    g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+    g.drawText("POLYPHONIC INSTRUMENT", 830, 20, 306, 18, juce::Justification::centredRight);
+    g.setColour(border);
+    g.drawHorizontalLine(58, 20.0f, 1140.0f);
+    g.drawHorizontalLine(104, 20.0f, 1140.0f);
+
+    switch (currentPage)
+    {
+        case Page::oscillator:
+            for (int i = 0; i < 4; ++i)
+            {
+                const int x = 20 + i * 282;
+                drawPanel(g, { static_cast<float>(x), 112.0f, 272.0f, 262.0f },
+                          "OSCILLATOR  /  0" + juce::String(i + 1), {}, mint);
+                caption(g, "ENGINE", x + 16, 212, 116);
+                caption(g, "WAVEFORM", x + 140, 212, 116);
+            }
+            drawPanel(g, { 20.0f, 388.0f, 550.0f, 292.0f }, "FILTER 01", "SERIAL FILTER STAGE", blue);
+            drawPanel(g, { 590.0f, 388.0f, 550.0f, 292.0f }, "FILTER 02", "SERIAL FILTER STAGE", blue);
+            break;
+        case Page::mix:
+            for (int i = 0; i < 4; ++i)
+                drawPanel(g, { 20.0f + i * 282.0f, 142.0f, 272.0f, 470.0f },
+                          "CHANNEL  /  0" + juce::String(i + 1), "LEVEL  +  STEREO POSITION", mint);
+            break;
+        case Page::effects:
+            drawPanel(g, { 40.0f, 150.0f, 330.0f, 470.0f }, "SATURATION", "SOFT-CLIP DRIVE", amber);
+            drawPanel(g, { 415.0f, 150.0f, 330.0f, 470.0f }, "STEREO DELAY", "TIME  /  FEEDBACK  /  MIX", blue);
+            drawPanel(g, { 790.0f, 150.0f, 330.0f, 470.0f }, "REVERB", "ROOM  /  DAMPING  /  MIX", violet);
+            break;
+        case Page::matrix:
+            drawPanel(g, { 20.0f, 130.0f, 1120.0f, 180.0f }, "LOW FREQUENCY OSCILLATOR", "CYCLIC MODULATION SOURCE", amber);
+            drawPanel(g, { 20.0f, 330.0f, 1120.0f, 350.0f }, "MODULATION MATRIX",
+                      "SOURCE  >  DESTINATION  /  BIPOLAR AMOUNT", mint);
+            break;
+        case Page::global:
+            drawPanel(g, { 20.0f, 130.0f, 1120.0f, 230.0f }, "AMPLITUDE ENVELOPE", "ADSR", violet);
+            drawPanel(g, { 20.0f, 380.0f, 1120.0f, 280.0f }, "VOICE  /  TUNING  /  OUTPUT",
+                      "16-VOICE POLYPHONY", mint);
+            break;
+        case Page::presets:
+            drawPanel(g, { 40.0f, 130.0f, 1080.0f, 530.0f }, "FACTORY LIBRARY",
+                      "200 ORIGINAL SOUNDS  /  FILTER BY FAMILY AND GENRE", mint);
+            caption(g, "SOUND FAMILY", 82, 195, 220);
+            caption(g, "GENRE", 368, 195, 220);
+            caption(g, "SEARCH", 654, 195, 370);
+            caption(g, "PRESET", 82, 286, 1000);
+            break;
+    }
+}
+
+void CORESynthAudioProcessorEditor::resized()
+{
+    const auto setKnob = [this](const juce::String& id, juce::Rectangle<int> bounds)
+    {
+        for (auto* knob : knobs)
+            if (knob->getComponentID() == id)
+                knob->setBounds(bounds);
+        for (auto* label : labels)
+            if (label->getComponentID() == id + "_label")
+                label->setBounds(bounds.getX() - 27, bounds.getBottom(),
+                                 bounds.getWidth() + 54, 17);
+    };
+    const auto setChoice = [this](const juce::String& id, juce::Rectangle<int> bounds)
+    {
+        for (auto* choice : choices)
+            if (choice->getComponentID() == id)
+                choice->setBounds(bounds);
+    };
+
+    for (int i = 0; i < tabs.size(); ++i)
+        tabs[i]->setBounds(20 + i * 187, 66, 175, 30);
+    presetChoice.setBounds(286, 15, 390, 30);
+    for (int i = 0; i < 4; ++i)
+    {
+        const auto prefix = "osc" + juce::String(i + 1);
+        const int x = 20 + i * 282;
+        setChoice(prefix + "_engine", { x + 16, 229, 116, 27 });
+        setChoice(prefix + "_type", { x + 140, 229, 116, 27 });
+        setKnob(prefix + "_detune", { x + 152, 260, 90, 90 });
+        setKnob(prefix + "_level", { x + 30, 260, 90, 90 });
+        setKnob(prefix + "_pan", { x + 152, 260, 90, 90 });
+        for (auto* display : waveDisplays)
+            if (display->getComponentID() == prefix + "_display")
+                display->setBounds(x + 16, 148, 240, 62);
+    }
+    for (int i = 0; i < 2; ++i)
+    {
+        const auto suffix = juce::String(i + 1);
+        const int x = 48 + i * 570;
+        setChoice("filter" + suffix + "_type", { x, 446, 450, 28 });
+        setKnob("cutoff" + suffix, { x + 70, 505, 90, 90 });
+        setKnob("resonance" + suffix, { x + 260, 505, 90, 90 });
+    }
+
+    const juce::StringArray envIds { "attack", "decay", "sustain", "release" };
+    for (int i = 0; i < envIds.size(); ++i)
+        setKnob(envIds[i], { 125 + i * 235, 220, 90, 90 });
+    setKnob("lfo_rate", { 438, 190, 90, 90 });
+    setKnob("lfo_depth", { 623, 190, 90, 90 });
+    setKnob("master", { 510, 480, 90, 90 });
+    setKnob("glide", { 180, 490, 90, 90 });
+    setKnob("transpose", { 420, 490, 90, 90 });
+    setKnob("bend_range", { 660, 490, 90, 90 });
+    setKnob("fx_drive", { 95, 310, 90, 90 });
+    setKnob("fx_drive_mix", { 225, 310, 90, 90 });
+    setKnob("fx_delay_time", { 445, 280, 90, 90 });
+    setKnob("fx_delay_feedback", { 545, 410, 90, 90 });
+    setKnob("fx_delay_mix", { 645, 280, 90, 90 });
+    setKnob("fx_reverb_room", { 820, 280, 90, 90 });
+    setKnob("fx_reverb_damping", { 920, 410, 90, 90 });
+    setKnob("fx_reverb_mix", { 1020, 280, 90, 90 });
+    const juce::StringArray matrixIds {
+        "mx_lfo_cutoff", "mx_lfo_pitch", "mx_lfo_pan",
+        "mx_env_cutoff", "mx_env_pitch", "mx_vel_cutoff", "mx_vel_level"
+    };
+    for (int i = 0; i < matrixIds.size(); ++i)
+        setKnob(matrixIds[i], { 52 + i * 155, 465, 82, 82 });
+
+    presetFamilyFilter.setBounds(82, 215, 250, 32);
+    presetGenreFilter.setBounds(368, 215, 250, 32);
+    presetSearch.setBounds(654, 215, 425, 32);
+    presetBrowser.setBounds(82, 310, 997, 44);
+    presetDescription.setBounds(105, 385, 950, 100);
+    showPage(currentPage);
+}
+
+bool CORESynthAudioProcessorEditor::isVisibleOnPage(const juce::String& id, Page page) const
+{
+    switch (page)
+    {
+        case Page::oscillator:
+            return (id.startsWith("osc") && !id.endsWith("_pan"))
+                || id.startsWith("filter") || id.startsWith("cutoff") || id.startsWith("resonance");
+        case Page::mix:
+            return id.endsWith("_level") || id.endsWith("_pan");
+        case Page::effects:
+            return id.startsWith("fx_");
+        case Page::matrix:
+            return id.startsWith("mx_") || id.startsWith("lfo_");
+        case Page::global:
+            return id == "attack" || id == "decay" || id == "sustain" || id == "release"
+                || id == "glide" || id == "transpose" || id == "bend_range" || id == "master";
+        case Page::presets:
+            return id.startsWith("preset_");
+    }
+    return false;
+}
+
+void CORESynthAudioProcessorEditor::showPage(Page page)
+{
+    currentPage = page;
+    for (auto* knob : knobs)
+        knob->setVisible(isVisibleOnPage(knob->getComponentID(), page));
+    for (auto* label : labels)
+    {
+        const auto id = label->getComponentID().upToFirstOccurrenceOf("_label", false, false);
+        label->setVisible(isVisibleOnPage(id, page));
+    }
+    for (auto* choice : choices)
+        choice->setVisible(isVisibleOnPage(choice->getComponentID(), page));
+    for (auto* display : waveDisplays)
+        display->setVisible(page == Page::oscillator);
+    presetFamilyFilter.setVisible(page == Page::presets);
+    presetGenreFilter.setVisible(page == Page::presets);
+    presetSearch.setVisible(page == Page::presets);
+    presetBrowser.setVisible(page == Page::presets);
+    presetDescription.setVisible(page == Page::presets);
+    for (int i = 0; i < tabs.size(); ++i)
+        tabs[i]->setToggleState(i == static_cast<int>(page), juce::dontSendNotification);
+    repaint();
+}
+
+void CORESynthAudioProcessorEditor::refreshPresetList()
+{
+    const auto& factoryPresets = coresynth::getFactoryPresets();
+    const auto selectedFamily = presetFamilyFilter.getSelectedId() - 2;
+    const auto selectedGenre = presetGenreFilter.getSelectedId() - 2;
+    const auto search = presetSearch.getText().trim().toLowerCase();
+    juce::StringArray genres;
+    for (const auto& preset : factoryPresets)
+        if (!genres.contains(preset.genre))
+            genres.add(preset.genre);
+    presetBrowser.clear(juce::dontSendNotification);
+    for (std::size_t i = 0; i < factoryPresets.size(); ++i)
+    {
+        const auto& preset = factoryPresets[i];
+        const auto family = static_cast<int>(preset.family);
+        const auto genreIndex = genres.indexOf(preset.genre);
+        if ((selectedFamily >= 0 && family != selectedFamily)
+            || (selectedGenre >= 0 && genreIndex != selectedGenre))
+            continue;
+        const auto searchable = juce::String(preset.name).toLowerCase() + " "
+                              + preset.genre + " " + coresynth::getSoundFamilyName(preset.family)
+                              + " " + coresynth::getPresetRoleName(preset.role);
+        if (search.isNotEmpty() && !searchable.toLowerCase().contains(search))
+            continue;
+        presetBrowser.addItem(preset.name, static_cast<int>(i + 1));
+    }
+    if (currentPreset >= 0 && presetBrowser.indexOfItemId(currentPreset + 1) >= 0)
+        presetBrowser.setSelectedId(currentPreset + 1, juce::dontSendNotification);
+}
+
+void CORESynthAudioProcessorEditor::selectPreset(int index)
+{
+    const auto& factoryPresets = coresynth::getFactoryPresets();
+    if (index < 0 || index >= static_cast<int>(factoryPresets.size()))
+        return;
+    currentPreset = index;
+    processor.loadFactoryPreset(index);
+    presetChoice.setSelectedId(index + 1, juce::dontSendNotification);
+    if (presetBrowser.indexOfItemId(index + 1) >= 0)
+        presetBrowser.setSelectedId(index + 1, juce::dontSendNotification);
+    const auto& preset = factoryPresets[static_cast<std::size_t>(index)];
+    presetDescription.setText(
+        juce::String(preset.name) + "  /  " + preset.genre + "  /  "
+        + coresynth::getSoundFamilyName(preset.family) + "  /  "
+        + coresynth::getPresetRoleName(preset.role),
+        juce::dontSendNotification);
+}

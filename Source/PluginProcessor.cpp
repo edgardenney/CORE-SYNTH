@@ -1,0 +1,557 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+#include "FactoryPresets.h"
+
+namespace
+{
+float parameterValue(juce::AudioProcessorValueTreeState& p, const char* id)
+{
+    return p.getRawParameterValue(id)->load();
+}
+
+float polyBlep(float phase, float increment)
+{
+    if (increment <= 0.0f)
+        return 0.0f;
+    if (phase < increment)
+    {
+        const auto t = phase / increment;
+        return t + t - t * t - 1.0f;
+    }
+    if (phase > 1.0f - increment)
+    {
+        const auto t = (phase - 1.0f) / increment;
+        return t * t + t + t + 1.0f;
+    }
+    return 0.0f;
+}
+
+juce::dsp::StateVariableTPTFilterType filterType(int type)
+{
+    switch (type)
+    {
+        case 1: return juce::dsp::StateVariableTPTFilterType::bandpass;
+        case 2: return juce::dsp::StateVariableTPTFilterType::highpass;
+        default: return juce::dsp::StateVariableTPTFilterType::lowpass;
+    }
+}
+}
+
+juce::AudioProcessorValueTreeState::ParameterLayout CORESynthAudioProcessor::createParameters()
+{
+    std::vector<std::unique_ptr<juce::RangedAudioParameter>> parameters;
+
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("master", "Master", 0.0f, 1.0f, 0.8f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("glide", "Glide", 0.0f, 1.0f, 0.02f));
+    parameters.push_back(std::make_unique<juce::AudioParameterInt>("transpose", "Transpose", -24, 24, 0));
+    parameters.push_back(std::make_unique<juce::AudioParameterInt>("bend_range", "Pitch Bend Range", 1, 24, 2));
+
+    for (int i = 1; i <= 4; ++i)
+    {
+        juce::String prefix = "osc" + juce::String(i);
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(prefix + "_level",
+            "OSC " + juce::String(i) + " Level", 0.0f, 1.0f, i == 1 ? 0.8f : 0.3f));
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(prefix + "_detune",
+            "OSC " + juce::String(i) + " Detune", -24.0f, 24.0f, 0.0f));
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(prefix + "_pan",
+            "OSC " + juce::String(i) + " Pan", -1.0f, 1.0f, 0.0f));
+        parameters.push_back(std::make_unique<juce::AudioParameterInt>(prefix + "_type",
+            "OSC " + juce::String(i) + " Type", 0, 3, 1));
+        parameters.push_back(std::make_unique<juce::AudioParameterInt>(prefix + "_engine",
+            "OSC " + juce::String(i) + " Engine", 0, 3, i == 1 ? 0 : 1));
+    }
+
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("cutoff1", "Filter 1 Cutoff", 30.0f, 20000.0f, 1600.0f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("resonance1", "Filter 1 Resonance", 0.1f, 18.0f, 1.0f));
+    parameters.push_back(std::make_unique<juce::AudioParameterInt>("filter1_type", "Filter 1 Type", 0, 3, 0));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("cutoff2", "Filter 2 Cutoff", 30.0f, 20000.0f, 10000.0f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("resonance2", "Filter 2 Resonance", 0.1f, 18.0f, 0.7f));
+    parameters.push_back(std::make_unique<juce::AudioParameterInt>("filter2_type", "Filter 2 Type", 0, 3, 0));
+
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("attack", "Attack", 0.001f, 5.0f, 0.02f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("decay", "Decay", 0.001f, 5.0f, 0.2f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("sustain", "Sustain", 0.0f, 1.0f, 0.75f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("release", "Release", 0.001f, 10.0f, 0.5f));
+
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("lfo_rate", "LFO Rate", 0.05f, 20.0f, 2.0f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("lfo_depth", "LFO Depth", 0.0f, 1.0f, 0.25f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("mx_lfo_cutoff", "LFO -> Cutoff", -1.0f, 1.0f, 0.2f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("mx_lfo_pitch", "LFO -> Pitch", -1.0f, 1.0f, 0.0f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("mx_lfo_pan", "LFO -> Pan", -1.0f, 1.0f, 0.0f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("mx_env_cutoff", "Envelope -> Cutoff", -1.0f, 1.0f, 0.35f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("mx_env_pitch", "Envelope -> Pitch", -1.0f, 1.0f, 0.0f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("mx_vel_cutoff", "Velocity -> Cutoff", -1.0f, 1.0f, 0.15f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("mx_vel_level", "Velocity -> Level", -1.0f, 1.0f, 0.5f));
+
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("fx_drive", "Drive", 0.0f, 1.0f, 0.0f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("fx_drive_mix", "Drive Mix", 0.0f, 1.0f, 0.0f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("fx_delay_time", "Delay Time", 20.0f, 1200.0f, 360.0f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("fx_delay_feedback", "Delay Feedback", 0.0f, 0.9f, 0.25f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("fx_delay_mix", "Delay Mix", 0.0f, 1.0f, 0.0f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("fx_reverb_room", "Reverb Room", 0.1f, 1.0f, 0.5f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("fx_reverb_damping", "Reverb Damping", 0.0f, 1.0f, 0.5f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("fx_reverb_mix", "Reverb Mix", 0.0f, 1.0f, 0.0f));
+
+    return { parameters.begin(), parameters.end() };
+}
+
+CORESynthAudioProcessor::CORESynthAudioProcessor()
+    : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+      apvts(*this, nullptr, "PARAMETERS", createParameters())
+{
+    for (int i = 0; i < 16; ++i)
+    {
+        auto* voice = new SynthVoice();
+        voice->parameters = &apvts;
+        synthesiser.addVoice(voice);
+    }
+    synthesiser.addSound(new SynthSound());
+    synthesiser.setCurrentPlaybackSampleRate(44100.0);
+}
+
+void CORESynthAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
+{
+    currentSampleRate = sampleRate;
+    synthesiser.setCurrentPlaybackSampleRate(sampleRate);
+    masterGain.reset(sampleRate, 0.02);
+    masterGain.setCurrentAndTargetValue(parameterValue(apvts, "master"));
+    for (auto& channel : delayBuffer)
+        channel.assign(static_cast<std::size_t>(std::ceil(sampleRate * 1.5)) + 1, 0.0f);
+    delayWriteIndex = 0;
+    reverb.prepare({ sampleRate, static_cast<juce::uint32>(samplesPerBlock), 2 });
+    reverb.reset();
+    juce::dsp::Reverb::Parameters reverbParameters;
+    reverbParameters.roomSize = parameterValue(apvts, "fx_reverb_room");
+    reverbParameters.damping = parameterValue(apvts, "fx_reverb_damping");
+    reverbParameters.wetLevel = parameterValue(apvts, "fx_reverb_mix");
+    reverbParameters.dryLevel = 1.0f;
+    reverb.setParameters(reverbParameters);
+    for (int i = 0; i < synthesiser.getNumVoices(); ++i)
+        if (auto* voice = dynamic_cast<SynthVoice*>(synthesiser.getVoice(i)))
+            voice->prepareToPlay(sampleRate);
+}
+
+bool CORESynthAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
+{
+    return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
+}
+
+void CORESynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+{
+    juce::ScopedNoDenormals noDenormals;
+    buffer.clear();
+    synthesiser.renderNextBlock(buffer, midi, 0, buffer.getNumSamples());
+
+    const auto drive = parameterValue(apvts, "fx_drive");
+    const auto driveMix = parameterValue(apvts, "fx_drive_mix");
+    const auto delayTime = parameterValue(apvts, "fx_delay_time");
+    const auto delayFeedback = parameterValue(apvts, "fx_delay_feedback");
+    const auto delayMix = parameterValue(apvts, "fx_delay_mix");
+    const auto reverbMix = parameterValue(apvts, "fx_reverb_mix");
+    juce::dsp::Reverb::Parameters reverbParameters;
+    reverbParameters.roomSize = parameterValue(apvts, "fx_reverb_room");
+    reverbParameters.damping = parameterValue(apvts, "fx_reverb_damping");
+    reverbParameters.wetLevel = reverbMix;
+    reverbParameters.dryLevel = 1.0f;
+    reverb.setParameters(reverbParameters);
+
+    const auto delayLength = juce::jlimit<std::size_t>(
+        1, delayBuffer[0].size() - 1,
+        static_cast<std::size_t>(std::round(delayTime * currentSampleRate / 1000.0)));
+    auto* left = buffer.getWritePointer(0);
+    auto* right = buffer.getWritePointer(1);
+    for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
+    {
+        float* channels[] { left, right };
+        for (int channel = 0; channel < 2; ++channel)
+        {
+            const auto dry = channels[channel][sample];
+            const auto delayedIndex = (delayWriteIndex + delayBuffer[channel].size() - delayLength)
+                                    % delayBuffer[channel].size();
+            const auto delayed = delayBuffer[channel][delayedIndex];
+            delayBuffer[channel][delayWriteIndex] = dry + delayed * delayFeedback;
+
+            auto value = dry + delayed * delayMix;
+            if (driveMix > 0.0f)
+            {
+                const auto driven = std::tanh(value * (1.0f + drive * 20.0f));
+                value += (driven - value) * driveMix;
+            }
+            channels[channel][sample] = value;
+        }
+        delayWriteIndex = (delayWriteIndex + 1) % delayBuffer[0].size();
+    }
+
+    if (reverbMix > 0.0f)
+    {
+        juce::dsp::AudioBlock<float> block(buffer);
+        juce::dsp::ProcessContextReplacing<float> context(block);
+        reverb.process(context);
+    }
+
+    masterGain.setTargetValue(parameterValue(apvts, "master"));
+    for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
+    {
+        const float gain = masterGain.getNextValue();
+        for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
+            buffer.getWritePointer(channel)[sample] *= gain;
+    }
+}
+
+void CORESynthAudioProcessor::loadFactoryPreset(int index)
+{
+    const auto& presets = coresynth::getFactoryPresets();
+    if (index < 0 || index >= static_cast<int>(presets.size()))
+        return;
+
+    const auto& preset = presets[static_cast<std::size_t>(index)];
+    const auto role = preset.role;
+    const auto family = preset.family;
+    const auto variation = static_cast<float>(preset.variation);
+    const auto set = [this](const juce::String& id, float value)
+    {
+        if (auto* parameter = apvts.getParameter(id))
+            parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
+    };
+
+    const int wave = static_cast<int>(preset.variation % 4u);
+    const float brightness = static_cast<float>((preset.variation * 7u) % 11u) / 10.0f;
+    const bool bass = role == coresynth::PresetRole::bass || role == coresynth::PresetRole::subBass;
+    const bool sustained = role == coresynth::PresetRole::pad || role == coresynth::PresetRole::texture;
+    const float detune = sustained || role == coresynth::PresetRole::chord
+                       ? 2.0f + brightness * 9.0f : brightness * 5.0f;
+    const float attack = sustained ? 0.12f + brightness * 1.4f
+                       : role == coresynth::PresetRole::effect ? 0.02f + brightness * 0.3f : 0.003f;
+    const float release = sustained ? 1.2f + brightness * 5.0f
+                        : role == coresynth::PresetRole::effect ? 0.8f + brightness * 3.0f
+                        : 0.18f + brightness;
+    const float cutoff = bass ? 180.0f + brightness * 950.0f
+                        : sustained ? 900.0f + brightness * 6500.0f
+                        : 700.0f + brightness * 8500.0f;
+    const float effectAmount = sustained || role == coresynth::PresetRole::effect
+                             ? 0.35f + brightness * 0.35f : brightness * 0.28f;
+
+    for (int i = 0; i < 4; ++i)
+    {
+        const auto prefix = "osc" + juce::String(i + 1);
+        const auto variationIndex = preset.variation + static_cast<unsigned int>(i);
+        const bool active = i == 0 || variationIndex % 3u != 0u;
+        const int digitalEngine = 1 + static_cast<int>(variationIndex % 3u);
+        const int engine = family == coresynth::SoundFamily::analog ? 0
+                         : family == coresynth::SoundFamily::digital ? digitalEngine
+                         : (i % 2 == 0 ? 0 : digitalEngine);
+        const float levels[] { 0.82f, 0.42f, 0.27f, 0.20f };
+        const float pans[] { -0.18f, 0.2f, -0.42f, 0.42f };
+        set(prefix + "_engine", static_cast<float>(engine));
+        set(prefix + "_type", static_cast<float>((wave + i) % 4));
+        set(prefix + "_level", active ? levels[i] * (0.75f + brightness * 0.35f) : 0.0f);
+        set(prefix + "_detune", (i == 0 ? 0.0f : (i % 2 == 0 ? detune : -detune))
+                               + (variation - 4.5f) * 0.12f);
+        set(prefix + "_pan", pans[i] * (0.4f + brightness * 0.5f));
+    }
+
+    set("filter1_type", bass ? 0.0f : static_cast<float>(preset.variation % 3u));
+    set("filter2_type", preset.variation % 4u == 0u ? 3.0f : 0.0f);
+    set("cutoff1", cutoff);
+    set("resonance1", 0.6f + brightness * 5.0f);
+    set("cutoff2", 5000.0f + brightness * 12000.0f);
+    set("resonance2", 0.5f + brightness * 2.0f);
+    set("attack", attack);
+    set("decay", sustained ? 0.8f + brightness * 2.0f : 0.1f + brightness * 0.8f);
+    set("sustain", role == coresynth::PresetRole::pluck || role == coresynth::PresetRole::effect
+                 ? 0.12f + brightness * 0.3f : 0.55f + brightness * 0.4f);
+    set("release", release);
+    set("lfo_rate", 0.15f + brightness * 7.0f);
+    set("lfo_depth", role == coresynth::PresetRole::sequence || role == coresynth::PresetRole::effect
+                   ? 0.25f + brightness * 0.45f : brightness * 0.35f);
+    set("mx_lfo_cutoff", bass ? 0.1f + brightness * 0.35f : 0.15f + brightness * 0.6f);
+    set("mx_lfo_pitch", role == coresynth::PresetRole::effect ? 0.15f + brightness * 0.25f : 0.0f);
+    set("mx_lfo_pan", sustained ? 0.2f + brightness * 0.5f : 0.0f);
+    set("mx_env_cutoff", bass ? 0.2f + brightness * 0.5f : 0.1f + brightness * 0.4f);
+    set("mx_env_pitch", role == coresynth::PresetRole::effect ? 0.1f + brightness * 0.2f : 0.0f);
+    set("mx_vel_cutoff", 0.1f + brightness * 0.5f);
+    set("mx_vel_level", 0.25f + brightness * 0.5f);
+    set("glide", role == coresynth::PresetRole::bass || role == coresynth::PresetRole::lead
+               ? brightness * 0.18f : 0.0f);
+    set("transpose", role == coresynth::PresetRole::subBass ? -12.0f : 0.0f);
+    set("bend_range", role == coresynth::PresetRole::lead ? 12.0f : 2.0f);
+    set("master", 0.72f);
+    set("fx_drive", bass ? 0.25f + brightness * 0.4f : brightness * 0.45f);
+    set("fx_drive_mix", bass ? 0.2f + brightness * 0.35f : brightness * 0.2f);
+    set("fx_delay_time", role == coresynth::PresetRole::sequence
+                       ? 220.0f + brightness * 500.0f : 300.0f + brightness * 500.0f);
+    set("fx_delay_feedback", 0.12f + brightness * 0.45f);
+    set("fx_delay_mix", effectAmount * (bass ? 0.35f : 0.8f));
+    set("fx_reverb_room", 0.25f + brightness * 0.65f);
+    set("fx_reverb_damping", 0.25f + brightness * 0.6f);
+    set("fx_reverb_mix", effectAmount * (bass ? 0.25f : 0.75f));
+}
+
+juce::AudioProcessorEditor* CORESynthAudioProcessor::createEditor()
+{
+    return new CORESynthAudioProcessorEditor(*this);
+}
+
+void CORESynthAudioProcessor::getStateInformation(juce::MemoryBlock& destination)
+{
+    auto state = apvts.copyState();
+    std::unique_ptr<juce::XmlElement> xml(state.createXml());
+    copyXmlToBinary(*xml, destination);
+}
+
+void CORESynthAudioProcessor::setStateInformation(const void* data, int size)
+{
+    std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, size));
+    if (xml != nullptr && xml->hasTagName(apvts.state.getType()))
+        apvts.replaceState(juce::ValueTree::fromXml(*xml));
+}
+
+float SynthVoice::oscValue(int index, float baseFrequency, const OscillatorSettings& settings)
+{
+    const float frequency = baseFrequency * settings.detune;
+    const float phaseIncrement = juce::jlimit(0.0f, 0.5f, frequency / static_cast<float>(sampleRate));
+    oscPhase[index] += phaseIncrement;
+    if (oscPhase[index] >= 1.0f)
+        oscPhase[index] -= 1.0f;
+
+    float analogValue = 0.0f;
+    switch (settings.type)
+    {
+        case 0: analogValue = std::sin(juce::MathConstants<float>::twoPi * oscPhase[index]); break;
+        case 1: analogValue = 2.0f * oscPhase[index] - 1.0f
+                            - polyBlep(oscPhase[index], phaseIncrement); break;
+        case 2:
+        {
+            const float secondEdge = std::fmod(oscPhase[index] + 0.5f, 1.0f);
+            analogValue = (oscPhase[index] < 0.5f ? 1.0f : -1.0f)
+                        + polyBlep(oscPhase[index], phaseIncrement)
+                        - polyBlep(secondEdge, phaseIncrement);
+            break;
+        }
+        default: analogValue = 2.0f * std::abs(2.0f * oscPhase[index] - 1.0f) - 1.0f;
+    }
+
+    const float theta = juce::MathConstants<float>::twoPi * oscPhase[index];
+    switch (settings.engine)
+    {
+        case 1:
+            return 0.55f * std::sin(theta)
+                 + (phaseIncrement * 2.0f < 0.5f ? 0.28f * std::sin(2.0f * theta) : 0.0f)
+                 + (phaseIncrement * 3.0f < 0.5f ? 0.17f * std::sin(3.0f * theta) : 0.0f);
+        case 2:
+            return 0.7f * analogValue + 0.3f * std::sin(theta * 5.0f + oscPhase[index] * 17.0f);
+        case 3:
+        {
+            const float grain = std::sin(theta) * (1.0f - std::exp(-12.0f * oscPhase[index]));
+            return grain * (oscPhase[index] < 0.5f ? 1.0f : -0.35f);
+        }
+        default:
+            return analogValue;
+    }
+}
+
+void SynthVoice::prepareToPlay(double newSampleRate)
+{
+    sampleRate = newSampleRate;
+    juce::dsp::ProcessSpec spec { newSampleRate, 2, 1 };
+    filter1.prepare(spec);
+    filter2.prepare(spec);
+}
+
+bool SynthVoice::canPlaySound(juce::SynthesiserSound* sound)
+{
+    return dynamic_cast<SynthSound*>(sound) != nullptr;
+}
+
+void SynthVoice::startNote(int midiNoteNumber, float velocity,
+                           juce::SynthesiserSound*, int pitchWheel)
+{
+    for (float& phase : oscPhase)
+        phase = 0.0f;
+    envelope = 0.0f;
+    noteVelocity = velocity;
+    lfoPhase = 0.0f;
+    envelopeStage = EnvelopeStage::attack;
+    const auto transpose = parameters != nullptr ? parameterValue(*parameters, "transpose") : 0.0f;
+    const auto targetFrequency = static_cast<float>(
+        juce::MidiMessage::getMidiNoteInHertz(midiNoteNumber + static_cast<int>(transpose)));
+    if (currentFrequency <= 0.0f || parameters == nullptr
+        || parameterValue(*parameters, "glide") <= 0.0f)
+        currentFrequency = targetFrequency;
+    filter1.reset();
+    filter2.reset();
+    pitchWheelMoved(pitchWheel);
+
+}
+
+void SynthVoice::stopNote(float, bool allowTailOff)
+{
+    if (allowTailOff && envelope > 0.0f)
+    {
+        releaseLevel = envelope;
+        envelopeStage = EnvelopeStage::release;
+    }
+    else
+    {
+        clearCurrentNote();
+        envelope = 0.0f;
+        envelopeStage = EnvelopeStage::idle;
+    }
+}
+
+void SynthVoice::pitchWheelMoved(int newPitchWheelValue)
+{
+    const auto range = parameters != nullptr ? parameterValue(*parameters, "bend_range") : 2.0f;
+    pitchWheelSemitones = range * static_cast<float>(newPitchWheelValue - 8192) / 8192.0f;
+}
+
+void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
+                                 int startSample, int numSamples)
+{
+    if (parameters == nullptr)
+        return;
+
+    if (!isVoiceActive())
+        return;
+
+    const auto transpose = parameterValue(*parameters, "transpose");
+    const float targetFrequency = static_cast<float>(juce::MidiMessage::getMidiNoteInHertz(
+        getCurrentlyPlayingNote() + static_cast<int>(transpose)));
+    const float lfoDepth = parameterValue(*parameters, "lfo_depth");
+    const float lfoRate = parameterValue(*parameters, "lfo_rate");
+    const float attack = parameterValue(*parameters, "attack");
+    const float decay = parameterValue(*parameters, "decay");
+    const float sustain = parameterValue(*parameters, "sustain");
+    const float release = parameterValue(*parameters, "release");
+    const float velLevel = parameterValue(*parameters, "mx_vel_level");
+    const float velocityLevel = velLevel >= 0.0f ? 1.0f - velLevel * (1.0f - noteVelocity)
+                                                  : 1.0f + velLevel * noteVelocity;
+    const float velCutoff = parameterValue(*parameters, "mx_vel_cutoff");
+    const float lfoCutoff = parameterValue(*parameters, "mx_lfo_cutoff");
+    const float lfoPitch = parameterValue(*parameters, "mx_lfo_pitch");
+    const float lfoPan = parameterValue(*parameters, "mx_lfo_pan");
+    const float envCutoff = parameterValue(*parameters, "mx_env_cutoff");
+    const float envPitch = parameterValue(*parameters, "mx_env_pitch");
+    const float baseCutoff1 = parameterValue(*parameters, "cutoff1");
+    const float cutoff2 = juce::jlimit(1.0f, static_cast<float>(sampleRate * 0.49),
+                                       parameterValue(*parameters, "cutoff2"));
+    const int type1 = static_cast<int>(parameterValue(*parameters, "filter1_type"));
+    const int type2 = static_cast<int>(parameterValue(*parameters, "filter2_type"));
+    filter1.setType(filterType(type1));
+    filter2.setType(filterType(type2));
+    filter1.setResonance(parameterValue(*parameters, "resonance1"));
+    filter2.setResonance(parameterValue(*parameters, "resonance2"));
+    filter2.setCutoffFrequency(cutoff2);
+    static constexpr const char* levelIds[] { "osc1_level", "osc2_level", "osc3_level", "osc4_level" };
+    static constexpr const char* detuneIds[] { "osc1_detune", "osc2_detune", "osc3_detune", "osc4_detune" };
+    static constexpr const char* panIds[] { "osc1_pan", "osc2_pan", "osc3_pan", "osc4_pan" };
+    static constexpr const char* typeIds[] { "osc1_type", "osc2_type", "osc3_type", "osc4_type" };
+    static constexpr const char* engineIds[] { "osc1_engine", "osc2_engine", "osc3_engine", "osc4_engine" };
+    OscillatorSettings oscillators[4];
+    for (int i = 0; i < 4; ++i)
+    {
+        oscillators[i] = {
+            parameterValue(*parameters, levelIds[i]),
+            std::pow(2.0f, parameterValue(*parameters, detuneIds[i]) / 12.0f),
+            parameterValue(*parameters, panIds[i]),
+            static_cast<int>(parameterValue(*parameters, typeIds[i])),
+            static_cast<int>(parameterValue(*parameters, engineIds[i]))
+        };
+    }
+
+    for (int sample = 0; sample < numSamples; ++sample)
+    {
+        switch (envelopeStage)
+        {
+            case EnvelopeStage::attack:
+                envelope += 1.0f / (attack * static_cast<float>(sampleRate));
+                if (envelope >= 1.0f)
+                {
+                    envelope = 1.0f;
+                    envelopeStage = EnvelopeStage::decay;
+                }
+                break;
+            case EnvelopeStage::decay:
+                envelope -= (1.0f - sustain) / (decay * static_cast<float>(sampleRate));
+                if (envelope <= sustain)
+                {
+                    envelope = sustain;
+                    envelopeStage = EnvelopeStage::sustain;
+                }
+                break;
+            case EnvelopeStage::sustain:
+                envelope = sustain;
+                break;
+            case EnvelopeStage::release:
+                envelope -= releaseLevel / (release * static_cast<float>(sampleRate));
+                if (envelope <= 0.0f)
+                {
+                    envelope = 0.0f;
+                    envelopeStage = EnvelopeStage::idle;
+                    clearCurrentNote();
+                }
+                break;
+            case EnvelopeStage::idle:
+                break;
+        }
+        if (envelopeStage == EnvelopeStage::idle)
+            break;
+
+        lfoPhase += lfoRate / static_cast<float>(sampleRate);
+        if (lfoPhase >= 1.0f)
+            lfoPhase -= 1.0f;
+        const float lfo = std::sin(juce::MathConstants<float>::twoPi * lfoPhase);
+
+        const float pitchMod = pitchWheelSemitones + lfo * lfoDepth * lfoPitch
+                             + envelope * envPitch;
+        const auto glide = parameterValue(*parameters, "glide");
+        if (glide <= 0.0001f)
+            currentFrequency = targetFrequency;
+        else
+            currentFrequency += (targetFrequency - currentFrequency)
+                              * (1.0f - std::exp(-1.0f / (glide * static_cast<float>(sampleRate))));
+        const float frequency = currentFrequency * std::pow(2.0f, pitchMod / 12.0f);
+
+        float mixedLeft = 0.0f;
+        float mixedRight = 0.0f;
+        for (int i = 0; i < 4; ++i)
+        {
+            const auto value = oscValue(i, frequency, oscillators[i]) * oscillators[i].level;
+            const auto pan = juce::jlimit(-1.0f, 1.0f,
+                oscillators[i].pan + lfo * lfoDepth * lfoPan);
+            mixedLeft += value * std::sqrt(0.5f * (1.0f - pan));
+            mixedRight += value * std::sqrt(0.5f * (1.0f + pan));
+        }
+        const auto voiceGain = envelope * velocityLevel * 0.25f;
+        mixedLeft *= voiceGain;
+        mixedRight *= voiceGain;
+
+        const float cutoffMod = lfo * lfoDepth * lfoCutoff
+                              + envelope * envCutoff + (noteVelocity - 0.5f) * velCutoff;
+        const float cutoff1 = juce::jlimit(1.0f, static_cast<float>(sampleRate * 0.49),
+            baseCutoff1 * std::pow(2.0f, cutoffMod * 4.0f));
+
+        filter1.setCutoffFrequency(cutoff1);
+        const float filteredLeft1 = filter1.processSample(0, mixedLeft);
+        const float filteredRight1 = filter1.processSample(1, mixedRight);
+        const float filteredLeft2 = filter2.processSample(0, type1 == 3 ? mixedLeft : filteredLeft1);
+        const float filteredRight2 = filter2.processSample(1, type1 == 3 ? mixedRight : filteredRight1);
+        const float outputLeft = type2 == 3 ? (type1 == 3 ? mixedLeft : filteredLeft1) : filteredLeft2;
+        const float outputRight = type2 == 3 ? (type1 == 3 ? mixedRight : filteredRight1) : filteredRight2;
+
+        if (outputBuffer.getNumChannels() >= 2)
+        {
+            outputBuffer.addSample(0, startSample + sample, outputLeft);
+            outputBuffer.addSample(1, startSample + sample, outputRight);
+        }
+        else
+        {
+            outputBuffer.addSample(0, startSample + sample, 0.5f * (outputLeft + outputRight));
+        }
+    }
+}
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
+{
+    return new CORESynthAudioProcessor();
+}

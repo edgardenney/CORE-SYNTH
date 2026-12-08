@@ -1,64 +1,67 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(CORE_SYNTH VERSION 0.1.0 LANGUAGES CXX)
+project(CORE_SYNTH VERSION 0.1.0)
 
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
+if(DEFINED JUCE_SOURCE_DIR)
+    add_subdirectory("${JUCE_SOURCE_DIR}" JUCE)
+else()
+    include(FetchContent)
+    FetchContent_Declare(JUCE
+        GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+        GIT_TAG 8.0.8
+        GIT_SHALLOW TRUE)
+    FetchContent_MakeAvailable(JUCE)
+endif()
 
-include(FetchContent)
-FetchContent_Declare(
-    JUCE
-    GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
-    GIT_TAG 8.0.10
-    GIT_SHALLOW TRUE
-)
-FetchContent_MakeAvailable(JUCE)
+if(WIN32)
+    set(CORE_SYNTH_COPY_PLUGIN FALSE)
+else()
+    set(CORE_SYNTH_COPY_PLUGIN TRUE)
+endif()
 
-juce_add_plugin(CORE_SYNTH
-    COMPANY_NAME "Edgars Dzenis"
-    BUNDLE_ID com.edgarsdzenis.coresynth
-    PLUGIN_MANUFACTURER_CODE EdDz
-    PLUGIN_CODE CrSy
-    FORMATS VST3
-    PRODUCT_NAME "CORE SYNTH"
-    DESCRIPTION "CORE//SYNTH Hybrid Digital-Analog Synthesizer"
+juce_add_plugin(CORESynth
+    COMPANY_NAME "edgardenney"
+    BUNDLE_ID "com.edgardenney.coresynth"
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE
     IS_MIDI_EFFECT FALSE
-    EDITOR_WANTS_KEYBOARD_FOCUS FALSE
-    COPY_PLUGIN_AFTER_BUILD FALSE
-)
+    EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+    COPY_PLUGIN_AFTER_BUILD ${CORE_SYNTH_COPY_PLUGIN}
+    PLUGIN_MANUFACTURER_CODE EdGa
+    PLUGIN_CODE Crs1
+    LV2URI "https://edgardenney.com/plugins/coresynth"
+    FORMATS VST3 AU LV2 Standalone
+    PRODUCT_NAME "CORE_SYNTH")
 
-juce_generate_juce_header(CORE_SYNTH)
+target_sources(CORESynth PRIVATE
+    Source/PluginProcessor.cpp
+    Source/PluginProcessor.h
+    Source/FactoryPresets.cpp
+    Source/FactoryPresets.h
+    Source/PluginEditor.cpp
+    Source/PluginEditor.h)
 
-target_sources(CORE_SYNTH
-    PRIVATE
-        Source/PluginProcessor.cpp
-        Source/PluginProcessor.h
-        Source/PluginEditor.cpp
-        Source/PluginEditor.h
-)
-
-target_compile_definitions(CORE_SYNTH
+target_compile_definitions(CORESynth
     PUBLIC
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
-        JUCE_VST3_CAN_REPLACE_VST2=0
-)
+        JUCE_VST3_CAN_REPLACE_VST2=0)
 
-target_link_libraries(CORE_SYNTH
+target_link_libraries(CORESynth
     PRIVATE
         juce::juce_audio_utils
-        juce::juce_audio_processors
         juce::juce_dsp
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
-        juce::juce_recommended_warning_flags
-)
+        juce::juce_recommended_warning_flags)
 
-if(MSVC)
-    target_compile_options(CORE_SYNTH PRIVATE /W4 /permissive-)
+option(CORE_SYNTH_BUILD_TESTS "Build CORE//SYNTH tests" OFF)
+if(CORE_SYNTH_BUILD_TESTS)
+    enable_testing()
+    juce_add_console_app(CORESynthTests PRODUCT_NAME "CORE_SYNTH_Tests")
+    target_sources(CORESynthTests PRIVATE Tests/SynthTests.cpp)
+    target_link_libraries(CORESynthTests PRIVATE CORESynth juce::juce_audio_utils juce::juce_dsp)
+    add_test(NAME CORESynthTests COMMAND CORESynthTests)
 endif()

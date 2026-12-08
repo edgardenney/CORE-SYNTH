@@ -1,87 +1,87 @@
-# CORE//SYNTH v0.1
+# CORE//SYNTH
 
-**Hybrid Digital-Analog Synthesizer**  
-Original concept and product design: **Edgars Dzenis**
+Eksperimentāls 16 balsu polifonisks sintezators. Idejas autors un veidotājs:
+**EDGARS DZENIS**. Uzspied uz logo, lai atvērtu informācijas logu.
 
-CORE//SYNTH is an original JUCE/C++ VST3 instrument project. Version 0.1 is the first development foundation.
+## Iespējas
 
-## Implemented in v0.1
+- Sešas funkcionālas sadaļas: OSC, MIX, FX, MATRIX, GLOBAL un PRESETS.
+- Četri oscilatori ar līmeņa, stereo panorāmas un toņa regulēšanu. Analog
+  režīmam ir sine, saw, square un triangle viļņformas; saw un square izmanto
+  PolyBLEP, lai mazinātu aliasing.
+- Divi secīgi filtri ar low-pass, band-pass, high-pass un bypass režīmiem.
+- Amplitūdas ADSR, LFO, MIDI pitch wheel, transponēšana, pitch-bend diapazons
+  un fiksēti modulācijas maršruti. Cutoff modulācija attiecas uz pirmo filtru.
+- Iebūvēts soft-clip drive, stereo delay ar atgriezenisko saiti un JUCE
+  reverb ar telpas, damping un wet līmeņa vadību.
+- 200 oriģināli rūpnīcas iestatījumi. Bibliotēkā var meklēt pēc nosaukuma un
+  filtrēt pēc Analog, Digital, Hybrid saimes vai 20 žanriem: House, Deep House,
+  Tech House, Progressive House, Melodic House, Electro House, Future House,
+  Minimal Techno, Techno, Melodic Techno, Hard Techno, Trance, Progressive
+  Trance, Psytrance, Dubstep, Drum & Bass, UK Garage, Breakbeat, Synthwave un
+  Ambient EDM.
+- Harmonic ir vienkāršs aditīvs oscilators. Texture A un B ir eksperimentālas
+  viļņformas, nevis sample vai granular dzinēji; audio failu ielāde un īsta
+  wavetable sintēze vēl nav pieejamas. Viļņformas izvēle ietekmē Analog un
+  Texture A režīmus.
+- DAW projekta stāvokļa saglabāšana un atjaunošana.
 
-- VST3 instrument target for Windows.
-- MIDI-triggered polyphonic sine oscillator.
-- Up to 8 layered/detuned oscillator instances controlled by `ADD OSC` and `REMOVE OSC`.
-- Master level and detune controls.
-- ADSR envelope controls.
-- Live output oscilloscope.
-- Save/load user presets (`.coresynthpreset`) using JUCE ValueTree XML.
-- Plugin state persistence through the DAW.
-- About screen with creator attribution.
-- GitHub Actions workflow for Windows VST3 builds.
+Žanru atzīmes apraksta skaņu dizaina ievirzi, nevis ietver sekvenceru,
+bungas vai sample bibliotēku. Skaņas ir veidotas no sintezatora parametriem,
+nevis pārņemtas no komerciāliem presetiem. Šis joprojām ir prototips; jaunie
+parametri saglabājas DAW projekta stāvoklī, bet to noklusējumi un DSP izmaiņas
+var mainīt agrāku projektu skanējumu.
 
-## Important scope notes
+## Kompilēšana Linux vidē
 
-This is a working starter instrument, not the complete CORE//SYNTH vision yet. The sampler, wavetable, granular engine, AI sound generator, 30-effect rack, oscillator-specific panels and 100 factory presets are future milestones. The current oscillator rack controls up to eight layered sine oscillators; it does not yet expose independent waveform engines per slot.
+Projektam vajadzīgs CMake, C++ kompilators un JUCE platformas atkarības.
+CMake automātiski lejupielādē JUCE 8.0.8; esošu JUCE avota mapi var norādīt ar
+`-DJUCE_SOURCE_DIR=/path/to/JUCE`.
 
-## Build on GitHub
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target CORESynth_VST3 CORESynth_Standalone
+```
 
-1. Create a GitHub repository named `CORE-SYNTH`.
-2. Upload/push the contents of this folder to the repository's `main` branch.
-3. Open **Actions**.
-4. Select **Build CORE//SYNTH VST3 (Windows)**.
-5. Press **Run workflow** (or push a commit to `main`).
-6. When the workflow succeeds, open the run and download the artifact named `CORE-SYNTH-v0.1-Windows-VST3`.
+VST3 atrodas `build/CORESynth_artefacts/Release/VST3/CORE_SYNTH.vst3`.
+Konfigurācija pēc kompilēšanas arī kopē spraudni uz `~/.vst3`, aizstājot
+esošo CORE_SYNTH kopiju. Atsevišķā lietotne atrodas
+`build/CORESynth_artefacts/Release/Standalone/CORE_SYNTH`.
+AU jākompilē macOS vidē; šajā Linux vidē tas nav pārbaudīts.
 
-The artifact contains the VST3 bundle built by GitHub Actions.
+## Windows VST3
 
-## Build locally on Windows
-
-Requirements:
-- Visual Studio 2022 with Desktop development with C++.
-- CMake 3.22 or newer.
-- Git.
-- Internet access for the first JUCE download.
-
-From the project root:
+Nepieciešams Visual Studio 2022 ar "Desktop development with C++", CMake un Git.
 
 ```powershell
 cmake -S . -B build -A x64
-cmake --build build --config Release --target CORE_SYNTH_VST3 --parallel
+cmake --build build --config Release --target CORESynth_VST3 --parallel
 ```
 
-The VST3 bundle is expected under:
+Kopē visu `build/CORESynth_artefacts/Release/VST3/CORE_SYNTH.vst3` mapi uz
+`C:\Program Files\Common Files\VST3\` un Bitwig Studio iestatījumos atjauno
+VST3 spraudņu sarakstu. Izveido instrumentu celiņu, ielādē CORE_SYNTH un
+nosūti tam MIDI notis. Spraudnis nav parakstīts, un Windows vai drošības
+programmatūra var prasīt apstiprinājumu.
 
-```text
-build/CORE_SYNTH_artefacts/Release/VST3/
+Lai palaistu skaņas dzinēja testus:
+
+```sh
+cmake -S . -B build -DCORE_SYNTH_BUILD_TESTS=ON
+cmake --build build --target CORESynthTests
+ctest --test-dir build --output-on-failure
 ```
 
-## DAW testing
+Linux vidē saskarnes piesaistes un izvietojumu var pārbaudīt ar virtuālu
+displeju:
 
-Test the generated VST3 in a compatible DAW such as Bitwig Studio, Reaper, Cubase, Ableton Live or FL Studio. Load it as an instrument track and send MIDI notes to hear the oscillator.
-
-## Presets
-
-Use **SAVE PRESET** and **LOAD PRESET** in the plugin. The preset stores the current parameter state. The DAW also stores/restores the plugin state through the standard VST3 state mechanism.
-
-## Repository layout
-
-```text
-CORE-SYNTH/
-├── .github/workflows/build-windows.yml
-├── Source/
-│   ├── PluginProcessor.h
-│   ├── PluginProcessor.cpp
-│   ├── PluginEditor.h
-│   └── PluginEditor.cpp
-├── CMakeLists.txt
-├── README.md
-└── .gitignore
+```sh
+xvfb-run -a ./build/CORESynthTests_artefacts/Release/CORESynthTests --gui
 ```
 
-## Product identity
+## Iedvesma
 
-CORE//SYNTH  
-HYBRID DIGITAL-ANALOG SYNTHESIZER  
-Created by: EDGARS DZENIS  
-Original Concept & Product Design: Edgars Dzenis
-
-Built for sound exploration. Designed for the underground.
+Saskarnes un skaņas dizaina virzienu iedvesmojuši mūsdienu instrumentu
+krāsaini vadības bloki, modulācija un vairāku sintēzes veidu apvienošana:
+[Arturia Pigments](https://www.arturia.com/products/software-instruments/pigments/overview)
+un [Xfer Serum 2](https://xferrecords.com/products/serum-2).
