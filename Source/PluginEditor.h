@@ -32,6 +32,7 @@ private:
         void drawComboBox(juce::Graphics&, int, int, bool, int, int, int, int,
                           juce::ComboBox&) override;
         juce::Font getComboBoxFont(juce::ComboBox&) override;
+        juce::Font getTextButtonFont(juce::TextButton&, int buttonHeight) override;
     };
 
     class LogoButton : public juce::Button
@@ -100,6 +101,7 @@ private:
 
     CORESynthAudioProcessor& processor;
     SynthLookAndFeel lookAndFeel;
+    juce::Image backgroundCache;
     LogoButton logo;
     MasterMeter masterMeter;
     juce::OwnedArray<juce::Slider> knobs;

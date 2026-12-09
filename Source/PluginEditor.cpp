@@ -5,15 +5,30 @@
 
 namespace
 {
-const auto background = juce::Colour::fromRGB(12, 17, 24);
-const auto panel = juce::Colour::fromRGB(26, 34, 44);
-const auto border = juce::Colour::fromRGB(54, 68, 81);
-const auto muted = juce::Colour::fromRGB(177, 190, 201);
-const auto foreground = juce::Colour::fromRGB(229, 237, 241);
-const auto mint = juce::Colour::fromRGB(84, 220, 193);
-const auto blue = juce::Colour::fromRGB(107, 177, 235);
-const auto violet = juce::Colour::fromRGB(182, 161, 235);
-const auto amber = juce::Colour::fromRGB(235, 184, 116);
+const auto background = juce::Colour::fromRGB(8, 10, 16);
+const auto panel = juce::Colour::fromRGB(21, 25, 35);
+const auto border = juce::Colour::fromRGB(46, 54, 70);
+const auto muted = juce::Colour::fromRGB(146, 158, 178);
+const auto foreground = juce::Colour::fromRGB(234, 240, 248);
+const auto mint = juce::Colour::fromRGB(58, 232, 204);
+const auto blue = juce::Colour::fromRGB(86, 166, 255);
+const auto violet = juce::Colour::fromRGB(168, 126, 255);
+const auto amber = juce::Colour::fromRGB(255, 172, 82);
+const auto magenta = juce::Colour::fromRGB(240, 92, 196);
+
+void glowStroke(juce::Graphics& g, const juce::Path& path, juce::Colour colour, float width)
+{
+    const auto style = [](float w)
+    {
+        return juce::PathStrokeType(w, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+    };
+    g.setColour(colour.withMultipliedAlpha(0.07f));
+    g.strokePath(path, style(width * 4.5f));
+    g.setColour(colour.withMultipliedAlpha(0.16f));
+    g.strokePath(path, style(width * 2.4f));
+    g.setColour(colour);
+    g.strokePath(path, style(width));
+}
 
 // A fixed reference pitch makes the waveform model reproducible; this is not a scope.
 constexpr float previewIncrement = 440.0f / 44100.0f;
@@ -36,105 +51,155 @@ float previewSample(int engine, int type, float phase, float pulseWidth)
 void drawPanel(juce::Graphics& g, juce::Rectangle<float> area, const juce::String& title,
                const juce::String& detail, juce::Colour accent, float titleWidth = -1.0f)
 {
-    g.setColour(juce::Colours::black.withAlpha(0.25f));
-    g.fillRoundedRectangle(area.translated(0.0f, 3.0f), 7.0f);
-    g.setGradientFill(juce::ColourGradient(panel.brighter(0.12f), area.getX(), area.getY(),
-                                            panel.darker(0.12f), area.getX(), area.getBottom(), false));
-    g.fillRoundedRectangle(area, 7.0f);
-    g.setColour(border);
-    g.drawRoundedRectangle(area.reduced(0.5f), 7.0f, 1.0f);
-    g.setColour(juce::Colours::white.withAlpha(0.06f));
-    g.drawHorizontalLine(juce::roundToInt(area.getY() + 2.0f), area.getX() + 8.0f, area.getRight() - 8.0f);
+    constexpr float corner = 9.0f;
+    juce::Path shape;
+    shape.addRoundedRectangle(area, corner);
+    juce::DropShadow(juce::Colours::black.withAlpha(0.55f), 18, { 0, 6 }).drawForPath(g, shape);
+
+    g.setGradientFill(juce::ColourGradient(panel.brighter(0.08f), area.getX(), area.getY(),
+                                            panel.darker(0.35f), area.getX(), area.getBottom(), false));
+    g.fillPath(shape);
+
+    {
+        juce::Graphics::ScopedSaveState state(g);
+        g.reduceClipRegion(shape);
+        const auto header = area.withHeight(34.0f);
+        g.setGradientFill(juce::ColourGradient(accent.withAlpha(0.20f), header.getX(), header.getY(),
+                                                accent.withAlpha(0.0f), header.getRight() * 0.75f
+                                                    + header.getX() * 0.25f, header.getY(), false));
+        g.fillRect(header);
+        g.setColour(juce::Colours::black.withAlpha(0.25f));
+        g.fillRect(header.getX(), header.getBottom(), header.getWidth(), 1.0f);
+        g.setColour(juce::Colours::white.withAlpha(0.035f));
+        g.fillRect(header.getX(), header.getBottom() + 1.0f, header.getWidth(), 1.0f);
+
+        juce::ColourGradient edge(accent, area.getX(), area.getY(),
+                                  accent.withAlpha(0.0f), area.getRight(), area.getY(), false);
+        edge.addColour(0.45, accent.withAlpha(0.55f));
+        g.setGradientFill(edge);
+        g.fillRect(area.getX(), area.getY(), area.getWidth(), 2.0f);
+    }
+
+    g.setColour(juce::Colours::white.withAlpha(0.07f));
+    g.drawRoundedRectangle(area.reduced(0.5f), corner, 1.0f);
+
+    const auto dot = juce::Rectangle<float>(area.getX() + 13.0f, area.getY() + 16.0f, 6.0f, 6.0f);
+    g.setColour(accent.withAlpha(0.22f));
+    g.fillEllipse(dot.expanded(3.5f));
     g.setColour(accent);
-    g.fillRoundedRectangle(area.getX() + 14.0f, area.getY() + 15.0f, 3.0f, 13.0f, 1.5f);
-    g.setFont(juce::Font(juce::FontOptions(12.0f, juce::Font::bold)));
+    g.fillEllipse(dot);
+
+    g.setFont(juce::Font(juce::FontOptions(12.0f, juce::Font::bold)).withExtraKerningFactor(0.08f));
     g.setColour(foreground);
-    g.drawText(title, area.getX() + 24.0f, area.getY() + 11.0f,
+    g.drawText(title, area.getX() + 26.0f, area.getY() + 9.0f,
                titleWidth > 0.0f ? titleWidth : area.getWidth() - 48.0f,
                20.0f, juce::Justification::centredLeft);
-    g.setFont(juce::Font(juce::FontOptions(10.5f)));
-    g.setColour(muted);
-    g.drawText(detail, area.getX() + 18.0f, area.getY() + 33.0f,
+    g.setFont(juce::Font(juce::FontOptions(10.0f)).withExtraKerningFactor(0.06f));
+    g.setColour(muted.withAlpha(0.85f));
+    g.drawText(detail, area.getX() + 18.0f, area.getY() + 35.0f,
                area.getWidth() - 36.0f, 16.0f, juce::Justification::centredLeft);
 }
 
 void caption(juce::Graphics& g, const juce::String& s, int x, int y, int width)
 {
     g.setColour(muted);
-    g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+    g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)).withExtraKerningFactor(0.06f));
     g.drawText(s, x, y, width, 15, juce::Justification::centredLeft);
 }
 }
 
 CORESynthAudioProcessorEditor::SynthLookAndFeel::SynthLookAndFeel()
 {
-    setColour(juce::PopupMenu::backgroundColourId, juce::Colour::fromRGB(27, 38, 49));
+    setColour(juce::PopupMenu::backgroundColourId, juce::Colour::fromRGB(16, 20, 29));
     setColour(juce::PopupMenu::textColourId, foreground);
-    setColour(juce::PopupMenu::highlightedBackgroundColourId, juce::Colour::fromRGB(54, 83, 91));
+    setColour(juce::PopupMenu::highlightedBackgroundColourId, mint.withAlpha(0.22f));
     setColour(juce::PopupMenu::highlightedTextColourId, juce::Colours::white);
+    setColour(juce::TooltipWindow::backgroundColourId, juce::Colour::fromRGB(16, 20, 29));
+    setColour(juce::TooltipWindow::textColourId, foreground);
+    setColour(juce::TooltipWindow::outlineColourId, mint.withAlpha(0.4f));
+    setColour(juce::TextEditor::backgroundColourId, juce::Colour::fromRGB(10, 13, 20));
+    setColour(juce::TextEditor::outlineColourId, border);
+    setColour(juce::TextEditor::focusedOutlineColourId, mint);
+    setColour(juce::ListBox::backgroundColourId, juce::Colour::fromRGB(10, 13, 20));
+    setColour(juce::ScrollBar::thumbColourId, mint.withAlpha(0.45f));
+    setColour(juce::AlertWindow::backgroundColourId, juce::Colour::fromRGB(16, 20, 29));
+    setColour(juce::AlertWindow::textColourId, foreground);
+    setColour(juce::AlertWindow::outlineColourId, mint.withAlpha(0.4f));
 }
 
 void CORESynthAudioProcessorEditor::SynthLookAndFeel::drawRotarySlider(
     juce::Graphics& g, int x, int y, int width, int height, float position,
     float startAngle, float endAngle, juce::Slider& slider)
 {
-    const auto size = juce::jmax(0.0f, juce::jmin(static_cast<float>(width), static_cast<float>(height)) - 3.0f);
+    const auto size = juce::jmax(0.0f, juce::jmin(static_cast<float>(width), static_cast<float>(height)) - 4.0f);
     const auto cx = static_cast<float>(x) + static_cast<float>(width) * 0.5f;
     const auto cy = static_cast<float>(y) + static_cast<float>(height) * 0.5f;
     const auto radius = size * 0.5f;
     if (radius < 5.0f)
         return;
     const auto alpha = slider.isEnabled() ? 1.0f : 0.35f;
-    const auto accent = slider.findColour(juce::Slider::rotarySliderFillColourId).withMultipliedAlpha(alpha);
+    const bool active = slider.isMouseOverOrDragging() && slider.isEnabled();
+    auto accent = slider.findColour(juce::Slider::rotarySliderFillColourId).withMultipliedAlpha(alpha);
+    if (active)
+        accent = accent.brighter(0.25f);
+    const auto angle = startAngle + position * (endAngle - startAngle);
 
-    const auto bezel = juce::Rectangle<float>(cx - radius + 3.5f, cy - radius + 3.5f,
-                                               (radius - 3.5f) * 2.0f, (radius - 3.5f) * 2.0f);
-    g.setColour(juce::Colour::fromRGB(9, 14, 19).withMultipliedAlpha(alpha));
-    g.fillEllipse(bezel);
-    g.setColour(juce::Colour::fromRGB(105, 121, 130).withMultipliedAlpha(alpha * 0.55f));
-    g.drawEllipse(bezel, 1.0f);
+    const auto trackRadius = radius - 3.0f;
+    const auto trackWidth = juce::jlimit(2.0f, 4.0f, radius * 0.11f);
+    juce::Path track;
+    track.addCentredArc(cx, cy, trackRadius, trackRadius, 0.0f, startAngle, endAngle, true);
+    g.setColour(juce::Colour::fromRGB(5, 7, 11).withMultipliedAlpha(alpha));
+    g.strokePath(track, juce::PathStrokeType(trackWidth + 2.0f, juce::PathStrokeType::curved,
+                                             juce::PathStrokeType::rounded));
+    g.setColour(juce::Colour::fromRGB(36, 42, 56).withMultipliedAlpha(alpha));
+    g.strokePath(track, juce::PathStrokeType(trackWidth, juce::PathStrokeType::curved,
+                                             juce::PathStrokeType::rounded));
 
-    g.setColour(foreground.withMultipliedAlpha(alpha * 0.65f));
-    for (int tick = 0; tick <= 10; ++tick)
+    const bool bipolar = slider.getMinimum() < 0.0 && slider.getMaximum() > 0.0;
+    const auto arcStart = bipolar ? (startAngle + endAngle) * 0.5f : startAngle;
+    if (std::abs(angle - arcStart) > 0.001f)
     {
-        const auto angle = startAngle + (endAngle - startAngle) * static_cast<float>(tick) / 10.0f;
-        const auto outer = radius;
-        const auto inner = radius - (tick % 5 == 0 ? 3.0f : 2.0f);
-        g.drawLine(cx + std::sin(angle) * inner, cy - std::cos(angle) * inner,
-                   cx + std::sin(angle) * outer, cy - std::cos(angle) * outer, 1.0f);
+        juce::Path value;
+        value.addCentredArc(cx, cy, trackRadius, trackRadius, 0.0f,
+                            juce::jmin(arcStart, angle), juce::jmax(arcStart, angle), true);
+        glowStroke(g, value, accent, trackWidth);
     }
 
-    juce::Path track;
-    const auto trackRadius = radius - 5.0f;
-    track.addCentredArc(cx, cy, trackRadius, trackRadius, 0.0f, startAngle, endAngle, true);
-    g.setColour(juce::Colour::fromRGB(64, 77, 89).withMultipliedAlpha(alpha));
-    g.strokePath(track, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved,
-                                             juce::PathStrokeType::rounded));
-    juce::Path value;
-    value.addCentredArc(cx, cy, trackRadius, trackRadius, 0.0f, startAngle,
-                        startAngle + position * (endAngle - startAngle), true);
-    g.setColour(accent);
-    g.strokePath(value, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved,
-                                             juce::PathStrokeType::rounded));
+    const auto capRadius = juce::jmax(1.0f, trackRadius - trackWidth - 4.0f);
+    const auto cap = juce::Rectangle<float>(cx - capRadius, cy - capRadius, capRadius * 2.0f, capRadius * 2.0f);
+    g.setColour(juce::Colours::black.withAlpha(0.55f * alpha));
+    g.fillEllipse(cap.translated(0.0f, 2.0f).expanded(1.5f));
+    g.setGradientFill(juce::ColourGradient(juce::Colour::fromRGB(84, 92, 110).withMultipliedAlpha(alpha),
+                                            cx - capRadius * 0.35f, cy - capRadius * 0.55f,
+                                            juce::Colour::fromRGB(18, 21, 29).withMultipliedAlpha(alpha),
+                                            cx + capRadius * 0.7f, cy + capRadius * 0.95f, true));
+    g.fillEllipse(cap);
+    g.setColour(juce::Colours::black.withAlpha(0.7f * alpha));
+    g.drawEllipse(cap, 1.0f);
+    g.setGradientFill(juce::ColourGradient(juce::Colours::white.withAlpha(0.22f * alpha), cx, cap.getY(),
+                                            juce::Colours::white.withAlpha(0.0f), cx, cap.getCentreY(), false));
+    g.drawEllipse(cap.reduced(1.2f), 1.0f);
+    g.setColour(juce::Colours::black.withAlpha(0.25f * alpha));
+    g.drawEllipse(cap.reduced(capRadius * 0.28f), 1.0f);
 
-    const auto dialRadius = juce::jmax(1.0f, radius - 8.0f);
-    const auto dial = juce::Rectangle<float>(cx - dialRadius, cy - dialRadius, dialRadius * 2.0f, dialRadius * 2.0f);
-    g.setGradientFill(juce::ColourGradient(juce::Colour::fromRGB(91, 103, 110).withMultipliedAlpha(alpha), cx, dial.getY(),
-                                            juce::Colour::fromRGB(38, 46, 52).withMultipliedAlpha(alpha), cx, dial.getBottom(), false));
-    g.fillEllipse(dial);
-    g.setColour(juce::Colour::fromRGB(17, 24, 31));
-    g.drawEllipse(dial, 1.0f);
-    g.setColour(juce::Colours::white.withAlpha(0.12f));
-    g.drawEllipse(dial.reduced(3.0f), 1.0f);
-    const auto angle = startAngle + position * (endAngle - startAngle);
+    const auto inner = capRadius * 0.22f;
+    const auto outer = capRadius * 0.86f;
     juce::Path pointer;
-    pointer.addRoundedRectangle(-1.3f, -radius + 9.0f, 2.6f, radius * 0.35f, 1.3f);
-    g.setColour(foreground.withMultipliedAlpha(alpha));
-    g.fillPath(pointer, juce::AffineTransform::rotation(angle).translated(cx, cy));
+    pointer.startNewSubPath(cx + std::sin(angle) * inner, cy - std::cos(angle) * inner);
+    pointer.lineTo(cx + std::sin(angle) * outer, cy - std::cos(angle) * outer);
+    glowStroke(g, pointer, accent.interpolatedWith(juce::Colours::white, 0.35f),
+               juce::jlimit(1.6f, 2.6f, capRadius * 0.09f));
+
+    const auto tip = juce::Point<float>(cx + std::sin(angle) * trackRadius, cy - std::cos(angle) * trackRadius);
+    g.setColour(accent.withMultipliedAlpha(0.25f));
+    g.fillEllipse(juce::Rectangle<float>(trackWidth * 3.2f, trackWidth * 3.2f).withCentre(tip));
+    g.setColour(juce::Colours::white.withAlpha(0.95f * alpha));
+    g.fillEllipse(juce::Rectangle<float>(trackWidth * 1.3f, trackWidth * 1.3f).withCentre(tip));
+
     if (slider.hasKeyboardFocus(true))
     {
-        g.setColour(foreground);
-        g.drawEllipse(bezel.expanded(1.0f), 1.0f);
+        g.setColour(foreground.withAlpha(0.8f));
+        g.drawEllipse(cap.expanded(2.5f), 1.0f);
     }
 }
 
@@ -142,23 +207,52 @@ void CORESynthAudioProcessorEditor::SynthLookAndFeel::drawButtonBackground(
     juce::Graphics& g, juce::Button& button, const juce::Colour& backgroundColour,
     bool highlighted, bool down)
 {
-    const auto bounds = button.getLocalBounds().toFloat().reduced(0.5f);
+    const auto bounds = button.getLocalBounds().toFloat().reduced(1.0f);
     const auto alpha = button.isEnabled() ? 1.0f : 0.45f;
-    auto base = backgroundColour.withMultipliedAlpha(alpha);
-    if (highlighted && button.isEnabled())
-        base = base.brighter(0.12f);
-    g.setGradientFill(juce::ColourGradient(down ? base.darker(0.22f) : base.brighter(0.14f),
-                                           bounds.getX(), bounds.getY(),
-                                           down ? base : base.darker(0.18f),
-                                           bounds.getX(), bounds.getBottom(), false));
-    g.fillRoundedRectangle(bounds, 4.0f);
-    g.setColour((button.hasKeyboardFocus(true) ? foreground : border.brighter(0.30f)).withMultipliedAlpha(alpha));
-    g.drawRoundedRectangle(bounds, 4.0f, button.hasKeyboardFocus(true) ? 1.5f : 1.0f);
-    if (button.getToggleState())
+    const auto radius = juce::jmin(7.0f, bounds.getHeight() * 0.5f);
+    const bool on = button.getToggleState();
+    const auto accent = button.findColour(juce::TextButton::textColourOnId).withMultipliedAlpha(alpha);
+
+    if (on)
     {
-        g.setColour(button.findColour(juce::TextButton::textColourOnId).withMultipliedAlpha(alpha));
-        g.fillRect(bounds.getX() + 5.0f, bounds.getBottom() - 3.0f, bounds.getWidth() - 10.0f, 1.5f);
+        g.setColour(accent.withAlpha(0.10f * alpha));
+        g.fillRoundedRectangle(bounds.expanded(1.0f), radius + 1.0f);
+        g.setGradientFill(juce::ColourGradient(accent.withAlpha(0.34f * alpha), bounds.getX(), bounds.getY(),
+                                               accent.withAlpha(0.10f * alpha), bounds.getX(), bounds.getBottom(), false));
+        g.fillRoundedRectangle(bounds, radius);
+        g.setColour(accent.withAlpha(0.75f * alpha));
+        g.drawRoundedRectangle(bounds, radius, 1.0f);
+        juce::Path line;
+        line.startNewSubPath(bounds.getX() + radius, bounds.getBottom() - 1.0f);
+        line.lineTo(bounds.getRight() - radius, bounds.getBottom() - 1.0f);
+        glowStroke(g, line, accent, 1.5f);
     }
+    else
+    {
+        auto base = juce::Colour::fromRGB(30, 35, 47).withMultipliedAlpha(alpha);
+        if (backgroundColour.getAlpha() > 0 && backgroundColour != panel)
+            base = base.interpolatedWith(backgroundColour, 0.35f);
+        if (highlighted && button.isEnabled())
+            base = base.brighter(0.18f);
+        g.setGradientFill(juce::ColourGradient(down ? base.darker(0.3f) : base.brighter(0.08f),
+                                               bounds.getX(), bounds.getY(),
+                                               down ? base.darker(0.1f) : base.darker(0.35f),
+                                               bounds.getX(), bounds.getBottom(), false));
+        g.fillRoundedRectangle(bounds, radius);
+        g.setColour(juce::Colours::white.withAlpha((highlighted ? 0.16f : 0.08f) * alpha));
+        g.drawRoundedRectangle(bounds, radius, 1.0f);
+    }
+    if (button.hasKeyboardFocus(true))
+    {
+        g.setColour(foreground.withAlpha(0.8f));
+        g.drawRoundedRectangle(bounds.expanded(0.5f), radius, 1.2f);
+    }
+}
+
+juce::Font CORESynthAudioProcessorEditor::SynthLookAndFeel::getTextButtonFont(juce::TextButton&, int buttonHeight)
+{
+    return juce::Font(juce::FontOptions(juce::jmin(13.0f, static_cast<float>(buttonHeight) * 0.5f),
+                                        juce::Font::bold)).withExtraKerningFactor(0.07f);
 }
 
 void CORESynthAudioProcessorEditor::SynthLookAndFeel::drawComboBox(
@@ -166,17 +260,28 @@ void CORESynthAudioProcessorEditor::SynthLookAndFeel::drawComboBox(
 {
     const auto area = juce::Rectangle<float>(0.5f, 0.5f, static_cast<float>(width) - 1.0f,
                                               static_cast<float>(height) - 1.0f);
-    g.setColour(box.isEnabled() ? juce::Colour::fromRGB(15, 23, 31)
-                                : juce::Colour::fromRGB(25, 30, 36));
-    g.fillRoundedRectangle(area, 4.0f);
-    g.setColour(box.isEnabled() ? border.brighter(0.15f) : border.withAlpha(0.45f));
-    g.drawRoundedRectangle(area, 4.0f, 1.0f);
+    const bool enabled = box.isEnabled();
+    const bool hot = enabled && (box.isMouseOver(true) || box.isPopupActive());
+    g.setGradientFill(juce::ColourGradient(juce::Colour::fromRGB(9, 12, 18), 0.0f, area.getY(),
+                                            juce::Colour::fromRGB(19, 23, 32), 0.0f, area.getBottom(), false));
+    g.fillRoundedRectangle(area, 6.0f);
+    g.setColour(enabled ? (hot || box.hasKeyboardFocus(true) ? mint.withAlpha(0.6f)
+                                                             : juce::Colours::white.withAlpha(0.10f))
+                        : border.withAlpha(0.45f));
+    g.drawRoundedRectangle(area, 6.0f, 1.0f);
+    g.setColour(juce::Colours::white.withAlpha(0.05f));
+    g.drawVerticalLine(width - 28, area.getY() + 5.0f, area.getBottom() - 5.0f);
     juce::Path arrow;
-    arrow.startNewSubPath(static_cast<float>(width - 19), static_cast<float>(height) * 0.43f);
-    arrow.lineTo(static_cast<float>(width - 15), static_cast<float>(height) * 0.58f);
-    arrow.lineTo(static_cast<float>(width - 11), static_cast<float>(height) * 0.43f);
-    g.setColour(box.isEnabled() ? mint : muted.withAlpha(0.35f));
-    g.strokePath(arrow, juce::PathStrokeType(1.5f));
+    arrow.startNewSubPath(static_cast<float>(width - 18), static_cast<float>(height) * 0.42f);
+    arrow.lineTo(static_cast<float>(width - 14), static_cast<float>(height) * 0.58f);
+    arrow.lineTo(static_cast<float>(width - 10), static_cast<float>(height) * 0.42f);
+    if (enabled)
+        glowStroke(g, arrow, mint, 1.5f);
+    else
+    {
+        g.setColour(muted.withAlpha(0.35f));
+        g.strokePath(arrow, juce::PathStrokeType(1.5f));
+    }
 }
 
 juce::Font CORESynthAudioProcessorEditor::SynthLookAndFeel::getComboBoxFont(juce::ComboBox&)
@@ -195,9 +300,23 @@ CORESynthAudioProcessorEditor::LogoButton::LogoButton()
 void CORESynthAudioProcessorEditor::LogoButton::paintButton(juce::Graphics& g,
                                                             bool isMouseOver, bool isButtonDown)
 {
-    g.setFont(juce::Font(juce::FontOptions(25.0f, juce::Font::bold)));
-    g.setColour(isMouseOver || isButtonDown ? mint : foreground);
-    g.drawText(getButtonText(), getLocalBounds(), juce::Justification::centredLeft);
+    const bool hot = isMouseOver || isButtonDown;
+    const auto font = juce::Font(juce::FontOptions(26.0f, juce::Font::bold)).withExtraKerningFactor(0.04f);
+    juce::AttributedString text;
+    text.append("CORE", font, hot ? juce::Colours::white : foreground);
+    text.append("//", font, hot ? mint.brighter(0.3f) : mint);
+    text.append("SYNTH", font, hot ? juce::Colours::white : foreground);
+    text.setJustification(juce::Justification::centredLeft);
+    juce::TextLayout layout;
+    layout.createLayout(text, static_cast<float>(getWidth()));
+    const auto bounds = getLocalBounds().toFloat();
+    if (hot)
+    {
+        g.setColour(mint.withAlpha(0.08f));
+        g.fillRoundedRectangle(bounds.withWidth(juce::jmin(bounds.getWidth(), layout.getWidth() + 14.0f))
+                                     .translated(-7.0f, 0.0f), 8.0f);
+    }
+    layout.draw(g, bounds);
 }
 
 CORESynthAudioProcessorEditor::MasterMeter::MasterMeter(CORESynthAudioProcessor& p)
@@ -228,10 +347,10 @@ void CORESynthAudioProcessorEditor::MasterMeter::timerCallback()
 void CORESynthAudioProcessorEditor::MasterMeter::paint(juce::Graphics& g)
 {
     const auto bounds = getLocalBounds().toFloat();
-    g.setColour(juce::Colour::fromRGB(10, 16, 22));
-    g.fillRoundedRectangle(bounds, 3.0f);
-    g.setColour(border);
-    g.drawRoundedRectangle(bounds.reduced(0.5f), 3.0f, 1.0f);
+    g.setColour(juce::Colour::fromRGB(5, 7, 11));
+    g.fillRoundedRectangle(bounds, 4.0f);
+    g.setColour(juce::Colours::white.withAlpha(0.08f));
+    g.drawRoundedRectangle(bounds.reduced(0.5f), 4.0f, 1.0f);
 
     constexpr int segmentCount = 12;
     constexpr float segmentGap = 1.5f;
@@ -239,6 +358,7 @@ void CORESynthAudioProcessorEditor::MasterMeter::paint(juce::Graphics& g)
     const float segmentHeight = (bounds.getHeight() - 6.0f
                                  - segmentGap * static_cast<float>(segmentCount - 1))
                                 / static_cast<float>(segmentCount);
+    const auto hot = juce::Colour::fromRGB(255, 76, 96);
     for (int channel = 0; channel < 2; ++channel)
     {
         const auto decibels = juce::Decibels::gainToDecibels(peaks[channel], -60.0f);
@@ -251,22 +371,19 @@ void CORESynthAudioProcessorEditor::MasterMeter::paint(juce::Graphics& g)
                          - static_cast<float>(segment + 1) * segmentHeight
                          - static_cast<float>(segment) * segmentGap;
             const auto area = juce::Rectangle<float>(x, y, columnWidth, segmentHeight);
+            const auto level = static_cast<float>(segment) / static_cast<float>(segmentCount - 1);
+            const auto colour = segment >= 10 ? hot
+                              : segment >= 8 ? amber
+                              : mint.interpolatedWith(blue, 1.0f - level * 1.25f);
             if (segment >= activeSegments)
             {
-                g.setColour(juce::Colour::fromRGB(39, 51, 61));
+                g.setColour(colour.withAlpha(0.10f));
+                g.fillRoundedRectangle(area, 1.0f);
+                continue;
             }
-            else if (segment >= 10)
-            {
-                g.setColour(juce::Colour::fromRGB(239, 91, 82));
-            }
-            else if (segment >= 8)
-            {
-                g.setColour(amber);
-            }
-            else
-            {
-                g.setColour(mint);
-            }
+            g.setColour(colour.withAlpha(0.25f));
+            g.fillRoundedRectangle(area.expanded(1.0f), 1.5f);
+            g.setColour(colour);
             g.fillRoundedRectangle(area, 1.0f);
         }
     }
@@ -428,10 +545,16 @@ void CORESynthAudioProcessorEditor::WaveDisplay::loadFile(const juce::File& file
 void CORESynthAudioProcessorEditor::WaveDisplay::paint(juce::Graphics& g)
 {
     const auto area = getLocalBounds().toFloat();
-    g.setColour(juce::Colour::fromRGB(11, 20, 27));
-    g.fillRoundedRectangle(area, 4.0f);
-    g.setColour(border.withAlpha(0.8f));
-    g.drawRoundedRectangle(area.reduced(0.5f), 4.0f, 1.0f);
+    g.setGradientFill(juce::ColourGradient(juce::Colour::fromRGB(4, 8, 13), 0.0f, area.getY(),
+                                            juce::Colour::fromRGB(10, 18, 26), 0.0f, area.getBottom(), false));
+    g.fillRoundedRectangle(area, 6.0f);
+    g.setGradientFill(juce::ColourGradient(mint.withAlpha(0.07f), area.getCentreX(), area.getCentreY(),
+                                            mint.withAlpha(0.0f), area.getX(), area.getY(), true));
+    g.fillRoundedRectangle(area, 6.0f);
+    g.setColour(juce::Colours::black.withAlpha(0.6f));
+    g.drawRoundedRectangle(area.reduced(0.5f), 6.0f, 1.0f);
+    g.setColour(juce::Colours::white.withAlpha(0.06f));
+    g.drawRoundedRectangle(area.reduced(1.5f), 5.0f, 1.0f);
 
     const int engineIndex = juce::jlimit(0, 3, engine.getSelectedId() - 1);
     const int typeIndex = juce::jlimit(0, 3, waveform.getSelectedId() - 1);
@@ -456,22 +579,24 @@ void CORESynthAudioProcessorEditor::WaveDisplay::paint(juce::Graphics& g)
         case 3: title = "EXPERIMENTAL / TEXTURE B"; break;
         default: title = "ANALOG / " + waveNames[typeIndex]; break;
     }
-    g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+    g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)).withExtraKerningFactor(0.08f));
     g.setColour(mint.withAlpha(0.9f));
-    g.drawText(title, 8, 3, getWidth() - 16, 15, juce::Justification::centredLeft);
+    g.drawText(title, 9, 3, getWidth() - 18, 15, juce::Justification::centredLeft);
 
     const auto plot = area.withTrimmedTop(21.0f).reduced(8.0f, 4.0f);
-    g.setColour(juce::Colour::fromRGB(41, 65, 72).withAlpha(0.65f));
-    for (int i = 0; i <= 4; ++i)
+    g.setColour(mint.withAlpha(0.07f));
+    for (int i = 0; i <= 8; ++i)
     {
-        const auto x = plot.getX() + plot.getWidth() * static_cast<float>(i) / 4.0f;
+        const auto x = plot.getX() + plot.getWidth() * static_cast<float>(i) / 8.0f;
         g.drawVerticalLine(juce::roundToInt(x), plot.getY(), plot.getBottom());
     }
-    for (int i = 0; i <= 2; ++i)
+    for (int i = 0; i <= 4; ++i)
     {
-        const auto y = plot.getY() + plot.getHeight() * static_cast<float>(i) / 2.0f;
+        const auto y = plot.getY() + plot.getHeight() * static_cast<float>(i) / 4.0f;
         g.drawHorizontalLine(juce::roundToInt(y), plot.getX(), plot.getRight());
     }
+    g.setColour(mint.withAlpha(0.16f));
+    g.drawHorizontalLine(juce::roundToInt(plot.getCentreY()), plot.getX(), plot.getRight());
 
     if (showSample)
     {
@@ -533,7 +658,8 @@ void CORESynthAudioProcessorEditor::WaveDisplay::paint(juce::Graphics& g)
         };
         for (int i = 0; i < 5; ++i)
             drawFrame(static_cast<float>(i) / 4.0f, static_cast<float>(i - 2) * 3.0f,
-                      mint.withAlpha(0.25f));
+                      violet.interpolatedWith(mint, static_cast<float>(i) / 4.0f).withAlpha(0.28f));
+        drawFrame(static_cast<float>(position->getValue()), 0.0f, mint.withAlpha(0.25f));
         drawFrame(static_cast<float>(position->getValue()), 0.0f, mint);
         return;
     }
@@ -551,12 +677,16 @@ void CORESynthAudioProcessorEditor::WaveDisplay::paint(juce::Graphics& g)
         if (i == 0) wave.startNewSubPath(x, y);
         else wave.lineTo(x, y);
     }
-    g.setColour(mint.withAlpha(0.13f));
-    g.strokePath(wave, juce::PathStrokeType(4.0f, juce::PathStrokeType::curved,
-                                            juce::PathStrokeType::rounded));
-    g.setColour(mint);
-    g.strokePath(wave, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved,
-                                            juce::PathStrokeType::rounded));
+    juce::Path fill(wave);
+    fill.lineTo(plot.getRight(), plot.getCentreY());
+    fill.lineTo(plot.getX(), plot.getCentreY());
+    fill.closeSubPath();
+    juce::ColourGradient fillGradient(mint.withAlpha(0.32f), 0.0f, plot.getY(),
+                                      violet.withAlpha(0.28f), 0.0f, plot.getBottom(), false);
+    fillGradient.addColour(0.5, mint.withAlpha(0.02f));
+    g.setGradientFill(fillGradient);
+    g.fillPath(fill);
+    glowStroke(g, wave, mint, 1.5f);
 }
 
 void CORESynthAudioProcessorEditor::addKnob(const juce::String& id, const juce::String& name,
@@ -1185,16 +1315,57 @@ CORESynthAudioProcessorEditor::~CORESynthAudioProcessorEditor()
 
 void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
 {
-    g.setGradientFill(juce::ColourGradient(juce::Colour::fromRGB(23, 33, 43), 0.0f, 0.0f,
-                                            background, 0.0f, static_cast<float>(getHeight()), false));
-    g.fillAll();
-    g.setColour(muted);
-    g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+    if (backgroundCache.getWidth() != getWidth() || backgroundCache.getHeight() != getHeight())
+    {
+        backgroundCache = juce::Image(juce::Image::RGB, juce::jmax(1, getWidth()), juce::jmax(1, getHeight()), false);
+        juce::Graphics bg(backgroundCache);
+        const auto w = static_cast<float>(getWidth());
+        const auto h = static_cast<float>(getHeight());
+        bg.setGradientFill(juce::ColourGradient(juce::Colour::fromRGB(15, 18, 28), 0.0f, 0.0f,
+                                                 background, 0.0f, h, false));
+        bg.fillAll();
+        bg.setGradientFill(juce::ColourGradient(mint.withAlpha(0.10f), w * 0.18f, h * 0.12f,
+                                                 mint.withAlpha(0.0f), w * 0.70f, h * 0.55f, true));
+        bg.fillAll();
+        bg.setGradientFill(juce::ColourGradient(violet.withAlpha(0.11f), w * 0.86f, h * 0.92f,
+                                                 violet.withAlpha(0.0f), w * 0.30f, h * 0.30f, true));
+        bg.fillAll();
+        bg.setGradientFill(juce::ColourGradient(magenta.withAlpha(0.05f), w * 0.55f, h * 0.50f,
+                                                 magenta.withAlpha(0.0f), w * 0.95f, h * 0.10f, true));
+        bg.fillAll();
+        bg.setColour(juce::Colours::white.withAlpha(0.022f));
+        for (int y = 116; y < getHeight(); y += 18)
+            for (int x = 10; x < getWidth(); x += 18)
+                bg.fillRect(x, y, 1, 1);
+
+        bg.setGradientFill(juce::ColourGradient(juce::Colour::fromRGB(18, 22, 33), 0.0f, 0.0f,
+                                                 juce::Colour::fromRGB(9, 11, 17), 0.0f, 58.0f, false));
+        bg.fillRect(0.0f, 0.0f, w, 58.0f);
+        juce::ColourGradient headerLine(mint.withAlpha(0.0f), 0.0f, 58.0f, violet.withAlpha(0.0f), w, 58.0f, false);
+        headerLine.addColour(0.15, mint.withAlpha(0.85f));
+        headerLine.addColour(0.55, violet.withAlpha(0.6f));
+        headerLine.addColour(0.85, magenta.withAlpha(0.35f));
+        bg.setGradientFill(headerLine);
+        bg.fillRect(0.0f, 57.0f, w, 1.0f);
+        headerLine.multiplyOpacity(0.18f);
+        bg.setGradientFill(headerLine);
+        bg.fillRect(0.0f, 58.0f, w, 6.0f);
+
+        bg.setColour(juce::Colours::black.withAlpha(0.35f));
+        bg.fillRoundedRectangle(14.0f, 62.0f, w - 28.0f, 38.0f, 9.0f);
+        bg.setColour(juce::Colours::white.withAlpha(0.05f));
+        bg.drawRoundedRectangle(14.5f, 62.5f, w - 29.0f, 37.0f, 9.0f, 1.0f);
+
+        bg.setGradientFill(juce::ColourGradient(juce::Colours::black.withAlpha(0.0f), w * 0.5f, h * 0.45f,
+                                                 juce::Colours::black.withAlpha(0.45f), 0.0f, 0.0f, true));
+        bg.fillAll();
+    }
+    g.drawImageAt(backgroundCache, 0, 0);
+
+    g.setColour(muted.withAlpha(0.8f));
+    g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)).withExtraKerningFactor(0.14f));
     if (!rackStatus.isVisible())
         g.drawText("POLYPHONIC INSTRUMENT", 700, 20, 312, 18, juce::Justification::centredRight);
-    g.setColour(border);
-    g.drawHorizontalLine(58, 20.0f, 1140.0f);
-    g.drawHorizontalLine(104, 20.0f, 1140.0f);
 
     if (const auto error = processor.getStateError(); error.isNotEmpty())
     {
