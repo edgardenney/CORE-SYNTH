@@ -31,6 +31,12 @@ void restoreParameterState(juce::AudioProcessorValueTreeState& parameters, juce:
         const auto id = "osc" + juce::String(i) + "_pulse_width";
         if (!state.getChildWithProperty("id", id).isValid())
             missing.add(id);
+        for (const auto* suffix : { "_unison", "_unison_detune", "_unison_spread" })
+        {
+            const auto unisonId = "osc" + juce::String(i) + suffix;
+            if (!state.getChildWithProperty("id", unisonId).isValid())
+                missing.add(unisonId);
+        }
     }
     for (int i = 1; i <= 3; ++i)
         for (const auto* suffix : { "_wavetable", "_wt_position", "_sample_enabled",
@@ -195,6 +201,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout CORESynthAudioProcessor::cre
             "OSC " + juce::String(i) + " Type", 0, 3, 1));
         parameters.push_back(std::make_unique<juce::AudioParameterInt>(prefix + "_engine",
             "OSC " + juce::String(i) + " Engine", 0, 3, i == 1 ? 0 : 1));
+        parameters.push_back(std::make_unique<juce::AudioParameterInt>(prefix + "_unison",
+            "OSC " + juce::String(i) + " Unison Voices", 1, 8, 1));
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(prefix + "_unison_detune",
+            "OSC " + juce::String(i) + " Unison Detune", 0.0f, 1.0f, 0.2f));
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(prefix + "_unison_spread",
+            "OSC " + juce::String(i) + " Unison Spread", 0.0f, 1.0f, 0.5f));
     }
 
     parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
@@ -772,6 +784,9 @@ void CORESynthAudioProcessor::loadFactoryPreset(int index)
         set(prefix + "_detune", (i == 0 ? 0.0f : (i % 2 == 0 ? detune : -detune))
                                + (variation - 4.5f) * 0.12f);
         set(prefix + "_pan", pans[i] * (0.4f + brightness * 0.5f));
+        set(prefix + "_unison", 1.0f);
+        set(prefix + "_unison_detune", 0.2f);
+        set(prefix + "_unison_spread", 0.5f);
         if (i < 3)
         {
             set(prefix + "_wavetable", 0.0f);
@@ -1135,21 +1150,21 @@ SynthVoice::SynthVoice(const core::wavetable::Bank& bank) : wavetableBank(bank)
 {
 }
 
-float SynthVoice::oscValue(int index, float baseFrequency, const OscillatorSettings& settings)
+float SynthVoice::oscValue(int index, int unisonVoice, float frequency, const OscillatorSettings& settings)
 {
-    const float frequency = baseFrequency * std::pow(2.0f, settings.detune / 12.0f);
     const float phaseIncrement = juce::jlimit(0.0f, 0.5f, frequency / static_cast<float>(sampleRate));
-    oscPhase[index] += phaseIncrement;
-    if (oscPhase[index] >= 1.0f)
-        oscPhase[index] -= 1.0f;
+    float& phase = oscPhase[index][unisonVoice];
+    phase += phaseIncrement;
+    if (phase >= 1.0f)
+        phase -= 1.0f;
 
     if (settings.wavetable)
-        return wavetableBank.sample(oscPhase[index], settings.position, phaseIncrement);
+        return wavetableBank.sample(phase, settings.position, phaseIncrement);
 
     const float analogValue = coresynth::analog::renderWaveform(
-        settings.type, oscPhase[index], phaseIncrement, settings.pulseWidth);
+        settings.type, phase, phaseIncrement, settings.pulseWidth);
 
-    const float theta = juce::MathConstants<float>::twoPi * oscPhase[index];
+    const float theta = juce::MathConstants<float>::twoPi * phase;
     switch (settings.engine)
     {
         case 1:
@@ -1157,11 +1172,11 @@ float SynthVoice::oscValue(int index, float baseFrequency, const OscillatorSetti
                  + (phaseIncrement * 2.0f < 0.5f ? 0.28f * std::sin(2.0f * theta) : 0.0f)
                  + (phaseIncrement * 3.0f < 0.5f ? 0.17f * std::sin(3.0f * theta) : 0.0f);
         case 2:
-            return 0.7f * analogValue + 0.3f * std::sin(theta * 5.0f + oscPhase[index] * 17.0f);
+            return 0.7f * analogValue + 0.3f * std::sin(theta * 5.0f + phase * 17.0f);
         case 3:
         {
-            const float grain = std::sin(theta) * (1.0f - std::exp(-12.0f * oscPhase[index]));
-            return grain * (oscPhase[index] < 0.5f ? 1.0f : -0.35f);
+            const float grain = std::sin(theta) * (1.0f - std::exp(-12.0f * phase));
+            return grain * (phase < 0.5f ? 1.0f : -0.35f);
         }
         default:
             return analogValue;
@@ -1194,8 +1209,9 @@ void SynthVoice::startNote(int midiNoteNumber, float velocity,
                            juce::SynthesiserSound*, int pitchWheel)
 {
     noteGate = true;
-    for (float& phase : oscPhase)
-        phase = 0.0f;
+    for (auto& phases : oscPhase)
+        for (int v = 0; v < maxUnison; ++v)
+            phases[v] = v == 0 ? 0.0f : std::fmod(static_cast<float>(v) * 0.618034f, 1.0f);
     for (std::size_t i = 0; i < samplePlayers.size(); ++i)
     {
         samplePlayers[i].reset();
@@ -1345,6 +1361,15 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
     static constexpr const char* pulseWidthIds[] {
         "osc1_pulse_width", "osc2_pulse_width", "osc3_pulse_width", "osc4_pulse_width"
     };
+    static constexpr const char* unisonIds[] { "osc1_unison", "osc2_unison", "osc3_unison", "osc4_unison" };
+    static constexpr const char* unisonDetuneIds[] {
+        "osc1_unison_detune", "osc2_unison_detune", "osc3_unison_detune", "osc4_unison_detune"
+    };
+    static constexpr const char* unisonSpreadIds[] {
+        "osc1_unison_spread", "osc2_unison_spread", "osc3_unison_spread", "osc4_unison_spread"
+    };
+    std::array<std::array<float, maxUnison>, 4> unisonOffsets {};
+    std::array<std::array<float, maxUnison>, 4> unisonRatios {};
     ModulationRoute routes[coresynth::modulation::routeCount];
     for (std::size_t i = 0; i < coresynth::modulation::sourceParameterIds.size(); ++i)
     {
@@ -1375,8 +1400,22 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
             static_cast<int>(parameterValue(*parameters, typeIds[i])),
             static_cast<int>(parameterValue(*parameters, engineIds[i])),
             i < 3 && parameterValue(*parameters, wavetableIds[i]) >= 0.5f,
-            0.0f
+            0.0f,
+            juce::jlimit(1, maxUnison, static_cast<int>(parameterValue(*parameters, unisonIds[i]))),
+            parameterValue(*parameters, unisonDetuneIds[i]),
+            parameterValue(*parameters, unisonSpreadIds[i])
         };
+        {
+            const auto voices = oscillators[i].unison;
+            for (int v = 0; v < maxUnison; ++v)
+            {
+                const auto offset = voices <= 1 ? 0.0f
+                                  : 2.0f * static_cast<float>(v) / static_cast<float>(voices - 1) - 1.0f;
+                unisonOffsets[static_cast<std::size_t>(i)][static_cast<std::size_t>(v)] = offset;
+                unisonRatios[static_cast<std::size_t>(i)][static_cast<std::size_t>(v)] =
+                    std::pow(2.0f, offset * oscillators[i].unisonDetune * 0.5f / 12.0f);
+            }
+        }
         if (i < 3)
         {
             wavetablePositions[static_cast<std::size_t>(i)].setTargetValue(
@@ -1557,9 +1596,28 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
             }
             else
             {
-                const auto value = oscValue(i, frequency, oscillator) * oscillator.level;
-                mixedLeft += value * leftGain;
-                mixedRight += value * rightGain;
+                const auto detunedFrequency = frequency * std::pow(2.0f, oscillator.detune / 12.0f);
+                const auto voices = oscillator.unison;
+                if (voices <= 1)
+                {
+                    const auto value = oscValue(i, 0, detunedFrequency, oscillator) * oscillator.level;
+                    mixedLeft += value * leftGain;
+                    mixedRight += value * rightGain;
+                }
+                else
+                {
+                    const auto gain = oscillator.level / std::sqrt(static_cast<float>(voices));
+                    for (int v = 0; v < voices; ++v)
+                    {
+                        const auto offset = unisonOffsets[static_cast<std::size_t>(i)][static_cast<std::size_t>(v)];
+                        const auto value = oscValue(i, v, detunedFrequency
+                                                    * unisonRatios[static_cast<std::size_t>(i)][static_cast<std::size_t>(v)],
+                                                    oscillator) * gain;
+                        const auto voicePan = juce::jlimit(-1.0f, 1.0f, pan + offset * oscillator.unisonSpread);
+                        mixedLeft += value * std::sqrt(0.5f * (1.0f - voicePan));
+                        mixedRight += value * std::sqrt(0.5f * (1.0f + voicePan));
+                    }
+                }
             }
         }
         const auto subLevel = juce::jlimit(0.0f, 1.0f,

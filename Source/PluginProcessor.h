@@ -53,6 +53,8 @@ private:
         int type, engine;
         bool wavetable;
         float position;
+        int unison;
+        float unisonDetune, unisonSpread;
     };
 
     struct ModulationRoute
@@ -62,7 +64,8 @@ private:
     };
 
     enum class EnvelopeStage { idle, attack, decay, sustain, release };
-    float oscPhase[4] {};
+    static constexpr int maxUnison = 8;
+    float oscPhase[4][maxUnison] {};
     const core::wavetable::Bank& wavetableBank;
     std::array<juce::SmoothedValue<float>, 3> wavetablePositions;
     std::array<core::sample::Player, 3> samplePlayers;
@@ -87,7 +90,7 @@ private:
     juce::dsp::StateVariableTPTFilter<float> filter1;
     juce::dsp::StateVariableTPTFilter<float> filter2;
 
-    float oscValue(int index, float baseFrequency, const OscillatorSettings& settings);
+    float oscValue(int index, int unisonVoice, float frequency, const OscillatorSettings& settings);
 };
 
 class SynthSound : public juce::SynthesiserSound

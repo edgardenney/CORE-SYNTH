@@ -2058,6 +2058,9 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
         addKnob(prefix + "_level", "LEVEL", { x + 184, 184, 64, 49 }, mint);
         addKnob(prefix + "_pan", "PAN", { x + 184, 244, 64, 45 }, blue);
         addKnob(prefix + "_detune", "TUNE", { x + 184, 244, 64, 45 }, mint);
+        addKnob(prefix + "_unison", "VOICES", { x + 16, 406, 64, 64 }, violet);
+        addKnob(prefix + "_unison_detune", "DETUNE", { x + 104, 406, 64, 64 }, violet);
+        addKnob(prefix + "_unison_spread", "SPREAD", { x + 192, 406, 64, 64 }, violet);
     }
 
     addChoice("sub_wave", "Sub waveform", { "Sine", "Square" }, { 882, 156, 100, 24 });
@@ -2517,6 +2520,7 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
                           i == 3 ? "OSC 04  /  LEGACY" : "CHANNEL  /  0" + juce::String(i + 1),
                           i == 3 ? "PRESERVED OSCILLATOR" : "LEVEL  +  STEREO POSITION", mint);
                 drawAlphanumericReadout(g, { 36.0f + i * 282.0f, 558.0f, 240.0f, 40.0f }, oscillatorModelName(i));
+                caption(g, "UNISON  /  VOICES  -  DETUNE  -  SPREAD", 36 + i * 282, 390, 230);
             }
             break;
         case Page::effects:
@@ -2878,13 +2882,15 @@ bool CORESynthAudioProcessorEditor::isVisibleOnPage(const juce::String& id, Page
     switch (page)
     {
         case Page::oscillator:
-            return (id.startsWith("osc") && !id.startsWith("osc4_") && !id.endsWith("_pan"))
+            return (id.startsWith("osc") && !id.startsWith("osc4_") && !id.endsWith("_pan")
+                    && !id.contains("_unison"))
                 || id.startsWith("sub_") || id.startsWith("noise_") || id.startsWith("sampler_")
                 || id == "attack" || id == "decay" || id == "sustain" || id == "release"
                 || id == "lfo_rate" || id == "lfo_depth"
                 || id.startsWith("filter") || id.startsWith("cutoff") || id.startsWith("resonance");
         case Page::mix:
-            return (id.startsWith("osc") && (id.endsWith("_level") || id.endsWith("_pan")))
+            return (id.startsWith("osc") && (id.endsWith("_level") || id.endsWith("_pan")
+                                             || id.contains("_unison")))
                 || id.startsWith("osc4_");
         case Page::effects:
             return id.startsWith("fx_");
@@ -3150,12 +3156,18 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
             }
             else
             {
-                moveKnob(prefix + "_level", { x + (mix ? 30 : 100), mix ? 335 : 280, 72, 72 });
-                moveKnob(prefix + "_pan", { x + 170, 335, 72, 72 });
-                moveKnob(prefix + "_detune", { x + 16, mix ? 460 : 280, 72, 72 });
-                moveKnob(prefix + "_pulse_width", { x + 184, mix ? 460 : 280, 72, 72 });
-                moveKnob(prefix + "_wt_position", { x + 184, mix ? 460 : 280, 72, 72 });
-                moveKnob(prefix + "_sample_position", { x + 184, mix ? 460 : 280, 72, 72 });
+                moveKnob(prefix + "_level", { x + (mix ? 30 : 100), mix ? 312 : 280, 72, 72 });
+                moveKnob(prefix + "_pan", { x + 170, mix ? 312 : 335, 72, 72 });
+                moveKnob(prefix + "_detune", { x + 16, mix ? 480 : 280, 64, 64 });
+                moveKnob(prefix + "_pulse_width", { x + 184, mix ? 480 : 280, 64, 64 });
+                moveKnob(prefix + "_wt_position", { x + 184, mix ? 480 : 280, 64, 64 });
+                moveKnob(prefix + "_sample_position", { x + 184, mix ? 480 : 280, 64, 64 });
+            }
+            if (mix)
+            {
+                moveKnob(prefix + "_unison", { x + 16, 406, 64, 64 });
+                moveKnob(prefix + "_unison_detune", { x + 104, 406, 64, 64 });
+                moveKnob(prefix + "_unison_spread", { x + 192, 406, 64, 64 });
             }
             const juce::StringArray grainIds {
                 prefix + "_grain_size", prefix + "_grain_density",

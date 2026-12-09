@@ -2166,6 +2166,55 @@ void testSubAndNoiseSimultaneousModulation()
                 "Legacy and auxiliary destinations on one route must both remain active");
 }
 
+void testOscillatorUnison()
+{
+    const auto renderWith = [](int voices, float detune, float spread)
+    {
+        CORESynthAudioProcessor synth;
+        init(synth, 48000.0);
+        set(synth, "sustain", 1.0f);
+        set(synth, "osc1_pan", 0.0f);
+        set(synth, "osc1_unison", static_cast<float>(voices));
+        set(synth, "osc1_unison_detune", detune);
+        set(synth, "osc1_unison_spread", spread);
+        return render(synth, 24000, 57, 0.8f);
+    };
+
+    const auto single = renderWith(1, 1.0f, 1.0f);
+    double singleDifference = 0.0;
+    for (int i = 4800; i < 24000; ++i)
+        singleDifference += std::abs(single.getSample(0, i) - single.getSample(1, i));
+
+    const auto wide = renderWith(5, 1.0f, 1.0f);
+    const auto left = channelRms(wide, 0, 4800, 24000);
+    const auto right = channelRms(wide, 1, 4800, 24000);
+    double difference = 0.0;
+    for (int i = 4800; i < 24000; ++i)
+        difference += std::abs(wide.getSample(0, i) - wide.getSample(1, i));
+    require(left > 0.01f && right > 0.01f, "Unison voices must produce sound on both channels");
+    require(difference > singleDifference * 2.0 + 19200.0 * 0.005,
+            "Unison spread must widen the stereo image");
+    require(left < channelRms(single, 0, 4800, 24000) * 3.0f,
+            "Unison gain must be normalised");
+
+    CORESynthAudioProcessor source;
+    set(source, "osc2_unison", 7.0f);
+    set(source, "osc2_unison_detune", 0.9f);
+    auto oldState = source.getAPVTS().copyState();
+    for (int i = oldState.getNumChildren(); --i >= 0;)
+        if (oldState.getChild(i).getProperty("id").toString().contains("_unison"))
+            oldState.removeChild(i, nullptr);
+    juce::MemoryBlock oldData;
+    if (auto xml = oldState.createXml())
+        juce::AudioProcessor::copyXmlToBinary(*xml, oldData);
+    CORESynthAudioProcessor restored;
+    set(restored, "osc2_unison", 6.0f);
+    restore(restored, oldData);
+    require(std::abs(restored.getAPVTS().getRawParameterValue("osc2_unison")->load() - 1.0f) < 0.0001f
+            && std::abs(restored.getAPVTS().getRawParameterValue("osc2_unison_detune")->load() - 0.2f) < 0.0001f,
+            "Unison must default to one voice when loading an older state");
+}
+
 void testMasterOutputMeter()
 {
     CORESynthAudioProcessor synth;
@@ -3277,6 +3326,7 @@ int main(int argc, char* argv[])
         testSubAndNoiseSimultaneousModulation();
         testMacroModulation();
         testMacroParametersAndState();
+        testOscillatorUnison();
         testMasterOutputMeter();
         testSampleRatesAndState();
         testMixAndEffects();
