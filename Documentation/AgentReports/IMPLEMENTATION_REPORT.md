@@ -41,16 +41,19 @@ compatibility or hardware-audio test.
   eight simultaneous active modules. The original drive/delay/reverb remain
   fixed effects. A separate rack after them now supports eight ordered slots,
   with saturator, stereo delay, gain utility, DC offset remover and four
-  second-order low-pass, high-pass, band-pass and notch filters; it starts
+  second-order low-pass, high-pass, band-pass and notch filters, a three-band
+  parametric EQ and a five-band fixed-frequency graphic EQ; it starts
   bypassed for compatibility.
   Rack parameters and order are saved with host state. The remaining effect
   catalog, oversampling and rack-specific presets are not implemented.
-- Standalone DSP cores exist for six EQ/filter types and six dynamics types.
-  Four filters are connected to the rack; the two EQs and dynamics cores remain
-  standalone. Rack filter frequency and Q use 20 ms smoothing, while type/order
+- DSP cores exist for six EQ/filter types and six dynamics types.
+  All six EQ/filter types are connected to the rack; dynamics remain
+  standalone. Parametric bands have frequency, Q and gain controls; graphic
+  bands have fixed 100, 250, 500, 1000 and 2000 Hz centres with adjustable gains.
+  Rack filter and EQ controls use 20 ms smoothing, while type/order
   changes fade through bypass. Rapid resonant automation can still produce
-  transients. Filters support 8–384 kHz; cutoff is limited to 0.49 times the
-  sample rate, and selecting a filter below 8 kHz bypasses the rack with an
+  transients. Filters and EQ support 8–384 kHz; variable frequency is limited to 0.49 times the
+  sample rate, and selecting a filter or EQ below 8 kHz bypasses the rack with an
   error indicator. The dynamics cores include a
   sample-peak limiter (not true-peak) and a non-oversampled clipper.
 - Analog pulse width is now a host parameter with an OSC-page control and a

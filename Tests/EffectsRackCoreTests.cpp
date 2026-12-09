@@ -668,6 +668,7 @@ void testFilterInvalidAndAutomation()
         require(!rack.setSlot(0, bad) && rack.getSlot(0)->filterFrequencyHz == 1000,
                 "Invalid filter frequency accepted");
     }
+
     for (auto invalid : { std::numeric_limits<float>::quiet_NaN(),
                           std::numeric_limits<float>::infinity(), 0.0f, 11.0f })
     {
@@ -695,6 +696,56 @@ void testFilterInvalidAndAutomation()
                 && std::isfinite(l) && std::isfinite(r), "Filter automation non-finite");
     }
 }
+void testEQSlots()
+{
+    for (auto type : { Rack::Effect::parametricEQ, Rack::Effect::graphicEQ })
+    {
+        Rack rack;
+        Rack::Slot slot;
+        slot.effect = type;
+        slot.enabled = true;
+        if (type == Rack::Effect::parametricEQ)
+            slot.eqBands[1].gainDb = 12;
+        else
+            slot.graphicGains[3] = 12;
+        require(rack.prepare(48000) && rack.setSlot(3, slot), "EQ setup");
+        double inputEnergy = 0, outputEnergy = 0;
+        for (int i = 0; i < 16000; ++i)
+        {
+            float l = static_cast<float>(std::sin(2 * 3.141592653589793 * 1000 * i / 48000));
+            float r = -l * 0.5f;
+            const auto input = l;
+            require(rack.process(&l, &r, 1) && std::abs(r + 0.5f * l) < 1e-5,
+                    "EQ stereo processing");
+            if (i >= 8000) { inputEnergy += input * input; outputEnergy += l * l; }
+        }
+        require(std::sqrt(outputEnergy / inputEnergy) > 3.9, "EQ boost response");
+        slot.mix = 0;
+        require(rack.setSlot(3, slot), "EQ dry mix setup");
+        float dryL = 0.3f, dryR = -0.2f;
+        rack.process(&dryL, &dryR, 1);
+        require(near(dryL, 0.3f) && near(dryR, -0.2f), "EQ zero mix must pass dry signal");
+        slot.enabled = false;
+        slot.mix = 1;
+        require(rack.setSlot(3, slot), "EQ bypass setup");
+        dryL = 0.3f; dryR = -0.2f;
+        rack.process(&dryL, &dryR, 1);
+        require(near(dryL, 0.3f) && near(dryR, -0.2f), "EQ bypass must pass dry signal");
+        slot.enabled = true;
+        auto invalid = slot;
+        invalid.eqBands[0].q = 0;
+        require(!rack.setSlot(3, invalid), "Invalid EQ must be rejected");
+        invalid = slot;
+        invalid.graphicGains[0] = std::numeric_limits<float>::quiet_NaN();
+        require(!rack.setSlot(3, invalid), "Nonfinite graphic gain must be rejected");
+        require(rack.setSlot(3, {}) && rack.setSlot(3, slot), "EQ switch");
+        float l = 0, r = 0;
+        rack.process(&l, &r, 1);
+        require(l == 0 && r == 0, "EQ switch must reset history");
+        require(!rack.prepare(7999) && rack.prepare(48000), "EQ sample-rate validation");
+    }
+}
+
 } // namespace
 
 int main()
@@ -717,6 +768,7 @@ int main()
         testFilterMixAndBypass();
         testFilterStateAndSwitching();
         testFilterInvalidAndAutomation();
+        testEQSlots();
         std::cout << "EffectsRackCore tests passed\n";
         return 0;
     }

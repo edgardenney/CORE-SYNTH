@@ -782,12 +782,111 @@ void testWavetableIntegration()
         auto* type = params.getParameter("rack1_type");
         require(type != nullptr && type->getNumSteps() == 128,
                 "Rack effect automation range must remain fixed");
-        for (int value = 0; value <= 8; ++value)
+        for (int value = 0; value <= 10; ++value)
             require(std::abs(type->convertTo0to1(static_cast<float>(value)) - value / 127.0f) < 1e-6f,
                     "Rack type normalized values must stay fixed");
         require(std::abs(params.getParameter("rack1_drive")->convertTo0to1(10.0f) - 0.5f) < 1e-6f
                 && std::abs(params.getParameter("rack1_time")->convertTo0to1(1000.5f) - 0.5f) < 1e-6f,
                 "Existing rack parameter ranges must stay fixed");
+        {
+            CORESynthAudioProcessor eq;
+            set(eq, "rack_enabled", 1);
+            set(eq, "rack1_enabled", 1);
+            set(eq, "rack1_type", 9);
+            set(eq, "rack1_eq2_gain", 12);
+            coresynth::effects::EffectsRackIntegration adapter(eq.getAPVTS());
+            const auto response = [&adapter]()
+            {
+                double inEnergy = 0, outEnergy = 0;
+                for (int i = 0; i < 10000; ++i)
+                {
+                    float l = static_cast<float>(std::sin(juce::MathConstants<double>::twoPi * 1000 * i / 48000));
+                    float r = -l * 0.5f;
+                    const float input = l;
+                    adapter.process(&l, &r, 1);
+                    require(std::isfinite(l) && std::isfinite(r), "EQ adapter finite output");
+                    if (i >= 5000)
+                    {
+                        require(std::abs(r + 0.5f * l) < 1e-5f, "EQ adapter stereo output");
+                        inEnergy += input * input; outEnergy += l * l;
+                    }
+                }
+                return std::sqrt(outEnergy / inEnergy);
+            };
+            adapter.prepare(48000);
+            require(response() > 3.9, "Parametric EQ must process audio");
+            set(eq, "rack1_type", 10);
+            set(eq, "rack1_graphic4_gain", -12);
+            adapter.prepare(48000);
+            require(response() < 0.26, "Graphic EQ must process audio");
+            CORESynthAudioProcessor reference;
+            set(reference, "rack_enabled", 1);
+            set(reference, "rack1_enabled", 1);
+            set(reference, "rack1_type", 10);
+            set(reference, "rack1_graphic4_gain", -12);
+            coresynth::effects::EffectsRackIntegration unchanged(reference.getAPVTS());
+            adapter.prepare(48000);
+            unchanged.prepare(48000);
+            for (int i = 0; i < 3000; ++i)
+            {
+                float l = static_cast<float>(std::sin(i * 0.13)), r = l, refL = l, refR = r;
+                adapter.process(&l, &r, 1);
+                unchanged.process(&refL, &refR, 1);
+            }
+            set(eq, "rack1_graphic4_gain", 12);
+            float l = 0.25f, r = -0.125f;
+            float refL = l, refR = r;
+            adapter.process(&l, &r, 1);
+            unchanged.process(&refL, &refR, 1);
+            require(std::isfinite(l) && std::abs(l - refL) < 0.001f,
+                    "EQ gain automation must be smoothed");
+            require(response() > 3.9, "Smoothed EQ automation must reach target");
+            adapter.prepare(7999);
+            require(adapter.hasPreparationError(), "EQ below 8 kHz must bypass with error");
+            l = 0.5f; r = -0.25f;
+            adapter.process(&l, &r, 1);
+            require(l == 0.5f && r == -0.25f, "Unsupported EQ rate must bypass");
+            set(eq, "rack1_type", 0);
+            adapter.process(&l, &r, 1);
+            require(!adapter.hasPreparationError(), "Removing EQ must recover");
+            set(eq, "rack1_type", 9);
+            set(eq, "rack1_eq1_frequency", 18000);
+            adapter.prepare(8000);
+            require(!adapter.hasPreparationError(), "EQ frequency must clamp below Nyquist");
+            set(eq, "rack1_eq1_q", 3);
+            set(eq, "rack1_eq1_gain", -7);
+            set(eq, "rack8_graphic5_gain", 6);
+            juce::MemoryBlock state;
+            eq.getStateInformation(state);
+            CORESynthAudioProcessor restored;
+            restore(restored, state);
+            require(restored.getAPVTS().getRawParameterValue("rack1_type")->load() == 9
+                    && std::abs(restored.getAPVTS().getRawParameterValue("rack1_eq1_frequency")->load() - 18000) < 0.1
+                    && std::abs(restored.getAPVTS().getRawParameterValue("rack1_eq1_q")->load() - 3) < 0.001f
+                    && std::abs(restored.getAPVTS().getRawParameterValue("rack1_eq1_gain")->load() + 7) < 0.001f
+                    && std::abs(restored.getAPVTS().getRawParameterValue("rack8_graphic5_gain")->load() - 6) < 0.001f,
+                    "EQ state round trip");
+            auto old = eq.getAPVTS().copyState();
+            for (int i = old.getNumChildren(); --i >= 0;)
+            {
+                auto id = old.getChild(i).getProperty("id").toString();
+                if (id.contains("_eq") || id.contains("_graphic"))
+                    old.removeChild(i, nullptr);
+            }
+            auto xml = old.createXml();
+            juce::MemoryBlock legacy;
+            juce::AudioProcessor::copyXmlToBinary(*xml, legacy);
+            restore(restored, legacy);
+            require(std::abs(restored.getAPVTS().getRawParameterValue("rack1_eq1_frequency")->load() - 200) < 0.01f
+                    && std::abs(restored.getAPVTS().getRawParameterValue("rack1_eq1_q")->load() - 1) < 0.001f
+                    && std::abs(restored.getAPVTS().getRawParameterValue("rack1_eq1_gain")->load()) < 0.001f
+                    && std::abs(restored.getAPVTS().getRawParameterValue("rack8_graphic5_gain")->load()) < 0.001f,
+                    "Legacy states must default EQ parameters");
+            eq.loadFactoryPreset(0);
+            require(std::abs(eq.getAPVTS().getRawParameterValue("rack1_eq1_frequency")->load() - 200) < 0.01f
+                    && std::abs(eq.getAPVTS().getRawParameterValue("rack8_graphic5_gain")->load()) < 0.001f,
+                    "Factory presets must reset EQ parameters");
+        }
         {
             CORESynthAudioProcessor filters;
             set(filters, "rack_enabled", 1);
@@ -2584,7 +2683,7 @@ void testEditor()
     auto* rackOn = dynamic_cast<juce::Button*>(findComponent(*editor, "rack1_enabled"));
     auto* rackPosition = dynamic_cast<juce::Slider*>(findComponent(*editor, "rack1_position"));
     auto* thirdPosition = dynamic_cast<juce::Slider*>(findComponent(*editor, "rack3_position"));
-    require(rackType && rackOn && rackPosition && rackType->getNumItems() == 9,
+    require(rackType && rackOn && rackPosition && rackType->getNumItems() == 11,
             "Rack must expose only implemented effects");
     juce::Label* thirdPositionText = nullptr;
     if (thirdPosition != nullptr)
@@ -2644,6 +2743,37 @@ void testEditor()
     require(std::abs(synth.getAPVTS().getRawParameterValue("rack1_filter_frequency")->load() - 2345) < 0.01f
             && std::abs(synth.getAPVTS().getRawParameterValue("rack1_filter_q")->load() - 2) < 0.001f,
             "Filter GUI must update parameters");
+    visibleControls = rackBaseControls;
+    rackType->setSelectedId(10, juce::sendNotificationSync);
+    for (int band = 1; band <= 3; ++band)
+        for (const auto* field : { "frequency", "q", "gain" })
+        {
+            const auto id = "rack1_eq" + juce::String(band) + "_" + field;
+            auto* control = findComponent(*editor, id);
+            require(control && control->isVisible(), "Parametric EQ control missing");
+            checkLayout(*control, id);
+        }
+    require(!rackControlVisible("graphic1_gain") && !rackControlVisible("filter_q"),
+            "Parametric EQ must hide other controls");
+    auto* eqGain = dynamic_cast<juce::Slider*>(findComponent(*editor, "rack1_eq2_gain"));
+    eqGain->setValue(8, juce::sendNotificationSync);
+    require(std::abs(synth.getAPVTS().getRawParameterValue("rack1_eq2_gain")->load() - 8) < 0.001f,
+            "Parametric EQ control must update host");
+    visibleControls = rackBaseControls;
+    rackType->setSelectedId(11, juce::sendNotificationSync);
+    for (int band = 1; band <= 5; ++band)
+    {
+        const auto id = "rack1_graphic" + juce::String(band) + "_gain";
+        auto* control = findComponent(*editor, id);
+        require(control && control->isVisible(), "Graphic EQ control missing");
+        checkLayout(*control, id);
+    }
+    require(!rackControlVisible("eq2_gain"), "Graphic EQ must hide parametric controls");
+    auto* graphicGain = dynamic_cast<juce::Slider*>(findComponent(*editor, "rack1_graphic3_gain"));
+    graphicGain->setValue(-8, juce::sendNotificationSync);
+    require(std::abs(synth.getAPVTS().getRawParameterValue("rack1_graphic3_gain")->load() + 8) < 0.001f,
+            "Graphic EQ control must update host");
+    rackType->setSelectedId(9, juce::sendNotificationSync);
 #if defined(CORE_SYNTH_TESTING)
     CORESynthStateRestoreTestAccess::prepareRack(synth, 7999);
     CORESynthEditorTestAccess::refreshRackStatus(*synthEditor);

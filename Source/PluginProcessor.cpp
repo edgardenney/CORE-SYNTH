@@ -68,6 +68,22 @@ void restoreParameterState(juce::AudioProcessorValueTreeState& parameters, juce:
             if (!state.getChildWithProperty("id", id).isValid())
                 missing.add(id);
         }
+    for (std::size_t i = 0; i < coresynth::effects::EffectsRackCore::slotCount; ++i)
+    {
+        for (int b = 0; b < 3; ++b)
+            for (const auto* field : { "frequency", "q", "gain" })
+            {
+                const auto id = coresynth::effects::eqParameterId(i, b, field);
+                if (!state.getChildWithProperty("id", id).isValid())
+                    missing.add(id);
+            }
+        for (int b = 0; b < 5; ++b)
+        {
+            const auto id = coresynth::effects::eqParameterId(i, b, "gain", true);
+            if (!state.getChildWithProperty("id", id).isValid())
+                missing.add(id);
+        }
+    }
     for (int i = 1; i <= 3; ++i)
     {
         const auto prefix = "sample" + juce::String(i);
@@ -294,6 +310,27 @@ juce::AudioProcessorValueTreeState::ParameterLayout CORESynthAudioProcessor::cre
             juce::NormalisableRange<float>(0.1f, 10.0f), 0.70710678f));
     }
 
+    // Keep all pre-existing host parameter indices and ranges unchanged.
+    for (std::size_t i = 0; i < coresynth::effects::EffectsRackCore::slotCount; ++i)
+    {
+        const auto name = "Rack Slot " + juce::String(static_cast<int>(i + 1)) + " ";
+        constexpr std::array<float, 3> defaults {200, 1000, 3000};
+        for (int b = 0; b < 3; ++b)
+        {
+            const auto band = name + "Parametric Band " + juce::String(b + 1) + " ";
+            parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+                coresynth::effects::eqParameterId(i, b, "frequency"), band + "Frequency Hz",
+                juce::NormalisableRange<float>(20.0f, 20000.0f, 0.0f, 0.3f), defaults[static_cast<std::size_t>(b)]));
+            parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+                coresynth::effects::eqParameterId(i, b, "q"), band + "Q", 0.1f, 10.0f, 1.0f));
+            parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+                coresynth::effects::eqParameterId(i, b, "gain"), band + "Gain dB", -24.0f, 24.0f, 0.0f));
+        }
+        for (int b = 0; b < 5; ++b)
+            parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+                coresynth::effects::eqParameterId(i, b, "gain", true),
+                name + "Graphic Band " + juce::String(b + 1) + " Gain dB", -24.0f, 24.0f, 0.0f));
+    }
     return { parameters.begin(), parameters.end() };
 }
 
@@ -583,6 +620,16 @@ void CORESynthAudioProcessor::loadFactoryPreset(int index)
                                     "filter_frequency", "filter_q" })
             if (auto* parameter = apvts.getParameter(coresynth::effects::slotParameterId(i, suffix)))
                 parameter->setValueNotifyingHost(parameter->getDefaultValue());
+    for (std::size_t i = 0; i < coresynth::effects::EffectsRackCore::slotCount; ++i)
+    {
+        for (int b = 0; b < 3; ++b)
+            for (const auto* field : { "frequency", "q", "gain" })
+                if (auto* parameter = apvts.getParameter(coresynth::effects::eqParameterId(i, b, field)))
+                    parameter->setValueNotifyingHost(parameter->getDefaultValue());
+        for (int b = 0; b < 5; ++b)
+            if (auto* parameter = apvts.getParameter(coresynth::effects::eqParameterId(i, b, "gain", true)))
+                parameter->setValueNotifyingHost(parameter->getDefaultValue());
+    }
 
     const int wave = static_cast<int>(preset.variation % 4u);
     const float brightness = static_cast<float>((preset.variation * 7u) % 11u) / 10.0f;

@@ -37,6 +37,10 @@ namespace coresynth::effects
 // retain the rack's existing (0,384000] Hz range. A filter may be configured
 // before prepare, but prepare fails if its rate or frequency is incompatible.
 // Invalid prepare disables the rack; setSlot rejects invalid filter values.
+// Parametric EQ has three peaking bands with frequency/Q/gain; graphic EQ has
+// five fixed centres (100, 250, 500, 1000, 2000 Hz), Q 1.4 and gain per band.
+// EQ gain is [-24,24] dB and EQ rates and variable frequency limits match the
+// filters. EQ histories and bypass behave like the filters.
 // Each slot has independent stereo history. Type changes and prepare clear
 // it; frequency/Q updates retain it. Disabled filters advance on silence;
 // zero slot/rack mix still feeds them. No smoothing or crossfade is provided:
@@ -53,7 +57,7 @@ public:
     using Order = std::array<std::size_t, slotCount>;
 
     enum class Effect { none, saturator, delay, gain, dcRemover,
-                        lowPass, highPass, bandPass, notch };
+                        lowPass, highPass, bandPass, notch, parametricEQ, graphicEQ };
 
     struct Slot
     {
@@ -68,6 +72,8 @@ public:
         float cutoffHz = 10.0f;
         float filterFrequencyHz = 1000.0f;
         float filterQ = 0.70710678f;
+        std::array<filters::EQBand, 3> eqBands {{{200, 1, 0}, {1000, 1, 0}, {3000, 1, 0}}};
+        std::array<float, 5> graphicGains {};
     };
 
     struct Levels
@@ -84,9 +90,10 @@ public:
         if (!std::isfinite(sampleRate) || sampleRate <= 0.0 || sampleRate > 384000.0)
             return false;
         for (const auto& slot : slots)
-            if (isFilter(slot.effect)
+            if ((isFilter(slot.effect) || isEQ(slot.effect))
                 && (!filters::detail::validRate(sampleRate)
-                    || !filters::detail::validFrequency(slot.filterFrequencyHz, sampleRate)))
+                    || (isFilter(slot.effect) && !filters::detail::validFrequency(slot.filterFrequencyHz, sampleRate))
+                    || (slot.effect == Effect::parametricEQ && !validBands(slot, sampleRate))))
                 return false;
         try
         {
@@ -105,6 +112,19 @@ public:
                 dcStates[i].prepare(rate, slots[i].cutoffHz);
                 gainStates[i].setGainDb(slots[i].gainDb);
                 filterStates[i].reset();
+                parametricStates[i] = filters::ParametricEQ {};
+                graphicStates[i] = filters::GraphicEQ {};
+                if (filters::detail::validRate(rate))
+                {
+                    parametricStates[i].prepare(rate);
+                    graphicStates[i].prepare(rate);
+                    if (slots[i].effect == Effect::parametricEQ)
+                        for (std::size_t b = 0; b < slots[i].eqBands.size(); ++b)
+                            parametricStates[i].setBand(b, slots[i].eqBands[b]);
+                    if (slots[i].effect == Effect::graphicEQ)
+                        for (std::size_t b = 0; b < slots[i].graphicGains.size(); ++b)
+                            graphicStates[i].setBand(b, graphicFrequencies[b], slots[i].graphicGains[b]);
+                }
                 if (isFilter(slots[i].effect))
                     filterStates[i].coefficients = filters::detail::design(
                         filterType(slots[i].effect), rate, slots[i].filterFrequencyHz,
@@ -130,13 +150,18 @@ public:
     {
         if (id >= slotCount || (slot.effect != Effect::none && slot.effect != Effect::saturator
                                 && slot.effect != Effect::delay && slot.effect != Effect::gain
-                                && slot.effect != Effect::dcRemover && !isFilter(slot.effect))
+                                && slot.effect != Effect::dcRemover && !isFilter(slot.effect)
+                                && !isEQ(slot.effect))
             || !std::isfinite(slot.mix) || !std::isfinite(slot.drive) || !std::isfinite(slot.bias)
             || !std::isfinite(slot.delayMs) || !std::isfinite(slot.feedback)
             || !std::isfinite(slot.gainDb) || !std::isfinite(slot.cutoffHz)
             || !std::isfinite(slot.filterFrequencyHz) || !std::isfinite(slot.filterQ)
             || slot.filterFrequencyHz < 10.0f || slot.filterFrequencyHz > 384000.0 * 0.49
             || !filters::detail::validQ(slot.filterQ)
+            || !validBands(slot, prepared && slot.effect == Effect::parametricEQ ? rate : 384000.0)
+            || !std::all_of(slot.graphicGains.begin(), slot.graphicGains.end(),
+                            [](float gain) { return filters::detail::validGain(gain); })
+            || (isEQ(slot.effect) && prepared && !filters::detail::validRate(rate))
             || (isFilter(slot.effect) && prepared
                 && (!filters::detail::validRate(rate)
                     || !filters::detail::validFrequency(slot.filterFrequencyHz, rate))))
@@ -155,6 +180,8 @@ public:
             state.valid = 0;
             dcStates[id].reset();
             filterStates[id].reset();
+            parametricStates[id].reset();
+            graphicStates[id].reset();
         }
         if (slot.gainDb < slots[id].gainDb || slot.gainDb > slots[id].gainDb)
             gainStates[id].setGainDb(slot.gainDb);
@@ -166,6 +193,12 @@ public:
                 || slot.filterQ != slots[id].filterQ))
             filterStates[id].coefficients = filters::detail::design(
                 filterType(slot.effect), rate, slot.filterFrequencyHz, slot.filterQ);
+        if (prepared && slot.effect == Effect::parametricEQ)
+            for (std::size_t b = 0; b < slot.eqBands.size(); ++b)
+                parametricStates[id].setBand(b, slot.eqBands[b]);
+        if (prepared && slot.effect == Effect::graphicEQ)
+            for (std::size_t b = 0; b < slot.graphicGains.size(); ++b)
+                graphicStates[id].setBand(b, graphicFrequencies[b], slot.graphicGains[b]);
         slots[id] = slot;
         return true;
     }
@@ -221,6 +254,21 @@ public:
     }
 
 private:
+    static constexpr std::array<double, 5> graphicFrequencies {100, 250, 500, 1000, 2000};
+    static bool isEQ(Effect effect) noexcept
+    {
+        return effect == Effect::parametricEQ || effect == Effect::graphicEQ;
+    }
+
+    static bool validBands(const Slot& slot, double rate) noexcept
+    {
+        return std::all_of(slot.eqBands.begin(), slot.eqBands.end(), [rate](const filters::EQBand& band)
+        {
+            return filters::detail::validFrequency(band.frequencyHz, rate)
+                && filters::detail::validQ(band.q) && filters::detail::validGain(band.gainDb);
+        });
+    }
+
     static bool isFilter(Effect effect) noexcept
     {
         return effect == Effect::lowPass || effect == Effect::highPass
@@ -332,6 +380,20 @@ private:
                     wetRight += (r - wetRight) * slot.mix;
                 }
             }
+            else if (isEQ(slot.effect))
+            {
+                float l = slot.enabled ? bounded(wetLeft) : 0.0f;
+                float r = slot.enabled ? bounded(wetRight) : 0.0f;
+                if (slot.effect == Effect::parametricEQ)
+                    parametricStates[id].process(&l, &r, 1);
+                else
+                    graphicStates[id].process(&l, &r, 1);
+                if (slot.enabled)
+                {
+                    wetLeft += (l - wetLeft) * slot.mix;
+                    wetRight += (r - wetRight) * slot.mix;
+                }
+            }
         }
         left = bounded((dryLeft * (1.0 - levels.mix) + wetLeft * levels.mix) * levels.outputGain);
         right = bounded((dryRight * (1.0 - levels.mix) + wetRight * levels.mix) * levels.outputGain);
@@ -343,6 +405,8 @@ private:
     std::array<GainUtility, slotCount> gainStates {};
     mutable std::array<DcOffsetRemover, slotCount> dcStates {};
     mutable std::array<filters::detail::Section, slotCount> filterStates {};
+    mutable std::array<filters::ParametricEQ, slotCount> parametricStates {};
+    mutable std::array<filters::GraphicEQ, slotCount> graphicStates {};
     std::array<Slot, slotCount> slots {};
     Order order { 0, 1, 2, 3, 4, 5, 6, 7 };
     Levels levels {};

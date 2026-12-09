@@ -16,9 +16,14 @@ Eksperimentāls 16 balsu polifonisks sintezators. Idejas autors un veidotājs:
   reverb ar telpas, damping un wet līmeņa vadību.
 - RACK sadaļā pēc iepriekšējiem FX ir astoņi secīgi efekta sloti. Pašlaik
   pieejami Saturator, Stereo delay, Gain utility (-60 līdz +24 dB),
-  DC offset remover (1–30 Hz), Low Pass, High Pass, Band Pass un Notch,
+  DC offset remover (1–30 Hz), Low Pass, High Pass, Band Pass, Notch,
+  Parametric EQ un Graphic EQ,
   nevis 50 efekti. Filtru frekvence ir 20–20000 Hz un Q 0.1–10;
   frekvence DSP tiek ierobežota līdz 0.49 no paraugošanas frekvences.
+  Parametric EQ ir trīs neatkarīgas peaking joslas ar frekvenci (20–20000 Hz),
+  Q (0.1–10) un gain (−24 līdz +24 dB). Graphic EQ ir piecas fiksētas
+  peaking joslas (100, 250, 500, 1000, 2000 Hz, Q 1.4) ar gain vadību
+  (−24 līdz +24 dB). Katru vērtību var mainīt vai ievadīt tās laukā.
   Katram slotam ir
   ieslēgšana, mix un efekta parametri; ORDER nosaka secību, vienādus ORDER
   sakārto pēc slota numura; UP/DOWN pārkārto slotus. RACK ON, INPUT, OUTPUT un RACK MIX vada visu rindu.
@@ -88,12 +93,13 @@ Rack buferi tiek rezervēti sagatavošanas laikā (līdz 384 kHz); ja sagatavoš
 neizdodas, rack tiek apiets un redzams kļūdas paziņojums; veiksmīga atkārtota
 sagatavošana kļūdu notīra. Tipu automatizācijai ir fiksēts diapazons 0–127:
 0 ir tukšs, 1 saturators, 2 delay, 3 gain, 4 DC remover, 5 low-pass,
-6 high-pass, 7 band-pass un 8 notch; pārējie pašlaik tiek apieti.
-Filtru frekvences un Q automatizācija tiek nogludināta 20 ms laikā; tipa
+6 high-pass, 7 band-pass, 8 notch, 9 parametric EQ un 10 graphic EQ;
+pārējie pašlaik tiek apieti.
+Filtru un EQ parametru automatizācija tiek nogludināta 20 ms laikā; tipa
 maiņa pārslēdzas caur rack bypass. Ļoti strauja vai rezonējoša automatizācija
-joprojām var radīt pārejas artefaktus. Filtriem vajadzīga 8–384 kHz
-paraugošanas frekvence: zem 8 kHz, izvēloties filtru, viss rack tiek apiets
-un redzams kļūdas paziņojums; noņemot filtru, darbība atjaunojas.
+joprojām var radīt pārejas artefaktus. Filtriem un EQ vajadzīga 8–384 kHz
+paraugošanas frekvence: zem 8 kHz, izvēloties filtru vai EQ, viss rack tiek apiets
+un redzams kļūdas paziņojums; noņemot to, darbība atjaunojas.
 DC filtrs, mainot cutoff, saglabā savu stāvokli; tipa maiņa un atkārtota
 sagatavošana to notīra. Bypass laikā filtrs tiek darbināts ar nulles signālu.
 

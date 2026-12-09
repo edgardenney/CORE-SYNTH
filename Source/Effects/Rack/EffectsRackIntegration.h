@@ -12,6 +12,12 @@ inline juce::String slotParameterId(std::size_t slot, const char* suffix)
     return "rack" + juce::String(static_cast<int>(slot + 1)) + "_" + suffix;
 }
 
+inline juce::String eqParameterId(std::size_t slot, int band, const char* field, bool graphic = false)
+{
+    return "rack" + juce::String(static_cast<int>(slot + 1))
+         + (graphic ? "_graphic" : "_eq") + juce::String(band + 1) + "_" + field;
+}
+
 // All parameter pointers are resolved off the audio thread. The rack itself is
 // owned exclusively by the audio thread after prepare().
 class EffectsRackIntegration
@@ -38,6 +44,14 @@ public:
             p.cutoff = parameters.getRawParameterValue(slotParameterId(i, "dc_cutoff"));
             p.filterFrequency = parameters.getRawParameterValue(slotParameterId(i, "filter_frequency"));
             p.filterQ = parameters.getRawParameterValue(slotParameterId(i, "filter_q"));
+            for (std::size_t b = 0; b < 3; ++b)
+            {
+                p.eqFrequency[b] = parameters.getRawParameterValue(eqParameterId(i, static_cast<int>(b), "frequency"));
+                p.eqQ[b] = parameters.getRawParameterValue(eqParameterId(i, static_cast<int>(b), "q"));
+                p.eqGain[b] = parameters.getRawParameterValue(eqParameterId(i, static_cast<int>(b), "gain"));
+            }
+            for (std::size_t b = 0; b < 5; ++b)
+                p.graphicGain[b] = parameters.getRawParameterValue(eqParameterId(i, static_cast<int>(b), "gain", true));
         }
     }
 
@@ -92,6 +106,14 @@ public:
             initialise(s.cutoff, rate, targets.slot[i].cutoffHz);
             initialise(s.filterFrequency, rate, targets.slot[i].filterFrequencyHz);
             initialise(s.filterQ, rate, targets.slot[i].filterQ);
+            for (std::size_t b = 0; b < 3; ++b)
+            {
+                initialise(s.eqFrequency[b], rate, static_cast<float>(targets.slot[i].eqBands[b].frequencyHz));
+                initialise(s.eqQ[b], rate, static_cast<float>(targets.slot[i].eqBands[b].q));
+                initialise(s.eqGain[b], rate, static_cast<float>(targets.slot[i].eqBands[b].gainDb));
+            }
+            for (std::size_t b = 0; b < 5; ++b)
+                initialise(s.graphicGain[b], rate, targets.slot[i].graphicGains[b]);
             auto initial = targets.slot[i];
             initial.effect = s.type;
             initial.enabled = targets.enabled && initial.enabled;
@@ -138,6 +160,14 @@ public:
             s.cutoff.setTargetValue(t.cutoffHz);
             s.filterFrequency.setTargetValue(t.filterFrequencyHz);
             s.filterQ.setTargetValue(t.filterQ);
+            for (std::size_t b = 0; b < 3; ++b)
+            {
+                s.eqFrequency[b].setTargetValue(static_cast<float>(t.eqBands[b].frequencyHz));
+                s.eqQ[b].setTargetValue(static_cast<float>(t.eqBands[b].q));
+                s.eqGain[b].setTargetValue(static_cast<float>(t.eqBands[b].gainDb));
+            }
+            for (std::size_t b = 0; b < 5; ++b)
+                s.graphicGain[b].setTargetValue(t.graphicGains[b]);
         }
         if (!targets.enabled && !blend.isSmoothing() && blend.getCurrentValue() <= 0.0f
             && std::all_of(smooth.begin(), smooth.end(), [](const SlotSmooth& s)
@@ -161,6 +191,14 @@ public:
                 s.cutoff.skip(count);
                 s.filterFrequency.skip(count);
                 s.filterQ.skip(count);
+                for (std::size_t b = 0; b < 3; ++b)
+                {
+                    s.eqFrequency[b].skip(count);
+                    s.eqQ[b].skip(count);
+                    s.eqGain[b].skip(count);
+                }
+                for (auto& gain : s.graphicGain)
+                    gain.skip(count);
             }
             return;
         }
@@ -199,6 +237,12 @@ public:
                 slot.filterFrequencyHz = std::clamp(s.filterFrequency.getNextValue(), 20.0f,
                                                     frequencyLimit);
                 slot.filterQ = std::clamp(s.filterQ.getNextValue(), 0.1f, 10.0f);
+                for (std::size_t b = 0; b < 3; ++b)
+                    slot.eqBands[b] = { std::clamp(s.eqFrequency[b].getNextValue(), 20.0f, frequencyLimit),
+                                        std::clamp(s.eqQ[b].getNextValue(), 0.1f, 10.0f),
+                                        std::clamp(s.eqGain[b].getNextValue(), -24.0f, 24.0f) };
+                for (std::size_t b = 0; b < 5; ++b)
+                    slot.graphicGains[b] = std::clamp(s.graphicGain[b].getNextValue(), -24.0f, 24.0f);
                 if (!rack.setSlot(i, slot))
                 {
                     ready = false;
@@ -239,11 +283,15 @@ private:
         std::atomic<float> *type {}, *enabled {}, *mix {}, *drive {}, *bias {},
                            *time {}, *feedback {}, *position {}, *gain {}, *cutoff {},
                            *filterFrequency {}, *filterQ {};
+        std::array<std::atomic<float>*, 3> eqFrequency {}, eqQ {}, eqGain {};
+        std::array<std::atomic<float>*, 5> graphicGain {};
     };
     struct SlotSmooth
     {
         Core::Effect type = Core::Effect::none;
         Smooth mix, drive, bias, time, feedback, gain, cutoff, filterFrequency, filterQ;
+        std::array<Smooth, 3> eqFrequency, eqQ, eqGain;
+        std::array<Smooth, 5> graphicGain;
     };
     struct Targets
     {
@@ -259,7 +307,8 @@ private:
             && std::any_of(targets.slot.begin(), targets.slot.end(), [](const Core::Slot& slot)
             {
                 return slot.effect == Core::Effect::lowPass || slot.effect == Core::Effect::highPass
-                    || slot.effect == Core::Effect::bandPass || slot.effect == Core::Effect::notch;
+                    || slot.effect == Core::Effect::bandPass || slot.effect == Core::Effect::notch
+                    || slot.effect == Core::Effect::parametricEQ || slot.effect == Core::Effect::graphicEQ;
             });
     }
 
@@ -302,7 +351,9 @@ private:
                      : type == 5 ? Core::Effect::lowPass
                      : type == 6 ? Core::Effect::highPass
                      : type == 7 ? Core::Effect::bandPass
-                     : type == 8 ? Core::Effect::notch : Core::Effect::none;
+                     : type == 8 ? Core::Effect::notch
+                     : type == 9 ? Core::Effect::parametricEQ
+                     : type == 10 ? Core::Effect::graphicEQ : Core::Effect::none;
             s.enabled = read(p.enabled, 0.0f, 1.0f, 0.0f) >= 0.5f;
             s.mix = read(p.mix, 0.0f, 1.0f, 1.0f);
             s.drive = read(p.drive, 0.0f, 20.0f, 1.0f);
@@ -314,6 +365,14 @@ private:
             s.filterFrequencyHz = std::min(read(p.filterFrequency, 20.0f, 20000.0f, 1000.0f),
                                            limitFilterFrequency ? maxFilterFrequency() : 20000.0f);
             s.filterQ = read(p.filterQ, 0.1f, 10.0f, 0.70710678f);
+            constexpr std::array<float, 3> defaults {200, 1000, 3000};
+            for (std::size_t b = 0; b < 3; ++b)
+                s.eqBands[b] = { std::min(read(p.eqFrequency[b], 20, 20000, defaults[b]),
+                                           limitFilterFrequency ? maxFilterFrequency() : 20000.0f),
+                                 read(p.eqQ[b], 0.1f, 10, 1),
+                                 read(p.eqGain[b], -24, 24, 0) };
+            for (std::size_t b = 0; b < 5; ++b)
+                s.graphicGains[b] = read(p.graphicGain[b], -24, 24, 0);
             positions[i] = static_cast<int>(read(p.position, 0.0f, 7.0f, static_cast<float>(i)));
             t.order[i] = i;
         }
