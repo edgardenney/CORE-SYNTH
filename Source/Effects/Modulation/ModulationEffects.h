@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <new>
 #include <vector>
 
@@ -16,8 +17,9 @@ namespace coresynth::effects::modulation
 // Failed prepare/setParameters/process calls preserve state and audio. Successful
 // prepare and reset clear history and restart phase. Set parameters after prepare.
 // prepare alone may allocate (delay effects only); all other calls allocate/lock
-// nothing. Non-finite input becomes zero; input, feedback and output are safety
-// limited to +/-32, not a transparent overload path. See README.md for limitations.
+// nothing. Non-finite input becomes zero. Dry signals retain the full float
+// range; delayed wet paths, feedback and all-pass states are limited to +/-32.
+// Outputs saturate to finite float range. See README.md for limitations.
 namespace detail
 {
 constexpr double pi = 3.1415926535897932384626433832795;
@@ -30,6 +32,23 @@ inline bool within(double value, double minimum, double maximum) noexcept
 inline double bounded(double value) noexcept
 {
     return std::isfinite(value) ? std::clamp(value, -32.0, 32.0) : 0.0;
+}
+
+inline float outputSample(double value) noexcept
+{
+    constexpr double limit = std::numeric_limits<float>::max();
+    return std::isfinite(value) ? static_cast<float>(std::clamp(value, -limit, limit)) : 0.0f;
+}
+
+inline double blend(double dry, double wet, double mix) noexcept
+{
+    // Keep endpoint transparency (including signed zero) and avoid subtracting
+    // a float-range dry signal only to add it back at the fully wet endpoint.
+    if (mix == 0.0)
+        return dry;
+    if (mix == 1.0)
+        return wet;
+    return (1.0 - mix) * dry + mix * wet;
 }
 
 inline bool stereoBuffers(float* left, float* right, std::size_t count) noexcept
@@ -137,10 +156,11 @@ public:
     {
         if (!prepared || &left == &right)
             return false;
-        double l = bounded(left), r = bounded(right);
+        double l = std::isfinite(left) ? static_cast<double>(left) : 0.0;
+        double r = std::isfinite(right) ? static_cast<double>(right) : 0.0;
         self().tick(l, r);
-        left = static_cast<float>(bounded(l));
-        right = static_cast<float>(bounded(r));
+        left = outputSample(l);
+        right = outputSample(r);
         phase += self().frequency() / rate;
         phase -= std::floor(phase);
         return true;
@@ -218,7 +238,7 @@ class Chorus : public detail::Processor<Chorus, ChorusParameters>
             }
             const double dry = *channels[c];
             delay.write(c, dry);
-            *channels[c] = dry + parameters.mix * (wet - dry);
+            *channels[c] = detail::blend(dry, wet, parameters.mix);
         }
         delay.advance();
     }
@@ -257,8 +277,8 @@ class Flanger : public detail::Processor<Flanger, FlangerParameters>
             const double ms = parameters.baseDelayMs + parameters.depthMs * oscillator(c);
             const double wet = delay.read(c, ms * rate * 0.001);
             const double dry = *channels[c];
-            delay.write(c, dry + parameters.feedback * wet);
-            *channels[c] = dry + parameters.mix * (wet - dry);
+            delay.write(c, detail::bounded(dry) + parameters.feedback * wet);
+            *channels[c] = detail::blend(dry, wet, parameters.mix);
         }
         delay.advance();
     }
@@ -303,7 +323,7 @@ class Phaser : public detail::Processor<Phaser, PhaserParameters>
             const double tangent = std::tan(detail::pi * hz / rate);
             const double a = (tangent - 1.0) / (tangent + 1.0);
             const double dry = *channels[c];
-            double wet = detail::bounded(dry + parameters.feedback * previous[c]);
+            double wet = detail::bounded(detail::bounded(dry) + parameters.feedback * previous[c]);
             for (auto& state : history[c])
             {
                 const double output = detail::bounded(a * wet + state);
@@ -311,7 +331,7 @@ class Phaser : public detail::Processor<Phaser, PhaserParameters>
                 wet = output;
             }
             previous[c] = wet;
-            *channels[c] = dry + parameters.mix * (wet - dry);
+            *channels[c] = detail::blend(dry, wet, parameters.mix);
         }
     }
     std::array<std::array<double, 6>, 2> history {};

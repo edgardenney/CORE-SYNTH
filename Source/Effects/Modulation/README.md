@@ -44,7 +44,10 @@ Each channel has independent signal history: no crossfeed or mono summing.
 
 All numeric fields reject NaN/infinity. Defaults are in the parameter structs.
 Depth zero stops the excursion, not the underlying delay/phaser filtering;
-tremolo/ring depth zero is unity.
+tremolo/ring depth zero is unity. Chorus/flanger/phaser at mix zero and
+tremolo/ring at depth zero preserve every finite dry float, including values
+above ±32, ±`FLT_MAX` and signed zero. Wet histories and oscillator phase keep
+advancing at neutral settings; selecting a wet mix does not restart the effect.
 
 ## Real-time contract and limitations
 
@@ -66,10 +69,14 @@ tremolo/ring depth zero is unity.
   limit alone cannot prevent aliasing of high-frequency source material.
 - LFOs are free-running sine waves; no tempo sync, waveform selection, carrier
   input, selectable phaser stage count, or analog circuit emulation.
-- Non-finite input becomes zero. Signal input, internal feedback/all-pass
-  states and output clamp at ±32 to remain finite even with extreme input or
-  feedback; this intentionally distorts overloads. Feedback at normal levels
-  can still raise level substantially; there is no loudness compensation.
+- Non-finite input becomes zero. Delayed wet input, internal feedback/all-pass
+  states and fully wet chorus/flanger/phaser/vibrato signals clamp at ±32;
+  this intentionally distorts overloads in those paths. The dry path and
+  tremolo/ring amplitude modulation retain the full finite float range.
+  Final stereo output saturates only at ±`FLT_MAX`. Mixing uses weighted
+  dry/wet terms with exact endpoints, avoiding cancellation of a large dry
+  signal at mix one. Feedback at normal levels can still raise level
+  substantially; there is no loudness compensation.
 - Floating point math is used per sample, including phaser transcendental
   functions; this is correctness-oriented DSP, not a SIMD-optimized engine.
 

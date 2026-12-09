@@ -251,7 +251,8 @@ void testContract()
             left = extremes[i % 5]; right = extremes[(i + 2) % 5];
             effect.processSample(left, right);
             require(std::isfinite(left) && std::isfinite(right)
-                    && std::abs(left) <= 32.0f && std::abs(right) <= 32.0f,
+                    && std::abs(left) <= std::numeric_limits<float>::max()
+                    && std::abs(right) <= std::numeric_limits<float>::max(),
                     "Unsafe output for extreme samples");
         }
     }
@@ -266,6 +267,162 @@ void testContract()
     ok = effect.processSample(left, right) && ok;
     allocationTest::tracking = false;
     require(ok && allocationTest::count == 0, "Real-time path allocated");
+}
+
+constexpr float floatMaximum = std::numeric_limits<float>::max();
+const std::array<float, 14> edgeSamples
+{
+    64.0f, -64.0f, floatMaximum, -floatMaximum,
+    std::nextafter(32.0f, floatMaximum), std::nextafter(-32.0f, -floatMaximum),
+    32.0f, -32.0f, 0.0f, -0.0f,
+    std::numeric_limits<float>::min(), -std::numeric_limits<float>::min(),
+    std::numeric_limits<float>::denorm_min(), -std::numeric_limits<float>::denorm_min()
+};
+
+void requireTransparent(float actual, float expected)
+{
+    require(actual == expected && std::signbit(actual) == std::signbit(expected),
+            "Neutral modulation changed a finite dry sample");
+}
+
+template <typename Effect>
+void testNeutralTransparency()
+{
+    Effect effect;
+    require(effect.prepare(sampleRate), "Neutral effect prepare failed");
+    // Prime the delay/all-pass histories before selecting a neutral setting.
+    for (int i = 0; i < 4096; ++i)
+    {
+        float left = 64.0f, right = -64.0f;
+        effect.processSample(left, right);
+    }
+    auto p = effect.getParameters();
+    if constexpr (std::is_same_v<Effect, Tremolo> || std::is_same_v<Effect, RingModulator>)
+        p.depth = 0.0;
+    else
+        p.mix = 0.0;
+    require(effect.setParameters(p), "Neutral setting rejected");
+    for (std::size_t i = 0; i < edgeSamples.size(); ++i)
+    {
+        float left = edgeSamples[i], right = edgeSamples[edgeSamples.size() - i - 1];
+        require(effect.processSample(left, right), "Neutral sample process failed");
+        requireTransparent(left, edgeSamples[i]);
+        requireTransparent(right, edgeSamples[edgeSamples.size() - i - 1]);
+    }
+    auto left = edgeSamples, right = edgeSamples;
+    require(effect.process(left.data(), right.data(), left.size()), "Neutral block process failed");
+    for (std::size_t i = 0; i < edgeSamples.size(); ++i)
+    {
+        requireTransparent(left[i], edgeSamples[i]);
+        requireTransparent(right[i], edgeSamples[i]);
+    }
+    float nonfiniteL = std::numeric_limits<float>::quiet_NaN();
+    float nonfiniteR = -std::numeric_limits<float>::infinity();
+    effect.processSample(nonfiniteL, nonfiniteR);
+    require(nonfiniteL == 0.0f && nonfiniteR == 0.0f, "Neutral non-finite input not sanitized");
+}
+
+template <typename Effect>
+void testWetSafetyAndState()
+{
+    Effect effect, reference;
+    require(effect.prepare(sampleRate) && reference.prepare(sampleRate), "Wet state prepare failed");
+    auto p = effect.getParameters();
+    if constexpr (!std::is_same_v<Effect, Vibrato>)
+    {
+        p.mix = 0.0;
+        require(effect.setParameters(p), "Wet state neutral setting failed");
+        p.mix = 1.0;
+        require(reference.setParameters(p), "Wet state reference setting failed");
+    }
+
+    // The muted wet path must still evolve exactly as a fully wet instance
+    // fed safe input. This also verifies saturation happens before feedback.
+    for (int i = 0; i < 4096; ++i)
+    {
+        float left = edgeSamples[static_cast<std::size_t>(i) % edgeSamples.size()];
+        float right = -left;
+        float expectedL = std::clamp(left, -32.0f, 32.0f), expectedR = -expectedL;
+        effect.processSample(left, right);
+        reference.processSample(expectedL, expectedR);
+    }
+    if constexpr (!std::is_same_v<Effect, Vibrato>)
+        require(effect.setParameters(p), "Unmuting wet path failed");
+
+    std::array<float, 4096> left {}, right {}, expectedL {}, expectedR {};
+    for (std::size_t i = 0; i < left.size(); ++i)
+    {
+        left[i] = edgeSamples[i % edgeSamples.size()];
+        if (i % 7 == 0)
+            left[i] = std::numeric_limits<float>::infinity();
+        if (i % 11 == 0)
+            left[i] = std::numeric_limits<float>::quiet_NaN();
+        right[i] = -left[i];
+        expectedL[i] = std::isfinite(left[i]) ? std::clamp(left[i], -32.0f, 32.0f) : 0.0f;
+        expectedR[i] = -expectedL[i];
+    }
+    require(effect.process(left.data(), right.data(), left.size())
+            && reference.process(expectedL.data(), expectedR.data(), expectedL.size()),
+            "Wet state block process failed");
+    require(left == expectedL && right == expectedR, "Neutral/overloaded input corrupted wet state");
+    for (std::size_t i = 0; i < left.size(); ++i)
+        require(std::isfinite(left[i]) && std::isfinite(right[i])
+                && std::abs(left[i]) <= 32.0f && std::abs(right[i]) <= 32.0f,
+                "Fully wet signal escaped internal safety bounds");
+    effect.reset();
+    float zeroL = 0.0f, zeroR = 0.0f;
+    effect.processSample(zeroL, zeroR);
+    require(zeroL == 0.0f && zeroR == 0.0f, "Reset retained overloaded wet state");
+}
+
+template <typename Effect>
+void testDryWetEdges()
+{
+    Effect effect;
+    require(effect.prepare(sampleRate), "Dry/wet edge prepare failed");
+    auto p = effect.getParameters();
+    for (double mix : { 0.0, std::numeric_limits<double>::denorm_min(), 0.5,
+                        std::nextafter(1.0, 0.0), 1.0 })
+    {
+        p.mix = mix;
+        require(effect.setParameters(p), "Dry/wet edge setting failed");
+        effect.reset();
+        float left = floatMaximum, right = -floatMaximum;
+        effect.processSample(left, right);
+        require(std::isfinite(left) && std::isfinite(right), "Dry/wet edge produced non-finite output");
+        if (mix < 1.0)
+        {
+            const float expected = static_cast<float>((1.0 - mix) * floatMaximum);
+            require(left == expected && right == -expected, "Dry component clipped at a mix edge");
+        }
+        else
+            require(std::abs(left) <= 32.0f && std::abs(right) <= 32.0f,
+                    "Full-wet endpoint retained extreme dry input");
+    }
+}
+
+void testAmplitudeModulationExtremes()
+{
+    Tremolo tremolo;
+    RingModulator ring;
+    require(tremolo.prepare(sampleRate) && ring.prepare(sampleRate), "Amplitude edge prepare failed");
+    auto t = tremolo.getParameters();
+    auto r = ring.getParameters();
+    for (double depth : { 0.0, std::numeric_limits<double>::denorm_min(), 0.5, 1.0 })
+    {
+        t.depth = r.depth = depth;
+        require(tremolo.setParameters(t) && ring.setParameters(r), "Amplitude edge depth rejected");
+        tremolo.reset(); ring.reset();
+        float left = floatMaximum, right = -floatMaximum;
+        tremolo.processSample(left, right);
+        require(left == static_cast<float>((1.0 - 0.5 * depth) * floatMaximum)
+                && right == static_cast<float>(-(1.0 - depth) * floatMaximum),
+                "Tremolo clipped finite amplitude modulation");
+        left = floatMaximum; right = -floatMaximum;
+        ring.processSample(left, right);
+        require(left == static_cast<float>((1.0 - depth) * floatMaximum) && right == -floatMaximum,
+                "Ring modulation clipped finite amplitude modulation");
+    }
 }
 
 template <typename Effect>
@@ -573,12 +730,14 @@ void testFeedbackExtremes()
         flanger.reset(); phaser.reset();
         for (int i = 0; i < 64000; ++i)
         {
-            float l = i % 2 == 0 ? 32.0f : -32.0f, r = l;
+            float l = i % 2 == 0 ? floatMaximum : -floatMaximum, r = l;
             flanger.processSample(l, r);
-            require(std::isfinite(l) && std::abs(l) <= 32, "Flanger feedback escaped rails");
-            l = i % 2 == 0 ? 32.0f : -32.0f; r = l;
+            require(std::isfinite(l) && std::isfinite(r) && std::abs(l) <= 32 && std::abs(r) <= 32,
+                    "Flanger feedback escaped rails");
+            l = i % 2 == 0 ? floatMaximum : -floatMaximum; r = l;
             phaser.processSample(l, r);
-            require(std::isfinite(l) && std::abs(l) <= 32, "Phaser feedback escaped rails");
+            require(std::isfinite(l) && std::isfinite(r) && std::abs(l) <= 32 && std::abs(r) <= 32,
+                    "Phaser feedback escaped rails");
         }
     }
 }
@@ -590,6 +749,13 @@ int main()
     {
         testContract<Chorus>(); testContract<Flanger>(); testContract<Phaser>();
         testContract<Tremolo>(); testContract<Vibrato>(); testContract<RingModulator>();
+        testNeutralTransparency<Chorus>(); testNeutralTransparency<Flanger>();
+        testNeutralTransparency<Phaser>(); testNeutralTransparency<Tremolo>();
+        testNeutralTransparency<RingModulator>();
+        testWetSafetyAndState<Chorus>(); testWetSafetyAndState<Flanger>();
+        testWetSafetyAndState<Phaser>(); testWetSafetyAndState<Vibrato>();
+        testDryWetEdges<Chorus>(); testDryWetEdges<Flanger>(); testDryWetEdges<Phaser>();
+        testAmplitudeModulationExtremes();
         testDelayAllocationFailure<Chorus>(); testDelayAllocationFailure<Flanger>();
         testDelayAllocationFailure<Vibrato>();
         testSpecificValidation();
