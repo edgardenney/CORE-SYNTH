@@ -1,14 +1,30 @@
 #include "../Source/PluginProcessor.h"
+#include "../Source/PluginEditor.h"
 #include "../Source/FactoryPresets.h"
 
 #include <cmath>
+#include <cstring>
 #include <iostream>
+#include <limits>
 #include <set>
 #include <stdexcept>
 
 #if defined(CORE_SYNTH_TESTING)
+struct CORESynthEditorTestAccess
+{
+    static void refreshRackStatus(CORESynthAudioProcessorEditor& editor)
+    {
+        editor.timerCallback();
+    }
+};
+
 struct CORESynthStateRestoreTestAccess
 {
+    static void prepareRack(CORESynthAudioProcessor& synth, double rate)
+    {
+        synth.effectsRack.prepare(rate);
+    }
+
     static std::unique_lock<std::recursive_mutex> blockSamplePublication(CORESynthAudioProcessor& synth)
     {
         return std::unique_lock<std::recursive_mutex>(synth.stateRestoreMutex);
@@ -190,6 +206,27 @@ void testSampleIntegration()
         const auto highCrossings = crossings(highAudio);
         require(lowCrossings > 30 && std::abs(highCrossings - 2 * lowCrossings) <= 2,
                 "Each sample oscillator must track MIDI note pitch");
+    }
+    {
+        CORESynthAudioProcessor drySample, wetSample;
+        for (auto* instrument : { &drySample, &wetSample })
+        {
+            init(*instrument, 48000);
+            require(instrument->loadSample(0, file).wasOk(), "Rack sample fixture must load");
+            set(*instrument, "osc1_sample_enabled", 1);
+            set(*instrument, "osc1_sample_loop", 1);
+            set(*instrument, "sustain", 1);
+        }
+        set(wetSample, "rack_enabled", 1);
+        set(wetSample, "rack1_type", 1);
+        set(wetSample, "rack1_enabled", 1);
+        set(wetSample, "rack1_drive", 8);
+        const auto dryAudio = render(drySample, 6000, 60, 1.0f);
+        const auto wetAudio = render(wetSample, 6000, 60, 1.0f);
+        double difference = 0;
+        for (int i = 2500; i < 6000; ++i)
+            difference += std::abs(dryAudio.getSample(0, i) - wetAudio.getSample(0, i));
+        require(difference > 10, "Rack must process sample oscillator audio");
     }
     set(source, "osc1_sample_enabled", 1.0f);
     set(source, "osc1_sample_loop", 1.0f);
@@ -465,6 +502,252 @@ void testWavetableIntegration()
         require(source.getAPVTS().getRawParameterValue("osc1_engine")->load() == static_cast<float>(engine),
                 "Legacy engine automation normalization must remain unchanged");
     }
+
+    const auto testRackIntegration = []()
+    {
+        CORESynthAudioProcessor synth;
+        auto& params = synth.getAPVTS();
+        require(std::abs(synth.getTailLengthSeconds() - 10.0) < 0.00001,
+                "Default rack must preserve the legacy tail length");
+        auto* type = params.getParameter("rack1_type");
+        require(type != nullptr && type->getNumSteps() == 128,
+                "Rack effect automation range must remain fixed");
+        set(synth, "rack_enabled", 1);
+        set(synth, "rack1_type", 2);
+        set(synth, "rack1_enabled", 1);
+        set(synth, "rack1_time", 2);
+        set(synth, "rack1_feedback", 0.5f);
+        set(synth, "rack1_mix", 1);
+        require(synth.getTailLengthSeconds() > 10.0,
+                "Enabled delay must extend the reported host tail");
+        coresynth::effects::EffectsRackIntegration rack(params);
+        rack.prepare(1000);
+        std::array<float, 7> left { 1 }, right { -0.5f };
+        rack.process(left.data(), right.data(), 3);
+        rack.process(left.data() + 3, right.data() + 3, 4);
+        require(std::abs(left[2] - 1.0f) < 0.0001f && std::abs(left[4] - 0.5f) < 0.0001f
+                && std::abs(right[2] + 0.5f) < 0.0001f, "Plugin rack delay must produce stereo tails");
+
+        rack.prepare(std::numeric_limits<double>::infinity());
+        require(rack.hasPreparationError(), "Invalid rack preparation must report an error");
+        float errorLeft = 0.25f, errorRight = -0.5f;
+        rack.process(&errorLeft, &errorRight, 1);
+        require(std::abs(errorLeft - 0.25f) < 0.000001f && std::abs(errorRight + 0.5f) < 0.000001f,
+                "Failed rack preparation must bypass processing");
+        rack.prepare(1000);
+        require(!rack.hasPreparationError(), "Successful reprepare must clear rack error");
+        errorLeft = 1; errorRight = 0;
+        rack.process(&errorLeft, &errorRight, 1);
+        errorLeft = errorRight = 0;
+        rack.process(&errorLeft, &errorRight, 1);
+        rack.process(&errorLeft, &errorRight, 1);
+        require(std::abs(errorLeft - 1.0f) < 0.0001f, "Rack must recover after valid preparation");
+
+        const auto checkBypassTail = [](bool globalBypass)
+        {
+            CORESynthAudioProcessor instrument;
+            set(instrument, "rack_enabled", 1);
+            set(instrument, "rack1_type", 2);
+            set(instrument, "rack1_enabled", 1);
+            set(instrument, "rack1_time", 50);
+            set(instrument, "rack1_feedback", 0.5f);
+            coresynth::effects::EffectsRackIntegration delayRack(instrument.getAPVTS());
+            delayRack.prepare(1000);
+            const auto tick = [&delayRack](float input)
+            {
+                float l = input, r = -input * 0.5f;
+                delayRack.process(&l, &r, 1);
+                return std::array<float, 2> { l, r };
+            };
+            tick(1.0f);
+            const auto* bypassId = globalBypass ? "rack_enabled" : "rack1_enabled";
+            set(instrument, bypassId, 0);
+            for (int i = 1; i <= 25; ++i)
+                tick(0);
+            tick(1.0f); // This impulse arrives after the bypass fade-out.
+            for (int i = 27; i <= 60; ++i)
+                tick(0);
+            set(instrument, bypassId, 1);
+            for (int i = 61; i <= 110; ++i)
+            {
+                const auto output = tick(0);
+                if (i == 76)
+                    require(std::abs(output[0]) < 0.0001f && std::abs(output[1]) < 0.0001f,
+                            "Bypassed input must not enter the delay");
+                if (i == 100)
+                    require(std::abs(output[0] - 0.5f) < 0.0001f
+                            && std::abs(output[1] + 0.25f) < 0.0001f,
+                            "Existing delay tail must decay while bypassed");
+            }
+        };
+        checkBypassTail(false);
+        checkBypassTail(true);
+
+        const auto checkEnableRamp = [](bool globalBypass)
+        {
+            CORESynthAudioProcessor instrument;
+            set(instrument, "rack_enabled", globalBypass ? 0.0f : 1.0f);
+            set(instrument, "rack1_type", 1);
+            set(instrument, "rack1_enabled", globalBypass ? 1.0f : 0.0f);
+            set(instrument, "rack1_drive", 4);
+            coresynth::effects::EffectsRackIntegration transition(instrument.getAPVTS());
+            transition.prepare(1000);
+            set(instrument, globalBypass ? "rack_enabled" : "rack1_enabled", 1);
+            float previous = 0.25f;
+            for (int i = 0; i < 25; ++i)
+            {
+                float l = 0.25f, r = -0.25f;
+                transition.process(&l, &r, 1);
+                require(l >= previous - 0.00001f && l - previous < 0.04f,
+                        "Re-enabling rack or slot must fade in smoothly");
+                previous = l;
+            }
+            require(std::abs(previous - std::tanh(1.0f)) < 0.0001f,
+                    "Re-enabled rack or slot must reach its wet output");
+        };
+        checkEnableRamp(false);
+        checkEnableRamp(true);
+
+        {
+            CORESynthAudioProcessor instrument;
+            set(instrument, "rack_enabled", 1);
+            set(instrument, "rack1_type", 2);
+            set(instrument, "rack1_enabled", 1);
+            set(instrument, "rack1_time", 50);
+            set(instrument, "rack1_feedback", 0);
+            set(instrument, "rack1_mix", 0);
+            coresynth::effects::EffectsRackIntegration delayRack(instrument.getAPVTS());
+            delayRack.prepare(1000);
+            float l = 1, r = 0;
+            delayRack.process(&l, &r, 1);
+            for (int i = 1; i < 26; ++i)
+            {
+                l = r = 0;
+                delayRack.process(&l, &r, 1);
+            }
+            set(instrument, "rack1_mix", 1);
+            for (int i = 26; i <= 50; ++i)
+            {
+                l = r = 0;
+                delayRack.process(&l, &r, 1);
+            }
+            require(std::abs(l - 1.0f) < 0.0001f, "Zero wet must still feed an enabled delay");
+        }
+
+        set(synth, "rack_enabled", 0);
+        left.fill(0.25f); right.fill(-0.25f);
+        for (int i = 0; i < 10; ++i)
+            rack.process(left.data(), right.data(), 7);
+        left.fill(0.25f); right.fill(-0.25f);
+        rack.process(left.data(), right.data(), 7);
+        for (std::size_t i = 0; i < left.size(); ++i)
+            require(std::abs(left[i] - 0.25f) < 0.000001f && std::abs(right[i] + 0.25f) < 0.000001f,
+                    "Rack bypass must preserve dry samples");
+
+        set(synth, "rack_enabled", 1);
+        set(synth, "rack1_type", 1);
+        set(synth, "rack1_drive", 4);
+        rack.prepare(1000);
+        left.fill(0.25f); right.fill(-0.25f);
+        rack.process(left.data(), right.data(), 7);
+        require(std::abs(left[0] - std::tanh(1.0f)) < 0.0001f, "Saturator must process audio");
+        set(synth, "rack1_enabled", 0);
+        left.fill(0.25f); right.fill(-0.25f);
+        rack.process(left.data(), right.data(), 7);
+        require(left[0] > left[6] && left[6] > 0.25f,
+                "Slot bypass must ramp rather than switch abruptly");
+
+        set(synth, "rack1_enabled", 1);
+        rack.prepare(1000);
+        set(synth, "rack1_type", 2);
+        set(synth, "rack1_time", 1);
+        std::array<float, 80> transitionLeft, transitionRight;
+        transitionLeft.fill(0.25f);
+        transitionRight.fill(0.25f);
+        rack.process(transitionLeft.data(), transitionRight.data(), static_cast<int>(transitionLeft.size()));
+        require(transitionLeft.front() > 0.7f && transitionLeft.back() < 0.6f,
+                "Changing effect type must transition to the new effect");
+        for (std::size_t i = 1; i < transitionLeft.size(); ++i)
+            require(std::abs(transitionLeft[i] - transitionLeft[i - 1]) < 0.1f,
+                    "Effect type change must not switch abruptly");
+        set(synth, "rack1_type", 1);
+        set(synth, "rack1_bias", 0.6f);
+        set(synth, "rack2_type", 1);
+        set(synth, "rack2_enabled", 1);
+        set(synth, "rack2_drive", 1.5f);
+        set(synth, "rack2_bias", -0.5f);
+        rack.prepare(1000);
+        left[0] = 0.2f; right[0] = 0;
+        rack.process(left.data(), right.data(), 1);
+        const auto forward = left[0];
+        set(synth, "rack1_position", 7);
+        rack.prepare(1000);
+        left[0] = 0.2f; right[0] = 0;
+        rack.process(left.data(), right.data(), 1);
+        require(std::abs(left[0] - forward) > 0.01f, "Slot ordering must change serial processing");
+
+        set(synth, "rack1_type", 2);
+        set(synth, "rack1_position", 7);
+        set(synth, "fx_drive", 0.63f);
+        juce::MemoryBlock rackState;
+        synth.getStateInformation(rackState);
+        CORESynthAudioProcessor restoredRack;
+        restore(restoredRack, rackState);
+        require(std::abs(params.getRawParameterValue("rack1_type")->load()
+                         - restoredRack.getAPVTS().getRawParameterValue("rack1_type")->load()) < 0.001f
+                && std::abs(restoredRack.getAPVTS().getRawParameterValue("rack1_position")->load() - 7) < 0.001f,
+                "Rack settings must round-trip");
+        auto old = params.copyState();
+        for (int i = old.getNumChildren(); --i >= 0;)
+            if (old.getChild(i).getProperty("id").toString().startsWith("rack"))
+                old.removeChild(i, nullptr);
+        juce::MemoryBlock oldRackData;
+        auto oldRackXml = old.createXml();
+        juce::AudioProcessor::copyXmlToBinary(*oldRackXml, oldRackData);
+        restore(restoredRack, oldRackData);
+        require(restoredRack.getAPVTS().getRawParameterValue("rack_enabled")->load() < 0.5f
+                && restoredRack.getAPVTS().getRawParameterValue("rack1_type")->load() < 0.5f
+                && std::abs(restoredRack.getAPVTS().getRawParameterValue("fx_drive")->load() - 0.63f) < 0.001f,
+                "Old state must bypass/reset rack and retain legacy effects");
+        synth.loadFactoryPreset(0);
+        require(params.getRawParameterValue("rack_enabled")->load() < 0.5f
+                && params.getRawParameterValue("rack1_type")->load() < 0.5f,
+                "Factory presets must reset rack");
+
+        CORESynthAudioProcessor dry, wet;
+        init(dry, 48000); init(wet, 48000);
+        set(wet, "rack_enabled", 1);
+        set(wet, "rack1_type", 1);
+        set(wet, "rack1_enabled", 1);
+        set(wet, "rack1_drive", 8);
+        const auto a = render(dry, 4800, 60, 1.0f);
+        const auto b = render(wet, 4800, 60, 1.0f);
+        double difference = 0;
+        for (int i = 2000; i < 4800; ++i)
+            difference += std::abs(a.getSample(0, i) - b.getSample(0, i));
+        require(difference > 10, "Rack must affect actual plugin render");
+
+        CORESynthAudioProcessor baseline, bypassed;
+        init(baseline, 48000); init(bypassed, 48000);
+        for (auto* instrument : { &baseline, &bypassed })
+        {
+            set(*instrument, "fx_drive", 0.6f);
+            set(*instrument, "fx_drive_mix", 0.4f);
+            set(*instrument, "fx_delay_mix", 0.3f);
+            set(*instrument, "fx_reverb_mix", 0.2f);
+        }
+        set(bypassed, "rack1_type", 1);
+        set(bypassed, "rack1_enabled", 1);
+        set(bypassed, "rack1_drive", 10);
+        set(bypassed, "rack_input", 3);
+        const auto oldAudio = render(baseline, 4800, 60, 1.0f);
+        const auto bypassAudio = render(bypassed, 4800, 60, 1.0f);
+        for (int channel = 0; channel < 2; ++channel)
+            require(std::memcmp(oldAudio.getReadPointer(channel), bypassAudio.getReadPointer(channel),
+                                4800 * sizeof(float)) == 0,
+                    "Disabled rack must leave legacy FX audio bit-identical");
+    };
+    testRackIntegration();
 
     for (int oscillator = 1; oscillator <= 3; ++oscillator)
     {
@@ -1675,6 +1958,121 @@ void testEditor()
     presetList->setSelectedId(1, juce::sendNotificationSync);
     require(synth.getAPVTS().getRawParameterValue("cutoff1")->load() > 0.0f,
             "Choosing a preset must load values into the processor");
+
+    auto* rackTab = dynamic_cast<juce::Button*>(findComponent(*editor, "tab_rack"));
+    require(rackTab != nullptr, "Rack page must exist");
+    rackTab->onClick();
+#if defined(CORE_SYNTH_TESTING)
+    auto* rackError = findComponent(*editor, "rack_preparation_error");
+    require(rackError != nullptr && !rackError->isVisible(), "Rack error must initially be hidden");
+    CORESynthStateRestoreTestAccess::prepareRack(synth, 0);
+    require(synth.hasRackPreparationError(), "Processor must expose rack preparation errors");
+    auto* synthEditor = dynamic_cast<CORESynthAudioProcessorEditor*>(editor.get());
+    require(synthEditor != nullptr, "Rack editor must have the expected type");
+    CORESynthEditorTestAccess::refreshRackStatus(*synthEditor);
+    require(rackError->isVisible(), "Rack preparation error must be visible");
+    fxTab->onClick();
+    require(rackError->isVisible(), "Rack error must remain visible on other pages");
+    CORESynthStateRestoreTestAccess::prepareRack(synth, 48000);
+    CORESynthEditorTestAccess::refreshRackStatus(*synthEditor);
+    require(!synth.hasRackPreparationError() && !rackError->isVisible(),
+            "Successful preparation must clear the visible error");
+    rackTab->onClick();
+#endif
+    visibleControls.clear();
+    for (const auto* id : { "rack_enabled", "rack_input", "rack_output", "rack_mix" })
+    {
+        auto* component = findComponent(*editor, id);
+        require(component != nullptr && component->isVisible(), "Rack master control must be visible");
+        checkLayout(*component, id);
+    }
+    for (int i = 1; i <= 8; ++i)
+    {
+        const auto prefix = "rack" + juce::String(i) + "_";
+        for (const auto* suffix : { "type", "enabled", "position", "up", "down" })
+        {
+            auto* component = findComponent(*editor, prefix + suffix);
+            require(component != nullptr && component->isVisible(), "Rack slot control must be visible");
+            checkLayout(*component, prefix + suffix);
+        }
+        for (const auto* suffix : { "mix", "drive", "bias", "time", "feedback" })
+        {
+            auto* component = findComponent(*editor, prefix + suffix);
+            require(component != nullptr && !component->isVisible(), "Empty slot effect controls must be hidden");
+        }
+    }
+    auto* rackType = dynamic_cast<juce::ComboBox*>(findComponent(*editor, "rack1_type"));
+    auto* rackOn = dynamic_cast<juce::Button*>(findComponent(*editor, "rack1_enabled"));
+    auto* rackPosition = dynamic_cast<juce::Slider*>(findComponent(*editor, "rack1_position"));
+    auto* thirdPosition = dynamic_cast<juce::Slider*>(findComponent(*editor, "rack3_position"));
+    require(rackType && rackOn && rackPosition && rackType->getNumItems() == 3,
+            "Rack must expose only implemented effects");
+    juce::Label* thirdPositionText = nullptr;
+    if (thirdPosition != nullptr)
+        for (auto* child : thirdPosition->getChildren())
+            if (auto* label = dynamic_cast<juce::Label*>(child))
+                thirdPositionText = label;
+    require(thirdPositionText != nullptr && thirdPositionText->getText() == "3",
+            "Default slot order must display one-based ranks");
+    require(rackOn->getButtonText() == "OFF", "Disabled slot must display OFF");
+    rackType->setSelectedId(3, juce::sendNotificationSync);
+    require(std::abs(synth.getAPVTS().getRawParameterValue("rack1_type")->load() - 2) < 0.001f,
+            "Rack selector must update parameter");
+    const auto rackControlVisible = [&editor](const char* suffix)
+    {
+        auto* component = findComponent(*editor, "rack1_" + juce::String(suffix));
+        require(component != nullptr, "Rack effect control missing");
+        return component->isVisible();
+    };
+    require(rackControlVisible("mix") && rackControlVisible("time") && rackControlVisible("feedback")
+            && !rackControlVisible("drive") && !rackControlVisible("bias"),
+            "Delay must show only its working controls");
+    for (const auto* suffix : { "mix", "time", "feedback" })
+        checkLayout(*findComponent(*editor, "rack1_" + juce::String(suffix)), "rack1_" + juce::String(suffix));
+    set(synth, "rack1_time", 432);
+    set(synth, "rack1_type", 1);
+    require(rackType->getSelectedId() == 2, "Rack selector must follow automation");
+    require(rackControlVisible("mix") && rackControlVisible("drive") && rackControlVisible("bias")
+            && !rackControlVisible("time") && !rackControlVisible("feedback"),
+            "Saturator must show only its working controls");
+    fxTab->onClick();
+    require(!rackControlVisible("mix") && !rackControlVisible("drive"),
+            "Rack effect controls must hide on other pages");
+    rackTab->onClick();
+    require(rackControlVisible("mix") && rackControlVisible("drive") && !rackControlVisible("time"),
+            "Returning to the rack must retain effect-specific visibility");
+    juce::MemoryBlock rackGuiState;
+    synth.getStateInformation(rackGuiState);
+    set(synth, "rack1_type", 2);
+    require(rackControlVisible("time") && !rackControlVisible("drive")
+            && std::abs(synth.getAPVTS().getRawParameterValue("rack1_time")->load() - 432) < 0.001f,
+            "Switching effects must retain parameter values");
+    restore(synth, rackGuiState);
+    require(rackControlVisible("drive") && !rackControlVisible("time"),
+            "State restore must update effect-specific controls");
+    synth.loadFactoryPreset(0);
+    require(!rackControlVisible("mix") && !rackControlVisible("drive") && !rackControlVisible("time"),
+            "Preset reset must hide empty slot controls");
+    set(synth, "rack1_type", 25);
+    require(!rackControlVisible("mix") && !rackControlVisible("drive") && !rackControlVisible("time")
+            && rackType->getText().contains("Unavailable"),
+            "Unavailable automated types must not show fake effect controls");
+    set(synth, "rack1_type", 1);
+    rackOn->setToggleState(true, juce::sendNotificationSync);
+    require(synth.getAPVTS().getRawParameterValue("rack1_enabled")->load() > 0.5f,
+            "Rack slot enable must update parameter");
+    require(rackOn->getButtonText() == "ON", "Enabled slot must display ON");
+    rackPosition->setValue(7, juce::sendNotificationSync);
+    require(std::abs(synth.getAPVTS().getRawParameterValue("rack1_position")->load() - 7) < 0.001f,
+            "Rack order control must update parameter");
+    for (int i = 1; i <= 8; ++i)
+        set(synth, ("rack" + juce::String(i) + "_position").toRawUTF8(), static_cast<float>(i - 1));
+    auto* moveDown = dynamic_cast<juce::Button*>(findComponent(*editor, "rack1_down"));
+    require(moveDown != nullptr && moveDown->onClick, "Rack move control must exist");
+    moveDown->onClick();
+    require(std::abs(synth.getAPVTS().getRawParameterValue("rack1_position")->load() - 1) < 0.001f
+            && std::abs(synth.getAPVTS().getRawParameterValue("rack2_position")->load()) < 0.001f,
+            "Moving a slot must reorder without changing its identity");
 
     init(synth, 48000.0);
     set(synth, "sub_level", 0.0f);

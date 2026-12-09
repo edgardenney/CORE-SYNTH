@@ -5,7 +5,7 @@
 #include "Engines/Wavetable/WavetableCore.h"
 #include "Engines/Sample/SampleCore.h"
 
-class CORESynthAudioProcessorEditor : public juce::AudioProcessorEditor
+class CORESynthAudioProcessorEditor : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
     explicit CORESynthAudioProcessorEditor(CORESynthAudioProcessor&);
@@ -14,7 +14,10 @@ public:
     void resized() override;
 
 private:
-    enum class Page { oscillator, mix, effects, matrix, global, presets };
+#if defined(CORE_SYNTH_TESTING)
+    friend struct CORESynthEditorTestAccess;
+#endif
+    enum class Page { oscillator, mix, effects, matrix, global, presets, rack };
 
     class SynthLookAndFeel : public juce::LookAndFeel_V4
     {
@@ -100,16 +103,21 @@ private:
     juce::OwnedArray<juce::TextButton> sampleLoopButtons;
     juce::OwnedArray<WaveDisplay> waveDisplays;
     juce::OwnedArray<juce::TextButton> tabs;
+    juce::OwnedArray<juce::TextButton> rackButtons;
+    juce::OwnedArray<juce::TextButton> rackMoveButtons;
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>> attachments;
     juce::OwnedArray<juce::AudioProcessorValueTreeState::ComboBoxAttachment> choiceAttachments;
     juce::OwnedArray<juce::AudioProcessorValueTreeState::ButtonAttachment> wavetableAttachments;
     juce::OwnedArray<juce::AudioProcessorValueTreeState::ButtonAttachment> sampleAttachments;
+    juce::OwnedArray<juce::AudioProcessorValueTreeState::ButtonAttachment> rackButtonAttachments;
+    std::vector<std::unique_ptr<juce::ParameterAttachment>> rackTypeAttachments;
     juce::ComboBox presetChoice;
     juce::ComboBox presetFamilyFilter;
     juce::ComboBox presetGenreFilter;
     juce::ComboBox presetBrowser;
     juce::TextEditor presetSearch;
     juce::Label presetDescription;
+    juce::Label rackStatus;
     Page currentPage = Page::oscillator;
     int currentPreset = -1;
 
@@ -118,6 +126,9 @@ private:
     void addChoice(const juce::String& id, const juce::String& name,
                    const juce::StringArray& options, juce::Rectangle<int> bounds);
     void showPage(Page);
+    void updateRackSlotVisibility(std::size_t slot);
+    void updateRackStatus();
+    void timerCallback() override;
     void refreshPresetList();
     void selectPreset(int index);
     bool isVisibleOnPage(const juce::String& id, Page) const;

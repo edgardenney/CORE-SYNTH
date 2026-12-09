@@ -43,6 +43,8 @@ target_sources(CORESynth PRIVATE
     Source/Engines/Wavetable/WavetableCore.h
     Source/Engines/Sample/SampleCore.cpp
     Source/Engines/Sample/SampleCore.h
+    Source/Effects/Rack/EffectsRackCore.h
+    Source/Effects/Rack/EffectsRackIntegration.h
     Source/FactoryPresets.cpp
     Source/FactoryPresets.h
     Source/PluginEditor.cpp
@@ -76,13 +78,23 @@ if(CORE_SYNTH_BUILD_TESTS)
     target_compile_features(CORESynthWavetableTests PRIVATE cxx_std_17)
     add_executable(CORESynthEffectsRackTests Tests/EffectsRackCoreTests.cpp)
     target_compile_features(CORESynthEffectsRackTests PRIVATE cxx_std_17)
+    add_executable(CORESynthFilterEffectsTests Tests/FilterEffectsTests.cpp)
+    target_compile_features(CORESynthFilterEffectsTests PRIVATE cxx_std_17)
+    add_executable(CORESynthDynamicsEffectsTests Tests/DynamicsEffectsTests.cpp)
+    target_compile_features(CORESynthDynamicsEffectsTests PRIVATE cxx_std_17)
+    add_executable(CORESynthUtilityEffectsTests Tests/UtilityEffectsTests.cpp)
+    target_compile_features(CORESynthUtilityEffectsTests PRIVATE cxx_std_17)
     add_executable(CORESynthSampleTests
         Source/Engines/Sample/SampleCore.cpp
         Tests/SampleCoreTests.cpp)
     target_compile_features(CORESynthSampleTests PRIVATE cxx_std_17)
-    add_dependencies(CORESynthTests CORESynthWavetableTests CORESynthEffectsRackTests CORESynthSampleTests)
+    add_dependencies(CORESynthTests CORESynthWavetableTests CORESynthEffectsRackTests CORESynthSampleTests
+        CORESynthFilterEffectsTests CORESynthDynamicsEffectsTests CORESynthUtilityEffectsTests)
     add_test(NAME CORESynthTests COMMAND CORESynthTests)
     add_test(NAME CORESynthWavetableTests COMMAND CORESynthWavetableTests)
     add_test(NAME CORESynthEffectsRackTests COMMAND CORESynthEffectsRackTests)
+    add_test(NAME CORESynthFilterEffectsTests COMMAND CORESynthFilterEffectsTests)
+    add_test(NAME CORESynthDynamicsEffectsTests COMMAND CORESynthDynamicsEffectsTests)
+    add_test(NAME CORESynthUtilityEffectsTests COMMAND CORESynthUtilityEffectsTests)
     add_test(NAME CORESynthSampleTests COMMAND CORESynthSampleTests)
 endif()

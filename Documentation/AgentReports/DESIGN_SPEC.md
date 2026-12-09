@@ -59,9 +59,27 @@ presets. Each active module should expose its own relevant parameters and
 modulation targets where supported. The design must be original rather than a
 pixel-for-pixel recreation of the reference.
 
-All 50 entries are intended as working DSP effects, not visual placeholders.
-They are a future implementation goal; the current plugin has only drive,
-delay and reverb.
+The latest reference shows a scrollable effect-chain list beside vertically
+stacked modules, with per-effect controls, bypass and ordering. Use it as
+functional inspiration, not a claim that parallel band splitting or every
+depicted control is implemented.
+
+All 50 entries below are intended as working DSP effects, not visual
+placeholders. The list is a target catalog, not a claim that every effect is
+implemented. The separate legacy drive, delay and reverb remain available.
+
+| Category | Requested effects |
+| --- | --- |
+| EQ & Filter | Parametric EQ; Graphic EQ; Low Pass Filter; High Pass Filter; Band Pass Filter; Notch Filter |
+| Dynamics | Compressor; Multiband Compressor; Limiter; Gate; Transient Shaper; Clipper |
+| Distortion & Saturation | Saturation; Tube Drive; Tape Saturation; Analog Distortion; Bit Crusher; Wavefolder |
+| Modulation | Chorus; Flanger; Phaser; Tremolo; Vibrato; Ring Modulator |
+| Reverb & Delay | Hall Reverb; Room Reverb; Plate Reverb; Shimmer Reverb; Stereo Delay; Ping Pong Delay |
+| Spectral & Granular | Spectral Shaper; Spectral Freeze; Granular Processor; Frequency Shifter; Resonator |
+| Stereo & Imaging | Stereo Widener; Mid/Side Processor; Haas Effect; Auto Panner; Stereo Enhancer |
+| Creative FX | Glitch; Stutter; Reverse Delay; Frequency Modulation FX; Tape Stop |
+| Enhancement | Exciter; Bass Enhancer; Harmonic Generator |
+| Utility | Gain Utility; DC Offset Remover |
 
 ## Original design direction
 

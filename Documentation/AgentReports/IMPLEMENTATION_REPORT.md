@@ -25,11 +25,15 @@ Inventory of code actually present in the inspected working project:
 - Per-oscillator level/detune/pan, master output, glide, transpose and pitch
   bend; drive, delay and JUCE reverb.
 - The user requested an effects rack with 50 distinct effect types and up to
-  eight simultaneous active modules. The current drive/delay/reverb controls
-  are fixed effects, not that rack.
-- A separately tested rack core provides eight ordered slots, a saturator and
-  a stereo delay; it is not connected to the plugin or its existing effects, and has no
-  host state, smoothing, oversampling or full effect catalog yet.
+  eight simultaneous active modules. The original drive/delay/reverb remain
+  fixed effects. A separate rack after them now supports eight ordered slots,
+  with saturator and stereo delay; it starts bypassed for compatibility.
+  Rack parameters and order are saved with host state. The remaining effect
+  catalog, oversampling and rack-specific presets are not implemented.
+- Standalone DSP cores exist for six EQ/filter types, six dynamics types,
+  gain and DC removal. They are not yet connected to the plugin or its rack.
+  The filter cores need automation smoothing; the dynamics cores include a
+  sample-peak limiter (not true-peak) and a non-oversampled clipper.
 - Analog pulse width is now a host parameter with an OSC-page control and a
   shared waveform implementation.
 - Eight assignable modulation routes support LFO, envelope and velocity
@@ -50,8 +54,7 @@ Inventory of code actually present in the inspected working project:
 - OSC, MIX, FX, MATRIX, GLOBAL and PRESETS UI pages; the factory catalog
   defines 200 named/genre-tagged presets and generates parameters
   algorithmically from metadata.
-- The 50-effect rack, rack ordering/bypass controls and rack presets are future
-  work; the standalone effects are not exposed in the plugin yet.
+- The rack's remaining effects and rack presets are future work.
 - APVTS state save/restore and a Windows x64 VST3 build workflow.
 
 Not implemented: five independently selectable complete engines, user
@@ -59,7 +62,7 @@ wavetable or granular loading, FM/PM/AM routing, spectral FFT processing,
 8 LFOs/envelopes, MSEG, step sequencer, random/S&H sources, aftertouch,
 drag-and-drop matrix, modulation of discrete engine/waveform/filter choices or
 envelope timing, favorites/user preset management, preset library migration,
-50-effect catalog/rack, resizable responsive GUI and complete VST3 validation.
+50-effect catalog, resizable responsive GUI and complete VST3 validation.
 
 Known validation: Linux core tests and GUI tests passed in the inspected
 working project, including PWM state compatibility and assignable modulation

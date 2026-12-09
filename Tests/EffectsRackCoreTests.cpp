@@ -190,6 +190,18 @@ void testMultipleDelaysAndInvalidAudio()
         require(sample == 0.0f, "Non-finite input contaminated delay state");
 }
 
+void testFractionalDelay()
+{
+    Rack rack;
+    require(rack.prepare(1000.0) && rack.setSlot(0, delay(2.5f, 0.0f)),
+            "Fractional delay setup failed");
+    std::array<float, 5> left { 1 }, right { -1 };
+    rack.process(left.data(), right.data(), left.size());
+    require(near(left[2], 0.5) && near(left[3], 0.5)
+            && near(right[2], -0.5) && near(right[3], -0.5),
+            "Fractional delay must interpolate both channels");
+}
+
 void testPreparationAndBypass()
 {
     Rack rack;
@@ -398,6 +410,7 @@ int main()
         testDelayConfigurationAndReset();
         testDelayBypassAndFeedbackBounds();
         testMultipleDelaysAndInvalidAudio();
+        testFractionalDelay();
         std::cout << "EffectsRackCore tests passed\n";
         return 0;
     }

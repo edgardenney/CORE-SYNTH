@@ -5,6 +5,7 @@
 #include "Engines/Wavetable/WavetableCore.h"
 #include "Engines/Sample/SampleCore.h"
 #include "Modulation/ModulationRoutes.h"
+#include "Effects/Rack/EffectsRackIntegration.h"
 #include <atomic>
 #include <cstdint>
 #include <mutex>
@@ -95,7 +96,7 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 10.0; }
+    double getTailLengthSeconds() const override { return 10.0 + effectsRack.tailSeconds(); }
 
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
@@ -110,6 +111,7 @@ public:
     const core::wavetable::Bank& getWavetableBank() const { return *wavetableBank; }
     void loadFactoryPreset(int index);
     float consumeOutputPeak(int channel);
+    bool hasRackPreparationError() const noexcept { return effectsRack.hasPreparationError(); }
     juce::Result loadSample(int oscillatorIndex, const juce::File& file);
     std::shared_ptr<const core::sample::SampleData> getSampleForDisplay(int oscillatorIndex) const;
     juce::String getSampleError(int oscillatorIndex) const;
@@ -167,6 +169,7 @@ private:
 
     const std::unique_ptr<const core::wavetable::Bank> wavetableBank;
     juce::AudioProcessorValueTreeState apvts;
+    coresynth::effects::EffectsRackIntegration effectsRack;
     coresynth::modulation::MacroSnapshot macroSnapshot;
     std::array<std::atomic<float>*, coresynth::modulation::macroCount> macroParameters {};
     std::array<std::atomic<float>*, coresynth::modulation::routeCount> macroSourceParameters {};

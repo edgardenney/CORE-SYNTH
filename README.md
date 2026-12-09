@@ -5,7 +5,7 @@ Eksperimentāls 16 balsu polifonisks sintezators. Idejas autors un veidotājs:
 
 ## Iespējas
 
-- Sešas funkcionālas sadaļas: OSC, MIX, FX, MATRIX, GLOBAL un PRESETS.
+- Septiņas funkcionālas sadaļas: OSC, MIX, FX, MATRIX, GLOBAL, PRESETS un RACK.
 - Četri oscilatori ar līmeņa, stereo panorāmas un toņa regulēšanu. Analog
   režīmam ir sine, saw, square un triangle viļņformas; saw un square izmanto
   PolyBLEP, lai mazinātu aliasing.
@@ -14,6 +14,14 @@ Eksperimentāls 16 balsu polifonisks sintezators. Idejas autors un veidotājs:
   un fiksēti modulācijas maršruti. Cutoff modulācija attiecas uz pirmo filtru.
 - Iebūvēts soft-clip drive, stereo delay ar atgriezenisko saiti un JUCE
   reverb ar telpas, damping un wet līmeņa vadību.
+- RACK sadaļā pēc iepriekšējiem FX ir astoņi secīgi efekta sloti. Pašlaik
+  pieejams Saturator un Stereo delay, nevis 50 efekti. Katram slotam ir
+  ieslēgšana, mix un efekta parametri; ORDER nosaka secību, vienādus ORDER
+  sakārto pēc slota numura; UP/DOWN pārkārto slotus. RACK ON, INPUT, OUTPUT un RACK MIX vada visu rindu.
+  Atspējojot slotu vai visu rack, signāls pakāpeniski pāriet bypass režīmā;
+  iepriekšējās delay astes turpina izdzist, bet jauns signāls delay nenonāk.
+  Savukārt nulles wet atsevišķi delay padevi nepārtrauc. Pārslēgšanas un
+  parametru pārejas tiek nogludinātas.
 - 200 oriģināli rūpnīcas iestatījumi. Bibliotēkā var meklēt pēc nosaukuma un
   filtrēt pēc Analog, Digital, Hybrid saimes vai 20 žanriem: House, Deep House,
   Tech House, Progressive House, Melodic House, Electro House, Future House,
@@ -35,6 +43,13 @@ reāllaika drošs. Sample dekodēšana notiek atsevišķā pavedienā.
 Ja projekta stāvoklis ir nederīgs vai atjaunošanas rinda ir pilna, parādās
 brīdinājums un tiek saglabāts iepriekšējais stāvoklis. Atjauno derīgu
 projektu, lai ielādētu paredzētās skaņas.
+
+RACK sākotnēji ir izslēgts un tukšs; vecie projekti un rūpnīcas preseti
+neieslēdz to. Iepriekšējie FX un to automatizācija paliek atsevišķi.
+Rack buferi tiek rezervēti sagatavošanas laikā (līdz 384 kHz); ja sagatavošana
+neizdodas, rack tiek apiets un redzams kļūdas paziņojums; veiksmīga atkārtota
+sagatavošana kļūdu notīra. Tipu automatizācijai ir fiksēts diapazons 0–127:
+0 ir tukšs, 1 saturators, 2 delay, pārējie pašlaik tiek apieti.
 
 Žanru atzīmes apraksta skaņu dizaina ievirzi, nevis ietver sekvenceru,
 bungas vai sample bibliotēku. Skaņas ir veidotas no sintezatora parametriem,

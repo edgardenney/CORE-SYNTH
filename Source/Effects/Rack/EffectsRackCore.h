@@ -12,7 +12,7 @@
 
 namespace coresynth::effects
 {
-// Standalone stereo, in-place, zero-latency core; not connected to the plugin.
+// Stereo, in-place, zero-latency core.
 // One owner must serialize prepare, configuration, and processing. For audio
 // use, apply configuration on the audio thread or synchronize outside process().
 // No preset/state, parameter smoothing, oversampling or latency compensation is
@@ -106,9 +106,8 @@ public:
         if (slots[id].effect != slot.effect)
         {
             auto& state = delayStates[id];
-            std::fill(state.left.begin(), state.left.end(), 0.0f);
-            std::fill(state.right.begin(), state.right.end(), 0.0f);
             state.position = 0;
+            state.valid = 0;
         }
         slots[id] = slot;
         return true;
@@ -169,6 +168,7 @@ private:
     {
         std::vector<float> left, right;
         std::size_t position = 0;
+        std::size_t valid = 0;
     };
 
     static float bounded(double value) noexcept
@@ -202,16 +202,27 @@ private:
             {
                 auto& state = delayStates[id];
                 const auto length = state.left.size();
-                const auto delay = std::clamp<std::size_t>(
-                    static_cast<std::size_t>(std::round(rate * slot.delayMs / 1000.0)),
-                    1, length - 1);
-                const auto read = (state.position + length - delay) % length;
-                const double delayedLeft = state.left[read], delayedRight = state.right[read];
+                const double delay = std::clamp(rate * slot.delayMs / 1000.0,
+                                                1.0, static_cast<double>(length - 1));
+                const auto whole = static_cast<std::size_t>(delay);
+                const auto fraction = delay - static_cast<double>(whole);
+                const auto read = [&](const std::vector<float>& buffer, std::size_t age)
+                {
+                    return age <= state.valid ? static_cast<double>(
+                        buffer[(state.position + length - age) % length]) : 0.0;
+                };
+                const auto interpolated = [&](const std::vector<float>& buffer)
+                {
+                    const auto first = read(buffer, whole);
+                    return first + (read(buffer, std::min(whole + 1, length - 1)) - first) * fraction;
+                };
+                const double delayedLeft = interpolated(state.left), delayedRight = interpolated(state.right);
                 state.left[state.position] = bounded((slot.enabled ? wetLeft : 0.0)
                                                      + delayedLeft * slot.feedback);
                 state.right[state.position] = bounded((slot.enabled ? wetRight : 0.0)
                                                       + delayedRight * slot.feedback);
                 state.position = (state.position + 1) % length;
+                state.valid = std::min(state.valid + 1, length - 1);
                 if (slot.enabled)
                 {
                     wetLeft = wetLeft * (1.0 - slot.mix) + delayedLeft * slot.mix;

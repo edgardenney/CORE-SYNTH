@@ -552,6 +552,14 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
 
     addAndMakeVisible(logo);
     addAndMakeVisible(masterMeter);
+    rackStatus.setComponentID("rack_preparation_error");
+    rackStatus.setText("FX RACK ERROR: bypassed (prepare failed)", juce::dontSendNotification);
+    rackStatus.setTooltip("The effects rack could not allocate its buffers or the sample rate is unsupported.");
+    rackStatus.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+    rackStatus.setColour(juce::Label::textColourId, amber);
+    rackStatus.setJustificationType(juce::Justification::centredRight);
+    addChildComponent(rackStatus);
+    updateRackStatus();
     logo.setBounds(24, 12, 230, 38);
     logo.onClick = [this]
     {
@@ -584,7 +592,7 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
     addAndMakeVisible(presetChoice);
     presetChoice.setBounds(286, 15, 390, 30);
 
-    const juce::StringArray tabNames { "OSC", "MIX", "FX", "MATRIX", "GLOBAL", "PRESETS" };
+    const juce::StringArray tabNames { "OSC", "MIX", "FX", "MATRIX", "GLOBAL", "PRESETS", "RACK" };
     for (int i = 0; i < tabNames.size(); ++i)
     {
         auto* tab = tabs.add(new juce::TextButton(tabNames[i]));
@@ -804,6 +812,113 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
     addKnob("fx_reverb_damping", "DAMPING", { 880, 410, 72, 68 }, violet);
     addKnob("fx_reverb_mix", "REVERB MIX", { 980, 410, 72, 68 }, violet);
 
+    const auto addRackButton = [this](const juce::String& id, const juce::String& text)
+    {
+        auto* button = rackButtons.add(new juce::TextButton(text));
+        button->setComponentID(id);
+        button->setClickingTogglesState(true);
+        button->setTooltip(id == "rack_enabled" ? "Enable the rack" : "Enable this rack slot");
+        addAndMakeVisible(button);
+        rackButtonAttachments.add(new juce::AudioProcessorValueTreeState::ButtonAttachment(
+            processor.getAPVTS(), id, *button));
+        button->onStateChange = [button, isRack = id == "rack_enabled"]
+        {
+            button->setButtonText(isRack ? (button->getToggleState() ? "RACK ON" : "RACK OFF")
+                                         : (button->getToggleState() ? "ON" : "OFF"));
+        };
+        button->onStateChange();
+    };
+    addRackButton("rack_enabled", "RACK ON");
+    addKnob("rack_input", "INPUT", {}, mint);
+    addKnob("rack_output", "OUTPUT", {}, mint);
+    addKnob("rack_mix", "RACK MIX", {}, blue);
+    for (std::size_t i = 0; i < coresynth::effects::EffectsRackCore::slotCount; ++i)
+    {
+        const auto id = [i](const char* suffix) { return coresynth::effects::slotParameterId(i, suffix); };
+        auto* choice = choices.add(new juce::ComboBox());
+        choice->setComponentID(id("type"));
+        choice->setName("Rack slot " + juce::String(static_cast<int>(i + 1)) + " effect");
+        choice->setTooltip("Select an implemented effect");
+        choice->addItem("Empty", 1);
+        choice->addItem("Saturator", 2);
+        choice->addItem("Stereo delay", 3);
+        addAndMakeVisible(choice);
+        auto attachment = std::make_unique<juce::ParameterAttachment>(
+            *processor.getAPVTS().getParameter(id("type")),
+            [this, choice, i](float value)
+            {
+                const auto type = juce::roundToInt(value);
+                choice->setSelectedId(type >= 0 && type <= 2 ? type + 1 : 0, juce::dontSendNotification);
+                if (type > 2)
+                    choice->setText("Unavailable " + juce::String(type), juce::dontSendNotification);
+                updateRackSlotVisibility(i);
+                repaint();
+            });
+        auto* attachmentPtr = attachment.get();
+        choice->onChange = [this, choice, attachmentPtr, i]
+        {
+            if (choice->getSelectedId() > 0)
+                attachmentPtr->setValueAsCompleteGesture(static_cast<float>(choice->getSelectedId() - 1));
+            updateRackSlotVisibility(i);
+            repaint();
+        };
+        attachment->sendInitialUpdate();
+        rackTypeAttachments.push_back(std::move(attachment));
+        addRackButton(id("enabled"), "ON");
+        for (const int direction : { -1, 1 })
+        {
+            auto* move = rackMoveButtons.add(new juce::TextButton(direction < 0 ? "UP" : "DOWN"));
+            move->setComponentID(id(direction < 0 ? "up" : "down"));
+            move->setTooltip(direction < 0 ? "Move slot earlier" : "Move slot later");
+            move->onClick = [this, i, direction]
+            {
+                std::array<std::size_t, coresynth::effects::EffectsRackCore::slotCount> order {};
+                std::array<int, coresynth::effects::EffectsRackCore::slotCount> ranks {};
+                for (std::size_t j = 0; j < order.size(); ++j)
+                {
+                    order[j] = j;
+                    const auto value = processor.getAPVTS().getRawParameterValue(
+                        coresynth::effects::slotParameterId(j, "position"))->load();
+                    ranks[j] = std::isfinite(value) ? static_cast<int>(juce::jlimit(0.0f, 7.0f, value))
+                                                    : static_cast<int>(j);
+                }
+                std::sort(order.begin(), order.end(), [&ranks](std::size_t a, std::size_t b)
+                {
+                    return ranks[a] != ranks[b] ? ranks[a] < ranks[b] : a < b;
+                });
+                const auto found = std::find(order.begin(), order.end(), i);
+                const auto position = static_cast<int>(found - order.begin());
+                const auto next = position + direction;
+                if (next < 0 || next >= static_cast<int>(order.size()))
+                    return;
+                std::swap(order[static_cast<std::size_t>(position)], order[static_cast<std::size_t>(next)]);
+                for (std::size_t j = 0; j < order.size(); ++j)
+                {
+                    auto* parameter = processor.getAPVTS().getParameter(
+                        coresynth::effects::slotParameterId(order[j], "position"));
+                    parameter->beginChangeGesture();
+                    parameter->setValueNotifyingHost(parameter->convertTo0to1(static_cast<float>(j)));
+                    parameter->endChangeGesture();
+                }
+            };
+            addAndMakeVisible(move);
+        }
+        for (const auto* suffix : { "position", "mix", "drive", "bias", "time", "feedback" })
+        {
+            addKnob(id(suffix), suffix, {}, mint);
+            auto* slider = knobs.getLast();
+            slider->setSliderStyle(juce::Slider::LinearHorizontal);
+            slider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 47, 20);
+            if (juce::String(suffix) == "position")
+            {
+                slider->textFromValueFunction = [](double value) { return juce::String(juce::roundToInt(value) + 1); };
+                slider->valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue() - 1.0; };
+                slider->setTooltip("Order rank (ties use slot number)");
+                slider->updateText();
+            }
+        }
+    }
+
     for (int i = 1; i <= coresynth::modulation::routeCount; ++i)
     {
         const auto prefix = "mod_route" + juce::String(i);
@@ -830,10 +945,12 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
 
     resized();
     refreshPresetList();
+    startTimerHz(5);
 }
 
 CORESynthAudioProcessorEditor::~CORESynthAudioProcessorEditor()
 {
+    stopTimer();
     setLookAndFeel(nullptr);
 }
 
@@ -844,7 +961,8 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
     g.fillAll();
     g.setColour(muted);
     g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
-    g.drawText("POLYPHONIC INSTRUMENT", 700, 20, 312, 18, juce::Justification::centredRight);
+    if (!rackStatus.isVisible())
+        g.drawText("POLYPHONIC INSTRUMENT", 700, 20, 312, 18, juce::Justification::centredRight);
     g.setColour(border);
     g.drawHorizontalLine(58, 20.0f, 1140.0f);
     g.drawHorizontalLine(104, 20.0f, 1140.0f);
@@ -908,6 +1026,39 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
             drawPanel(g, { 415.0f, 150.0f, 330.0f, 470.0f }, "STEREO DELAY", "TIME  /  FEEDBACK  /  MIX", blue);
             drawPanel(g, { 790.0f, 150.0f, 330.0f, 470.0f }, "REVERB", "ROOM  /  DAMPING  /  MIX", violet);
             break;
+        case Page::rack:
+        {
+            drawPanel(g, { 20.0f, 115.0f, 1120.0f, 550.0f }, "SERIAL FX RACK",
+                      "AFTER LEGACY FX  /  SLOT IDENTITIES ARE FIXED", mint);
+            caption(g, "SLOT", 36, 233, 48);
+            caption(g, "EFFECT", 92, 233, 130);
+            caption(g, "ON", 238, 233, 45);
+            caption(g, "ORDER", 293, 233, 70);
+            bool saturatorVisible = false, delayVisible = false;
+            for (auto* choice : choices)
+                if (choice->getComponentID().startsWith("rack")
+                    && choice->getComponentID().endsWith("_type"))
+                {
+                    saturatorVisible = saturatorVisible || choice->getSelectedId() == 2;
+                    delayVisible = delayVisible || choice->getSelectedId() == 3;
+                }
+            if (saturatorVisible || delayVisible)
+                caption(g, "MIX", 375, 233, 100);
+            if (saturatorVisible)
+            {
+                caption(g, "DRIVE", 490, 233, 100);
+                caption(g, "BIAS", 600, 233, 100);
+            }
+            if (delayVisible)
+            {
+                caption(g, "TIME MS", 710, 233, 120);
+                caption(g, "FEEDBACK", 850, 233, 120);
+            }
+            caption(g, "MOVE", 1000, 233, 100);
+            for (int i = 0; i < 8; ++i)
+                caption(g, juce::String(i + 1), 46, 258 + i * 48, 30);
+            break;
+        }
         case Page::matrix:
             drawPanel(g, { 20.0f, 130.0f, 1120.0f, 180.0f }, "MODULATION SOURCES",
                       "LFO  /  MACRO SELECTION OVERRIDES ROUTE SOURCE", amber);
@@ -968,8 +1119,9 @@ void CORESynthAudioProcessorEditor::resized()
     };
 
     for (int i = 0; i < tabs.size(); ++i)
-        tabs[i]->setBounds(20 + i * 187, 66, 175, 30);
+        tabs[i]->setBounds(20 + i * 160, 66, 150, 30);
     presetChoice.setBounds(286, 15, 390, 30);
+    rackStatus.setBounds(700, 20, 312, 18);
     masterMeter.setBounds(1093, 5, 23, 48);
     for (int i = 0; i < 4; ++i)
     {
@@ -1031,6 +1183,30 @@ void CORESynthAudioProcessorEditor::resized()
     setKnob("fx_reverb_room", { 820, 280, 90, 90 });
     setKnob("fx_reverb_damping", { 920, 410, 90, 90 });
     setKnob("fx_reverb_mix", { 1020, 280, 90, 90 });
+    setKnob("rack_input", { 310, 144, 60, 55 });
+    setKnob("rack_output", { 425, 144, 60, 55 });
+    setKnob("rack_mix", { 540, 144, 60, 55 });
+    if (!rackButtons.isEmpty())
+        rackButtons[0]->setBounds(120, 160, 125, 30);
+    for (std::size_t i = 0; i < coresynth::effects::EffectsRackCore::slotCount; ++i)
+    {
+        const auto id = [i](const char* suffix) { return coresynth::effects::slotParameterId(i, suffix); };
+        const int y = 252 + static_cast<int>(i) * 48;
+        setChoice(id("type"), { 92, y, 132, 28 });
+        if (rackButtons.size() > static_cast<int>(i + 1))
+            rackButtons[static_cast<int>(i + 1)]->setBounds(238, y, 45, 28);
+        if (rackMoveButtons.size() > static_cast<int>(i * 2 + 1))
+        {
+            rackMoveButtons[static_cast<int>(i * 2)]->setBounds(985, y, 50, 28);
+            rackMoveButtons[static_cast<int>(i * 2 + 1)]->setBounds(1040, y, 65, 28);
+        }
+        setKnob(id("position"), { 293, y, 70, 28 });
+        setKnob(id("mix"), { 375, y, 100, 28 });
+        setKnob(id("drive"), { 490, y, 100, 28 });
+        setKnob(id("bias"), { 600, y, 100, 28 });
+        setKnob(id("time"), { 710, y, 120, 28 });
+        setKnob(id("feedback"), { 850, y, 120, 28 });
+    }
     const juce::StringArray matrixIds {
         "mx_lfo_cutoff", "mx_lfo_pitch", "mx_lfo_pan",
         "mx_env_cutoff", "mx_env_pitch", "mx_vel_cutoff", "mx_vel_level"
@@ -1069,8 +1245,44 @@ bool CORESynthAudioProcessorEditor::isVisibleOnPage(const juce::String& id, Page
                 || id == "glide" || id == "transpose" || id == "bend_range" || id == "master";
         case Page::presets:
             return id.startsWith("preset_");
+        case Page::rack:
+            return id.startsWith("rack");
     }
     return false;
+}
+
+void CORESynthAudioProcessorEditor::updateRackSlotVisibility(std::size_t slot)
+{
+    const auto id = [slot](const char* suffix) { return coresynth::effects::slotParameterId(slot, suffix); };
+    int selected = 0;
+    for (auto* choice : choices)
+        if (choice->getComponentID() == id("type"))
+            selected = choice->getSelectedId();
+    for (auto* knob : knobs)
+    {
+        const auto& name = knob->getComponentID();
+        if (name == id("mix"))
+            knob->setVisible(currentPage == Page::rack && (selected == 2 || selected == 3));
+        else if (name == id("drive") || name == id("bias"))
+            knob->setVisible(currentPage == Page::rack && selected == 2);
+        else if (name == id("time") || name == id("feedback"))
+            knob->setVisible(currentPage == Page::rack && selected == 3);
+    }
+}
+
+void CORESynthAudioProcessorEditor::updateRackStatus()
+{
+    const auto failed = processor.hasRackPreparationError();
+    if (rackStatus.isVisible() != failed)
+    {
+        rackStatus.setVisible(failed);
+        repaint();
+    }
+}
+
+void CORESynthAudioProcessorEditor::timerCallback()
+{
+    updateRackStatus();
 }
 
 void CORESynthAudioProcessorEditor::showPage(Page page)
@@ -1095,7 +1307,9 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
     for (auto* label : labels)
     {
         const auto id = label->getComponentID().upToFirstOccurrenceOf("_label", false, false);
-        label->setVisible(id == "master" || isVisibleOnPage(id, page));
+        label->setVisible(id == "master" || (isVisibleOnPage(id, page)
+                          && !(page == Page::rack && id.startsWith("rack")
+                               && id.length() > 4 && juce::CharacterFunctions::isDigit(id[4]))));
     }
     for (auto* choice : choices)
         choice->setVisible(isVisibleOnPage(choice->getComponentID(), page));
@@ -1103,6 +1317,12 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
         button->setVisible(page == Page::oscillator);
     for (auto* button : sampleButtons)
         button->setVisible(page == Page::oscillator);
+    for (auto* button : rackButtons)
+        button->setVisible(page == Page::rack);
+    for (auto* button : rackMoveButtons)
+        button->setVisible(page == Page::rack);
+    for (std::size_t i = 0; i < coresynth::effects::EffectsRackCore::slotCount; ++i)
+        updateRackSlotVisibility(i);
     for (auto* display : waveDisplays)
     {
         const auto legacy = display->getComponentID() == "osc4_display";

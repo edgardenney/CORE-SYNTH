@@ -50,6 +50,17 @@ void restoreParameterState(juce::AudioProcessorValueTreeState& parameters, juce:
     for (const auto* id : coresynth::modulation::sampleDestinationParameterIdsByRoute)
         if (!state.getChildWithProperty("id", id).isValid())
             missing.add(id);
+    for (const auto* id : { "rack_enabled", "rack_input", "rack_output", "rack_mix" })
+        if (!state.getChildWithProperty("id", id).isValid())
+            missing.add(id);
+    for (std::size_t i = 0; i < coresynth::effects::EffectsRackCore::slotCount; ++i)
+        for (const auto* suffix : { "type", "enabled", "mix", "drive", "bias", "time",
+                                    "feedback", "position" })
+        {
+            const auto id = coresynth::effects::slotParameterId(i, suffix);
+            if (!state.getChildWithProperty("id", id).isValid())
+                missing.add(id);
+        }
     for (int i = 1; i <= 3; ++i)
     {
         const auto prefix = "sample" + juce::String(i);
@@ -224,13 +235,32 @@ juce::AudioProcessorValueTreeState::ParameterLayout CORESynthAudioProcessor::cre
             "Mod Route " + juce::String(static_cast<int>(i + 1)) + " Sample Destination",
             coresynth::modulation::sampleDestinationNames(), 0));
 
+    parameters.push_back(std::make_unique<juce::AudioParameterBool>("rack_enabled", "Rack Enabled", false));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("rack_input", "Rack Input", 0.0f, 4.0f, 1.0f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("rack_output", "Rack Output", 0.0f, 4.0f, 1.0f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("rack_mix", "Rack Mix", 0.0f, 1.0f, 1.0f));
+    for (std::size_t i = 0; i < coresynth::effects::EffectsRackCore::slotCount; ++i)
+    {
+        const auto id = [i](const char* suffix) { return coresynth::effects::slotParameterId(i, suffix); };
+        const auto name = "Rack Slot " + juce::String(static_cast<int>(i + 1)) + " ";
+        // A fixed numeric range preserves normalized host automation as effects are added.
+        parameters.push_back(std::make_unique<juce::AudioParameterInt>(id("type"), name + "Type", 0, 127, 0));
+        parameters.push_back(std::make_unique<juce::AudioParameterBool>(id("enabled"), name + "Enabled", false));
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(id("mix"), name + "Mix", 0.0f, 1.0f, 1.0f));
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(id("drive"), name + "Drive", 0.0f, 20.0f, 1.0f));
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(id("bias"), name + "Bias", -1.0f, 1.0f, 0.0f));
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(id("time"), name + "Delay Time", 1.0f, 2000.0f, 250.0f));
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(id("feedback"), name + "Delay Feedback", -0.95f, 0.95f, 0.35f));
+        parameters.push_back(std::make_unique<juce::AudioParameterInt>(id("position"), name + "Order", 0, 7, static_cast<int>(i)));
+    }
+
     return { parameters.begin(), parameters.end() };
 }
 
 CORESynthAudioProcessor::CORESynthAudioProcessor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       wavetableBank(std::make_unique<const core::wavetable::Bank>()),
-      apvts(*this, nullptr, "PARAMETERS", createParameters())
+      apvts(*this, nullptr, "PARAMETERS", createParameters()), effectsRack(apvts)
 {
     for (auto& slot : stateSlots)
         slot.bytes.reset(new char[maxStateBytes]);
@@ -272,6 +302,7 @@ void CORESynthAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
     synthesiser.setCurrentPlaybackSampleRate(sampleRate);
     masterGain.reset(sampleRate, 0.02);
     masterGain.setCurrentAndTargetValue(parameterValue(apvts, "master"));
+    effectsRack.prepare(sampleRate);
     for (auto& channel : delayBuffer)
         channel.assign(static_cast<std::size_t>(std::ceil(sampleRate * 1.5)) + 1, 0.0f);
     delayWriteIndex = 0;
@@ -463,6 +494,8 @@ void CORESynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         reverb.process(context);
     }
 
+    effectsRack.process(left, right, buffer.getNumSamples());
+
     masterGain.setTargetValue(juce::jlimit(0.0f, 1.0f,
         modulated(coresynth::modulation::Destination::master, baseMaster)));
     float blockPeakLeft = 0.0f;
@@ -496,6 +529,14 @@ void CORESynthAudioProcessor::loadFactoryPreset(int index)
         if (auto* parameter = apvts.getParameter(id))
             parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
     };
+    for (const auto* id : { "rack_enabled", "rack_input", "rack_output", "rack_mix" })
+        if (auto* parameter = apvts.getParameter(id))
+            parameter->setValueNotifyingHost(parameter->getDefaultValue());
+    for (std::size_t i = 0; i < coresynth::effects::EffectsRackCore::slotCount; ++i)
+        for (const auto* suffix : { "type", "enabled", "mix", "drive", "bias", "time",
+                                    "feedback", "position" })
+            if (auto* parameter = apvts.getParameter(coresynth::effects::slotParameterId(i, suffix)))
+                parameter->setValueNotifyingHost(parameter->getDefaultValue());
 
     const int wave = static_cast<int>(preset.variation % 4u);
     const float brightness = static_cast<float>((preset.variation * 7u) % 11u) / 10.0f;
