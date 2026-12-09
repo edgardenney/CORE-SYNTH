@@ -21,7 +21,7 @@ jobs:
         run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
       - name: Render editor screenshots
         run: |
-          $exe = Get-ChildItem build -Recurse -Filter CORE_SYNTH_EditorScreenshot.exe | Select-Object -First 1
+          $exe = Get-ChildItem build -Recurse -Filter *EditorScreenshot*.exe | Select-Object -First 1; if (-not $exe) { Get-ChildItem build -Recurse -Filter *.exe | Select-Object -ExpandProperty FullName; throw "Screenshot exe not found" }
           & $exe.FullName editor-screenshots
           if ($LASTEXITCODE -ne 0) { throw "Screenshot render failed" }
       - name: Upload editor screenshots
