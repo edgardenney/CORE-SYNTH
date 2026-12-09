@@ -42,12 +42,21 @@ public:
     bool prepare(double sampleRate, double cutoffHz) noexcept
     {
         if (!std::isfinite(sampleRate) || !std::isfinite(cutoffHz)
-            || sampleRate < 8000.0 || sampleRate > 384000.0
+            || sampleRate <= 0.0 || sampleRate > 384000.0
             || cutoffHz < 1.0 || cutoffHz > 30.0)
             return false;
-        coefficient = std::exp(-2.0 * 3.14159265358979323846 * cutoffHz / sampleRate);
+        rate = sampleRate;
+        setCutoffHz(cutoffHz);
         prepared = true;
         reset();
+        return true;
+    }
+
+    bool setCutoffHz(double cutoffHz) noexcept
+    {
+        if (rate <= 0.0 || !std::isfinite(cutoffHz) || cutoffHz < 1.0 || cutoffHz > 30.0)
+            return false;
+        coefficient = std::exp(-2.0 * 3.14159265358979323846 * cutoffHz / rate);
         return true;
     }
 
@@ -72,12 +81,13 @@ private:
         const double x = std::isfinite(input) ? static_cast<double>(input) : 0.0;
         const double output = x - previousInput[channel] + coefficient * previousOutput[channel];
         previousInput[channel] = x;
-        previousOutput[channel] = output;
+        previousOutput[channel] = std::abs(output) < 1.0e-30 ? 0.0 : output;
         constexpr double limit = std::numeric_limits<float>::max();
         return static_cast<float>(std::clamp(output, -limit, limit));
     }
 
     bool prepared = false;
+    double rate = 0.0;
     double coefficient = 0.0;
     double previousInput[2] {};
     double previousOutput[2] {};

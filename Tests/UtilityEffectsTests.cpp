@@ -46,6 +46,10 @@ void testDcRemoval()
         require(filter.processSample(left, right), "Filter processing failed");
     }
     require(std::abs(left) < 1.0e-5f && right == 0.0f, "DC or stereo isolation failed");
+    require(filter.setCutoffHz(25.0) && !filter.setCutoffHz(31.0), "Cutoff validation failed");
+    left = 0.5f; right = 0.0f;
+    filter.processSample(left, right);
+    require(std::abs(left) < 1.0e-5f, "Changing cutoff reset DC history");
     filter.reset();
     left = 0.5f; right = 0.0f;
     filter.processSample(left, right);

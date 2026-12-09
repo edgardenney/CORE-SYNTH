@@ -55,7 +55,7 @@ void restoreParameterState(juce::AudioProcessorValueTreeState& parameters, juce:
             missing.add(id);
     for (std::size_t i = 0; i < coresynth::effects::EffectsRackCore::slotCount; ++i)
         for (const auto* suffix : { "type", "enabled", "mix", "drive", "bias", "time",
-                                    "feedback", "position" })
+                                    "feedback", "position", "gain_db", "dc_cutoff" })
         {
             const auto id = coresynth::effects::slotParameterId(i, suffix);
             if (!state.getChildWithProperty("id", id).isValid())
@@ -252,6 +252,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout CORESynthAudioProcessor::cre
         parameters.push_back(std::make_unique<juce::AudioParameterFloat>(id("time"), name + "Delay Time", 1.0f, 2000.0f, 250.0f));
         parameters.push_back(std::make_unique<juce::AudioParameterFloat>(id("feedback"), name + "Delay Feedback", -0.95f, 0.95f, 0.35f));
         parameters.push_back(std::make_unique<juce::AudioParameterInt>(id("position"), name + "Order", 0, 7, static_cast<int>(i)));
+    }
+    for (std::size_t i = 0; i < coresynth::effects::EffectsRackCore::slotCount; ++i)
+    {
+        const auto id = [i](const char* suffix) { return coresynth::effects::slotParameterId(i, suffix); };
+        const auto name = "Rack Slot " + juce::String(static_cast<int>(i + 1)) + " ";
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(id("gain_db"), name + "Gain dB", -60.0f, 24.0f, 0.0f));
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(id("dc_cutoff"), name + "DC Cutoff Hz", 1.0f, 30.0f, 10.0f));
     }
 
     return { parameters.begin(), parameters.end() };
@@ -534,7 +541,7 @@ void CORESynthAudioProcessor::loadFactoryPreset(int index)
             parameter->setValueNotifyingHost(parameter->getDefaultValue());
     for (std::size_t i = 0; i < coresynth::effects::EffectsRackCore::slotCount; ++i)
         for (const auto* suffix : { "type", "enabled", "mix", "drive", "bias", "time",
-                                    "feedback", "position" })
+                                    "feedback", "position", "gain_db", "dc_cutoff" })
             if (auto* parameter = apvts.getParameter(coresynth::effects::slotParameterId(i, suffix)))
                 parameter->setValueNotifyingHost(parameter->getDefaultValue());
 

@@ -842,14 +842,16 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
         choice->addItem("Empty", 1);
         choice->addItem("Saturator", 2);
         choice->addItem("Stereo delay", 3);
+        choice->addItem("Gain utility", 4);
+        choice->addItem("DC remover", 5);
         addAndMakeVisible(choice);
         auto attachment = std::make_unique<juce::ParameterAttachment>(
             *processor.getAPVTS().getParameter(id("type")),
             [this, choice, i](float value)
             {
                 const auto type = juce::roundToInt(value);
-                choice->setSelectedId(type >= 0 && type <= 2 ? type + 1 : 0, juce::dontSendNotification);
-                if (type > 2)
+                choice->setSelectedId(type >= 0 && type <= 4 ? type + 1 : 0, juce::dontSendNotification);
+                if (type > 4)
                     choice->setText("Unavailable " + juce::String(type), juce::dontSendNotification);
                 updateRackSlotVisibility(i);
                 repaint();
@@ -903,7 +905,7 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
             };
             addAndMakeVisible(move);
         }
-        for (const auto* suffix : { "position", "mix", "drive", "bias", "time", "feedback" })
+        for (const auto* suffix : { "position", "mix", "drive", "bias", "time", "feedback", "gain_db", "dc_cutoff" })
         {
             addKnob(id(suffix), suffix, {}, mint);
             auto* slider = knobs.getLast();
@@ -1034,15 +1036,16 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
             caption(g, "EFFECT", 92, 233, 130);
             caption(g, "ON", 238, 233, 45);
             caption(g, "ORDER", 293, 233, 70);
-            bool saturatorVisible = false, delayVisible = false;
+            bool saturatorVisible = false, delayVisible = false, utilityVisible = false;
             for (auto* choice : choices)
                 if (choice->getComponentID().startsWith("rack")
                     && choice->getComponentID().endsWith("_type"))
                 {
                     saturatorVisible = saturatorVisible || choice->getSelectedId() == 2;
                     delayVisible = delayVisible || choice->getSelectedId() == 3;
+                    utilityVisible = utilityVisible || choice->getSelectedId() == 4 || choice->getSelectedId() == 5;
                 }
-            if (saturatorVisible || delayVisible)
+            if (saturatorVisible || delayVisible || utilityVisible)
                 caption(g, "MIX", 375, 233, 100);
             if (saturatorVisible)
             {
@@ -1056,7 +1059,17 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
             }
             caption(g, "MOVE", 1000, 233, 100);
             for (int i = 0; i < 8; ++i)
+            {
                 caption(g, juce::String(i + 1), 46, 258 + i * 48, 30);
+                for (auto* choice : choices)
+                    if (choice->getComponentID() == coresynth::effects::slotParameterId(static_cast<std::size_t>(i), "type"))
+                    {
+                        if (choice->getSelectedId() == 4)
+                            caption(g, "GAIN dB", 620, 258 + i * 48, 75);
+                        else if (choice->getSelectedId() == 5)
+                            caption(g, "CUTOFF Hz", 620, 258 + i * 48, 90);
+                    }
+            }
             break;
         }
         case Page::matrix:
@@ -1206,6 +1219,8 @@ void CORESynthAudioProcessorEditor::resized()
         setKnob(id("bias"), { 600, y, 100, 28 });
         setKnob(id("time"), { 710, y, 120, 28 });
         setKnob(id("feedback"), { 850, y, 120, 28 });
+        setKnob(id("gain_db"), { 490, y, 120, 28 });
+        setKnob(id("dc_cutoff"), { 490, y, 120, 28 });
     }
     const juce::StringArray matrixIds {
         "mx_lfo_cutoff", "mx_lfo_pitch", "mx_lfo_pan",
@@ -1262,11 +1277,15 @@ void CORESynthAudioProcessorEditor::updateRackSlotVisibility(std::size_t slot)
     {
         const auto& name = knob->getComponentID();
         if (name == id("mix"))
-            knob->setVisible(currentPage == Page::rack && (selected == 2 || selected == 3));
+            knob->setVisible(currentPage == Page::rack && selected >= 2 && selected <= 5);
         else if (name == id("drive") || name == id("bias"))
             knob->setVisible(currentPage == Page::rack && selected == 2);
         else if (name == id("time") || name == id("feedback"))
             knob->setVisible(currentPage == Page::rack && selected == 3);
+        else if (name == id("gain_db"))
+            knob->setVisible(currentPage == Page::rack && selected == 4);
+        else if (name == id("dc_cutoff"))
+            knob->setVisible(currentPage == Page::rack && selected == 5);
     }
 }
 

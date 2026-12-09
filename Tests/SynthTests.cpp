@@ -512,6 +512,63 @@ void testWavetableIntegration()
         auto* type = params.getParameter("rack1_type");
         require(type != nullptr && type->getNumSteps() == 128,
                 "Rack effect automation range must remain fixed");
+        for (int value = 0; value <= 4; ++value)
+            require(std::abs(type->convertTo0to1(static_cast<float>(value)) - value / 127.0f) < 1e-6f,
+                    "Rack type normalized values must stay fixed");
+        require(std::abs(params.getParameter("rack1_drive")->convertTo0to1(10.0f) - 0.5f) < 1e-6f
+                && std::abs(params.getParameter("rack1_time")->convertTo0to1(1000.5f) - 0.5f) < 1e-6f,
+                "Existing rack parameter ranges must stay fixed");
+        {
+            CORESynthAudioProcessor utility;
+            set(utility, "rack_enabled", 1);
+            set(utility, "rack1_enabled", 1);
+            set(utility, "rack1_type", 3);
+            set(utility, "rack1_gain_db", 6);
+            set(utility, "rack2_type", 4);
+            set(utility, "rack2_enabled", 1);
+            set(utility, "rack2_dc_cutoff", 20);
+            coresynth::effects::EffectsRackIntegration utilRack(utility.getAPVTS());
+            utilRack.prepare(48000);
+            float l = 0.25f, r = -0.5f;
+            utilRack.process(&l, &r, 1);
+            require(std::abs(l - 0.25 * std::pow(10.0, 0.3)) < 1e-5 && r < -0.99f,
+                    "Gain and DC modules must process in the rack");
+            set(utility, "rack2_enabled", 0);
+            utilRack.prepare(48000);
+            set(utility, "rack1_gain_db", 0);
+            l = 0.25f; r = -0.5f;
+            utilRack.process(&l, &r, 1);
+            require(l > 0.48f, "Gain automation must be smoothed");
+            set(utility, "rack1_gain_db", 7);
+            juce::MemoryBlock utilityState;
+            utility.getStateInformation(utilityState);
+            CORESynthAudioProcessor utilityRestored;
+            restore(utilityRestored, utilityState);
+            require(std::abs(utilityRestored.getAPVTS().getRawParameterValue("rack1_type")->load() - 3) < 0.001f
+                    && std::abs(utilityRestored.getAPVTS().getRawParameterValue("rack2_type")->load() - 4) < 0.001f
+                    && std::abs(utilityRestored.getAPVTS().getRawParameterValue("rack1_gain_db")->load() - 7) < 0.001f
+                    && std::abs(utilityRestored.getAPVTS().getRawParameterValue("rack2_dc_cutoff")->load() - 20) < 0.001f,
+                    "Utility rack settings must round-trip");
+            auto old = utility.getAPVTS().copyState();
+            for (int i = old.getNumChildren(); --i >= 0;)
+            {
+                const auto id = old.getChild(i).getProperty("id").toString();
+                if (id.endsWith("_gain_db") || id.endsWith("_dc_cutoff"))
+                    old.removeChild(i, nullptr);
+            }
+            auto oldUtilityXml = old.createXml();
+            juce::MemoryBlock oldUtilityState;
+            juce::AudioProcessor::copyXmlToBinary(*oldUtilityXml, oldUtilityState);
+            set(utilityRestored, "rack1_gain_db", 12);
+            restore(utilityRestored, oldUtilityState);
+            require(std::abs(utilityRestored.getAPVTS().getRawParameterValue("rack1_gain_db")->load()) < 0.001f
+                    && std::abs(utilityRestored.getAPVTS().getRawParameterValue("rack2_dc_cutoff")->load() - 10) < 0.001f,
+                    "Older rack states must default new utility parameters");
+            utility.loadFactoryPreset(0);
+            require(std::abs(utility.getAPVTS().getRawParameterValue("rack1_gain_db")->load()) < 0.001f
+                    && std::abs(utility.getAPVTS().getRawParameterValue("rack2_dc_cutoff")->load() - 10) < 0.001f,
+                    "Factory presets must reset utility controls");
+        }
         set(synth, "rack_enabled", 1);
         set(synth, "rack1_type", 2);
         set(synth, "rack1_enabled", 1);
@@ -1995,7 +2052,7 @@ void testEditor()
             require(component != nullptr && component->isVisible(), "Rack slot control must be visible");
             checkLayout(*component, prefix + suffix);
         }
-        for (const auto* suffix : { "mix", "drive", "bias", "time", "feedback" })
+        for (const auto* suffix : { "mix", "drive", "bias", "time", "feedback", "gain_db", "dc_cutoff" })
         {
             auto* component = findComponent(*editor, prefix + suffix);
             require(component != nullptr && !component->isVisible(), "Empty slot effect controls must be hidden");
@@ -2005,7 +2062,7 @@ void testEditor()
     auto* rackOn = dynamic_cast<juce::Button*>(findComponent(*editor, "rack1_enabled"));
     auto* rackPosition = dynamic_cast<juce::Slider*>(findComponent(*editor, "rack1_position"));
     auto* thirdPosition = dynamic_cast<juce::Slider*>(findComponent(*editor, "rack3_position"));
-    require(rackType && rackOn && rackPosition && rackType->getNumItems() == 3,
+    require(rackType && rackOn && rackPosition && rackType->getNumItems() == 5,
             "Rack must expose only implemented effects");
     juce::Label* thirdPositionText = nullptr;
     if (thirdPosition != nullptr)
@@ -2024,6 +2081,25 @@ void testEditor()
         require(component != nullptr, "Rack effect control missing");
         return component->isVisible();
     };
+    rackType->setSelectedId(4, juce::sendNotificationSync);
+    require(rackControlVisible("gain_db") && rackControlVisible("mix")
+            && !rackControlVisible("dc_cutoff") && !rackControlVisible("time"),
+            "Gain must show only its controls");
+    auto* gainControl = dynamic_cast<juce::Slider*>(findComponent(*editor, "rack1_gain_db"));
+    require(gainControl != nullptr, "Gain control missing");
+    gainControl->setValue(12, juce::sendNotificationSync);
+    require(std::abs(synth.getAPVTS().getRawParameterValue("rack1_gain_db")->load() - 12) < 0.001f,
+            "Gain control must update host parameter");
+    rackType->setSelectedId(5, juce::sendNotificationSync);
+    require(rackControlVisible("dc_cutoff") && rackControlVisible("mix")
+            && !rackControlVisible("gain_db") && !rackControlVisible("drive"),
+            "DC remover must show only its controls");
+    auto* dcControl = dynamic_cast<juce::Slider*>(findComponent(*editor, "rack1_dc_cutoff"));
+    require(dcControl != nullptr, "DC cutoff control missing");
+    dcControl->setValue(22, juce::sendNotificationSync);
+    require(std::abs(synth.getAPVTS().getRawParameterValue("rack1_dc_cutoff")->load() - 22) < 0.001f,
+            "DC control must update host parameter");
+    rackType->setSelectedId(3, juce::sendNotificationSync);
     require(rackControlVisible("mix") && rackControlVisible("time") && rackControlVisible("feedback")
             && !rackControlVisible("drive") && !rackControlVisible("bias"),
             "Delay must show only its working controls");

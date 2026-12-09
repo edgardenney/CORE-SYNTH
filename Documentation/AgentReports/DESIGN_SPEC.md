@@ -1,7 +1,7 @@
 # CORE//SYNTH Design Specification
 
-**Status:** proposal for review; research complete, architecture/user approval
-pending. Only the current prototype visuals are implemented.
+**Status:** evolving proposal; further research and implementation are needed.
+Only the current prototype visuals are implemented.
 
 ## User-provided instrument reference
 
@@ -29,6 +29,29 @@ actual table/sample/noise data and selected position. The wavetable view uses
 the same table bank as the audio engine at a fixed reference pitch; the sample
 display uses the loaded WAV data and marks the scan offset, not a live playhead.
 Granular displays remain future work.
+
+## Oscillator research and proposed controls
+
+The [Surge XT technical reference](https://github.com/surge-synthesizer/surge-synthesizer.github.io/blob/master/src/content/manual_xt/12-technical-reference.mdx)
+documents distinct analog-style, wavetable and FM oscillator algorithms:
+analog-style controls include waveform, pulse width, sync and unison; wavetable
+Morph scans between frames; FM uses modulator amounts and ratios. Its Nimbus
+is a granular **effect**, not evidence of a granular oscillator. This single
+source is not a survey of 2026 trends or other manufacturers.
+
+For CORE//SYNTH, candidate granular controls include position (where grains
+start in the sample), size (duration), density (launch rate), pitch, position
+and pitch randomness, and stereo spread. These are design proposals, not
+implemented functions. A grain window reduces abrupt edges; overlapping
+grains require bounded processing and careful level management. Useful
+modulation targets include position, size, density and pitch, with smoothing
+where necessary. Keep each oscillator's mode and controls explicit, and
+provide an accessible WAV load action and clear file/error status.
+
+The current sample player scans one playback stream; it does not produce a
+grain cloud. Granular needs its own scheduler, bounded voice/grain pool and
+safe immutable sample ownership. New parameters and modulation destinations
+must preserve existing host automation and old project state.
 
 ## User-provided modulation reference
 

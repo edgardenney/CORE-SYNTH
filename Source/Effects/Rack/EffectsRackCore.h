@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Utility/UtilityEffects.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -27,6 +28,9 @@ namespace coresynth::effects
 // rates up to 384 kHz; changing an effect type clears that slot's delay tail.
 // Disabled delay slots advance their tails silently without accepting input;
 // zero slot/rack mix still runs the delay and feeds it normally.
+// Gain is in dB [-60,24]. DC removal has a cutoff in Hz [1,30]; changing
+// cutoff preserves history, while preparation or changing type resets it.
+// Disabled DC filters advance with silence; zero mix still feeds them.
 // Finite out-of-range values are clamped; non-finite configurations are
 // rejected without changing the existing slot or levels.
 // Non-finite input samples become zero and overflowing output is saturated to
@@ -37,7 +41,7 @@ public:
     static constexpr std::size_t slotCount = 8;
     using Order = std::array<std::size_t, slotCount>;
 
-    enum class Effect { none, saturator, delay };
+    enum class Effect { none, saturator, delay, gain, dcRemover };
 
     struct Slot
     {
@@ -48,6 +52,8 @@ public:
         float bias = 0.0f;
         float delayMs = 250.0f;
         float feedback = 0.35f;
+        float gainDb = 0.0f;
+        float cutoffHz = 10.0f;
     };
 
     struct Levels
@@ -75,6 +81,11 @@ public:
             }
             delayStates = std::move(fresh);
             rate = sampleRate;
+            for (std::size_t i = 0; i < slotCount; ++i)
+            {
+                dcStates[i].prepare(rate, slots[i].cutoffHz);
+                gainStates[i].setGainDb(slots[i].gainDb);
+            }
             prepared = true;
             return true;
         }
@@ -94,21 +105,30 @@ public:
     bool setSlot(std::size_t id, Slot slot) noexcept
     {
         if (id >= slotCount || (slot.effect != Effect::none && slot.effect != Effect::saturator
-                                && slot.effect != Effect::delay)
+                                && slot.effect != Effect::delay && slot.effect != Effect::gain
+                                && slot.effect != Effect::dcRemover)
             || !std::isfinite(slot.mix) || !std::isfinite(slot.drive) || !std::isfinite(slot.bias)
-            || !std::isfinite(slot.delayMs) || !std::isfinite(slot.feedback))
+            || !std::isfinite(slot.delayMs) || !std::isfinite(slot.feedback)
+            || !std::isfinite(slot.gainDb) || !std::isfinite(slot.cutoffHz))
             return false;
         slot.mix = std::clamp(slot.mix, 0.0f, 1.0f);
         slot.drive = std::clamp(slot.drive, 0.0f, 20.0f);
         slot.bias = std::clamp(slot.bias, -1.0f, 1.0f);
         slot.delayMs = std::clamp(slot.delayMs, 1.0f, 2000.0f);
         slot.feedback = std::clamp(slot.feedback, -0.95f, 0.95f);
+        slot.gainDb = std::clamp(slot.gainDb, -60.0f, 24.0f);
+        slot.cutoffHz = std::clamp(slot.cutoffHz, 1.0f, 30.0f);
         if (slots[id].effect != slot.effect)
         {
             auto& state = delayStates[id];
             state.position = 0;
             state.valid = 0;
+            dcStates[id].reset();
         }
+        if (slot.gainDb < slots[id].gainDb || slot.gainDb > slots[id].gainDb)
+            gainStates[id].setGainDb(slot.gainDb);
+        if (prepared && (slot.cutoffHz < slots[id].cutoffHz || slot.cutoffHz > slots[id].cutoffHz))
+            dcStates[id].setCutoffHz(slot.cutoffHz);
         slots[id] = slot;
         return true;
     }
@@ -229,6 +249,24 @@ private:
                     wetRight = wetRight * (1.0 - slot.mix) + delayedRight * slot.mix;
                 }
             }
+            else if (slot.effect == Effect::gain && slot.enabled)
+            {
+                float l = bounded(wetLeft), r = bounded(wetRight);
+                gainStates[id].processSample(l, r);
+                wetLeft += (l - wetLeft) * slot.mix;
+                wetRight += (r - wetRight) * slot.mix;
+            }
+            else if (slot.effect == Effect::dcRemover)
+            {
+                float l = slot.enabled ? bounded(wetLeft) : 0.0f;
+                float r = slot.enabled ? bounded(wetRight) : 0.0f;
+                dcStates[id].processSample(l, r);
+                if (slot.enabled)
+                {
+                    wetLeft += (l - wetLeft) * slot.mix;
+                    wetRight += (r - wetRight) * slot.mix;
+                }
+            }
         }
         left = bounded((dryLeft * (1.0 - levels.mix) + wetLeft * levels.mix) * levels.outputGain);
         right = bounded((dryRight * (1.0 - levels.mix) + wetRight * levels.mix) * levels.outputGain);
@@ -237,6 +275,8 @@ private:
     bool prepared = false;
     double rate = 0.0;
     mutable std::array<DelayState, slotCount> delayStates {};
+    std::array<GainUtility, slotCount> gainStates {};
+    mutable std::array<DcOffsetRemover, slotCount> dcStates {};
     std::array<Slot, slotCount> slots {};
     Order order { 0, 1, 2, 3, 4, 5, 6, 7 };
     Levels levels {};

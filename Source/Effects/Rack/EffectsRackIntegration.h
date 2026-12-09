@@ -33,6 +33,8 @@ public:
             p.time = parameters.getRawParameterValue(slotParameterId(i, "time"));
             p.feedback = parameters.getRawParameterValue(slotParameterId(i, "feedback"));
             p.position = parameters.getRawParameterValue(slotParameterId(i, "position"));
+            p.gain = parameters.getRawParameterValue(slotParameterId(i, "gain_db"));
+            p.cutoff = parameters.getRawParameterValue(slotParameterId(i, "dc_cutoff"));
         }
     }
 
@@ -78,6 +80,8 @@ public:
             initialise(s.bias, rate, targets.slot[i].bias);
             initialise(s.time, rate, targets.slot[i].delayMs);
             initialise(s.feedback, rate, targets.slot[i].feedback);
+            initialise(s.gain, rate, targets.slot[i].gainDb);
+            initialise(s.cutoff, rate, targets.slot[i].cutoffHz);
             auto initial = targets.slot[i];
             initial.enabled = targets.enabled && initial.enabled;
             initial.mix = s.mix.getCurrentValue();
@@ -107,6 +111,8 @@ public:
             s.bias.setTargetValue(t.bias);
             s.time.setTargetValue(t.delayMs);
             s.feedback.setTargetValue(t.feedback);
+            s.gain.setTargetValue(t.gainDb);
+            s.cutoff.setTargetValue(t.cutoffHz);
         }
         if (!targets.enabled && !blend.isSmoothing() && blend.getCurrentValue() <= 0.0f
             && std::all_of(smooth.begin(), smooth.end(), [](const SlotSmooth& s)
@@ -126,6 +132,8 @@ public:
                 s.bias.skip(count);
                 s.time.skip(count);
                 s.feedback.skip(count);
+                s.gain.skip(count);
+                s.cutoff.skip(count);
             }
             return;
         }
@@ -159,6 +167,8 @@ public:
                 slot.bias = s.bias.getNextValue();
                 slot.delayMs = s.time.getNextValue();
                 slot.feedback = s.feedback.getNextValue();
+                slot.gainDb = s.gain.getNextValue();
+                slot.cutoffHz = s.cutoff.getNextValue();
                 rack.setSlot(i, slot);
             }
             const float dryLeft = left[n], dryRight = right[n];
@@ -185,12 +195,12 @@ private:
     struct Parameters
     {
         std::atomic<float> *type {}, *enabled {}, *mix {}, *drive {}, *bias {},
-                           *time {}, *feedback {}, *position {};
+                           *time {}, *feedback {}, *position {}, *gain {}, *cutoff {};
     };
     struct SlotSmooth
     {
         Core::Effect type = Core::Effect::none;
-        Smooth mix, drive, bias, time, feedback;
+        Smooth mix, drive, bias, time, feedback, gain, cutoff;
     };
     struct Targets
     {
@@ -224,13 +234,17 @@ private:
             auto& s = t.slot[i];
             const int type = static_cast<int>(read(p.type, 0.0f, 127.0f, 0.0f));
             s.effect = type == 1 ? Core::Effect::saturator
-                     : type == 2 ? Core::Effect::delay : Core::Effect::none;
+                     : type == 2 ? Core::Effect::delay
+                     : type == 3 ? Core::Effect::gain
+                     : type == 4 ? Core::Effect::dcRemover : Core::Effect::none;
             s.enabled = read(p.enabled, 0.0f, 1.0f, 0.0f) >= 0.5f;
             s.mix = read(p.mix, 0.0f, 1.0f, 1.0f);
             s.drive = read(p.drive, 0.0f, 20.0f, 1.0f);
             s.bias = read(p.bias, -1.0f, 1.0f, 0.0f);
             s.delayMs = read(p.time, 1.0f, 2000.0f, 250.0f);
             s.feedback = read(p.feedback, -0.95f, 0.95f, 0.35f);
+            s.gainDb = read(p.gain, -60.0f, 24.0f, 0.0f);
+            s.cutoffHz = read(p.cutoff, 1.0f, 30.0f, 10.0f);
             positions[i] = static_cast<int>(read(p.position, 0.0f, 7.0f, static_cast<float>(i)));
             t.order[i] = i;
         }

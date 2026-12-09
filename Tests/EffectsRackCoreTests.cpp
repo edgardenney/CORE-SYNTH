@@ -394,6 +394,87 @@ void testFiniteAndBounds()
     require(left[0] == std::numeric_limits<float>::max()
             && right[0] == -std::numeric_limits<float>::max(), "Overflow was not bounded");
 }
+void testUtilitySlots()
+{
+    Rack rack;
+    require(rack.prepare(48000), "Utility preparation failed");
+    Rack::Slot gain;
+    gain.effect = Rack::Effect::gain;
+    gain.enabled = true;
+    gain.gainDb = 6.0f;
+    gain.mix = 0.5f;
+    require(rack.setSlot(0, gain), "Gain slot rejected");
+    float l = 0.2f, r = -0.4f;
+    rack.process(&l, &r, 1);
+    const auto factor = (1.0 + std::pow(10.0, 0.3)) * 0.5;
+    require(near(l, 0.2 * factor) && near(r, -0.4 * factor), "Gain mix or stereo wrong");
+    gain.enabled = false;
+    rack.setSlot(0, gain);
+    l = 0.2f; r = -0.4f;
+    rack.process(&l, &r, 1);
+    require(near(l, 0.2) && near(r, -0.4), "Gain bypass failed");
+    gain.enabled = true;
+    gain.mix = 1;
+    rack.setSlot(0, gain);
+    rack.setSlot(1, saturator(4.0f, 0.2f));
+    l = 0.2f; r = 0;
+    rack.process(&l, &r, 1);
+    const auto firstOrder = l;
+    rack.setOrder({ 1, 0, 2, 3, 4, 5, 6, 7 });
+    l = 0.2f; r = 0;
+    rack.process(&l, &r, 1);
+    require(std::abs(l - firstOrder) > 0.01f, "Gain must respect serial slot order");
+    rack.setSlot(1, {});
+    rack.setOrder({ 0, 1, 2, 3, 4, 5, 6, 7 });
+
+    Rack::Slot dc;
+    dc.effect = Rack::Effect::dcRemover;
+    dc.enabled = true;
+    dc.cutoffHz = 10;
+    rack.setSlot(0, dc);
+    for (int i = 0; i < 24000; ++i)
+    {
+        dc.cutoffHz = 10.0f + (i % 2);
+        rack.setSlot(0, dc);
+        l = 0.5f; r = -0.25f;
+        rack.process(&l, &r, 1);
+    }
+    require(std::abs(l) < 1e-5f && std::abs(r) < 1e-5f,
+            "Cutoff automation reset DC history or stereo removal failed");
+    rack.setSlot(0, gain);
+    rack.setSlot(0, dc);
+    l = 0.5f; r = -0.25f;
+    rack.process(&l, &r, 1);
+    require(near(l, 0.5) && near(r, -0.25), "Type switch must reset DC history");
+    for (int i = 0; i < 1000; ++i)
+    {
+        l = 0.5f; r = -0.25f;
+        rack.process(&l, &r, 1);
+    }
+    require(rack.prepare(48000), "Utility reprepare failed");
+    l = 0.5f; r = -0.25f;
+    rack.process(&l, &r, 1);
+    require(near(l, 0.5) && near(r, -0.25), "Reprepare must reset DC history");
+    dc.mix = 0;
+    rack.setSlot(0, dc);
+    l = 0.25f; r = -0.5f;
+    rack.process(&l, &r, 1);
+    require(near(l, 0.25) && near(r, -0.5), "DC dry mix failed");
+    dc.enabled = false;
+    dc.mix = 1;
+    rack.setSlot(0, dc);
+    for (int i = 0; i < 48000; ++i)
+    {
+        l = 0.8f; r = -0.8f;
+        rack.process(&l, &r, 1);
+        require(near(l, 0.8) && near(r, -0.8), "DC bypass must pass dry input");
+    }
+    dc.enabled = true;
+    rack.setSlot(0, dc);
+    l = 0.8f; r = -0.8f;
+    rack.process(&l, &r, 1);
+    require(near(l, 0.8) && near(r, -0.8), "DC bypass must not feed new input");
+}
 } // namespace
 
 int main()
@@ -411,6 +492,7 @@ int main()
         testDelayBypassAndFeedbackBounds();
         testMultipleDelaysAndInvalidAudio();
         testFractionalDelay();
+        testUtilitySlots();
         std::cout << "EffectsRackCore tests passed\n";
         return 0;
     }

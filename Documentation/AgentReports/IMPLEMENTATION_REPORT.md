@@ -21,17 +21,21 @@ Inventory of code actually present in the inspected working project:
   state; decoding on restore runs on a worker. State callbacks still use JUCE
   locking/allocation and are not realtime-safe, and the restore queue reserves
   48 MiB per plugin instance.
+- A standalone granular DSP core has a bounded grain pool, Hann windows,
+  position, density, duration, pitch and position jitter. It is not connected
+  to the plugin or its controls. Cubic interpolation is not band-limited and
+  can alias on upward transposition.
 - Two serial state-variable filters; ADSR and one LFO.
 - Per-oscillator level/detune/pan, master output, glide, transpose and pitch
   bend; drive, delay and JUCE reverb.
 - The user requested an effects rack with 50 distinct effect types and up to
   eight simultaneous active modules. The original drive/delay/reverb remain
   fixed effects. A separate rack after them now supports eight ordered slots,
-  with saturator and stereo delay; it starts bypassed for compatibility.
+  with saturator, stereo delay, gain utility and DC offset remover; it starts bypassed for compatibility.
   Rack parameters and order are saved with host state. The remaining effect
   catalog, oversampling and rack-specific presets are not implemented.
-- Standalone DSP cores exist for six EQ/filter types, six dynamics types,
-  gain and DC removal. They are not yet connected to the plugin or its rack.
+- Standalone DSP cores exist for six EQ/filter types and six dynamics types.
+  They are not yet connected to the plugin or its rack.
   The filter cores need automation smoothing; the dynamics cores include a
   sample-peak limiter (not true-peak) and a non-oversampled clipper.
 - Analog pulse width is now a host parameter with an OSC-page control and a

@@ -15,7 +15,8 @@ Eksperimentāls 16 balsu polifonisks sintezators. Idejas autors un veidotājs:
 - Iebūvēts soft-clip drive, stereo delay ar atgriezenisko saiti un JUCE
   reverb ar telpas, damping un wet līmeņa vadību.
 - RACK sadaļā pēc iepriekšējiem FX ir astoņi secīgi efekta sloti. Pašlaik
-  pieejams Saturator un Stereo delay, nevis 50 efekti. Katram slotam ir
+  pieejami Saturator, Stereo delay, Gain utility (-60 līdz +24 dB) un
+  DC offset remover (1–30 Hz), nevis 50 efekti. Katram slotam ir
   ieslēgšana, mix un efekta parametri; ORDER nosaka secību, vienādus ORDER
   sakārto pēc slota numura; UP/DOWN pārkārto slotus. RACK ON, INPUT, OUTPUT un RACK MIX vada visu rindu.
   Atspējojot slotu vai visu rack, signāls pakāpeniski pāriet bypass režīmā;
@@ -49,7 +50,9 @@ neieslēdz to. Iepriekšējie FX un to automatizācija paliek atsevišķi.
 Rack buferi tiek rezervēti sagatavošanas laikā (līdz 384 kHz); ja sagatavošana
 neizdodas, rack tiek apiets un redzams kļūdas paziņojums; veiksmīga atkārtota
 sagatavošana kļūdu notīra. Tipu automatizācijai ir fiksēts diapazons 0–127:
-0 ir tukšs, 1 saturators, 2 delay, pārējie pašlaik tiek apieti.
+0 ir tukšs, 1 saturators, 2 delay, 3 gain, 4 DC remover; pārējie pašlaik tiek apieti.
+DC filtrs, mainot cutoff, saglabā savu stāvokli; tipa maiņa un atkārtota
+sagatavošana to notīra. Bypass laikā filtrs tiek darbināts ar nulles signālu.
 
 Žanru atzīmes apraksta skaņu dizaina ievirzi, nevis ietver sekvenceru,
 bungas vai sample bibliotēku. Skaņas ir veidotas no sintezatora parametriem,

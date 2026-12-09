@@ -88,8 +88,13 @@ if(CORE_SYNTH_BUILD_TESTS)
         Source/Engines/Sample/SampleCore.cpp
         Tests/SampleCoreTests.cpp)
     target_compile_features(CORESynthSampleTests PRIVATE cxx_std_17)
+    add_executable(CORESynthGranularTests
+        Source/Engines/Sample/SampleCore.cpp
+        Source/Engines/Granular/GranularCore.cpp
+        Tests/GranularCoreTests.cpp)
+    target_compile_features(CORESynthGranularTests PRIVATE cxx_std_17)
     add_dependencies(CORESynthTests CORESynthWavetableTests CORESynthEffectsRackTests CORESynthSampleTests
-        CORESynthFilterEffectsTests CORESynthDynamicsEffectsTests CORESynthUtilityEffectsTests)
+        CORESynthFilterEffectsTests CORESynthDynamicsEffectsTests CORESynthUtilityEffectsTests CORESynthGranularTests)
     add_test(NAME CORESynthTests COMMAND CORESynthTests)
     add_test(NAME CORESynthWavetableTests COMMAND CORESynthWavetableTests)
     add_test(NAME CORESynthEffectsRackTests COMMAND CORESynthEffectsRackTests)
@@ -97,4 +102,5 @@ if(CORE_SYNTH_BUILD_TESTS)
     add_test(NAME CORESynthDynamicsEffectsTests COMMAND CORESynthDynamicsEffectsTests)
     add_test(NAME CORESynthUtilityEffectsTests COMMAND CORESynthUtilityEffectsTests)
     add_test(NAME CORESynthSampleTests COMMAND CORESynthSampleTests)
+    add_test(NAME CORESynthGranularTests COMMAND CORESynthGranularTests)
 endif()
