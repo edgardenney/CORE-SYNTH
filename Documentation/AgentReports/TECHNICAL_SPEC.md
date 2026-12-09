@@ -27,6 +27,14 @@ across the instrument, rather than five independent always-running engines per
 voice. Parallel engines can be combined by using more lanes. Measure CPU and
 memory before raising voice/lane/grain/table caps.
 
+The user has since supplied a product reference with three main oscillator
+modules, dedicated sub/noise and two filters. Treat that as a UI/product
+requirement for the next design reconciliation, not as implemented behavior.
+Before building the next engine, decide whether the three main modules replace
+the four-lane proposal, while keeping sub/noise as separate bounded generators
+or lanes. Dedicated sample/wavetable assets and controls must remain truthful
+and realtime-safe.
+
 ## Module boundaries
 
 - `PluginProcessor`: buses, APVTS, host state and event routing only.

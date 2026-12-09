@@ -3,6 +3,23 @@
 **Status:** proposal for review; research complete, architecture/user approval
 pending. Only the current prototype visuals are implemented.
 
+## User-provided instrument reference
+
+The user supplied a visual reference showing a compact synth signal strip with
+dedicated SUB, OSC A, OSC B, OSC C, NOISE, FILTER 1 and FILTER 2 modules. The
+three main oscillator modules use wavetable and granular engine selections;
+their visual areas show the active waveform/table or grain behavior, with
+per-module controls below. Preserve this as a product/UI requirement: the
+modules should be independently useful, and each visible control must affect
+sound or visualization truthfully. The reference is conceptual only; create
+original panel geometry, typography, control art and signal graphics rather
+than copying its exact interface.
+
+The reference differs from the currently approved four selectable generator
+lanes. Reconcile this product layout with the DSP/resource model before
+implementing additional engines. Do not claim dedicated sub/noise or
+wavetable/granular modules are implemented yet.
+
 ## Original design direction
 
 - An opaque, dark studio instrument with a graphite chassis and restrained
@@ -51,7 +68,10 @@ Interaction should be shared; appearance can vary by family:
 
 - Fixed-aspect scaled editor vs. responsive page layout; minimum dimensions.
 - Final color tokens, typography, focus treatment and reduced-motion behavior.
-- Five-engine lane navigation, harmonic editor and spectrum update policy.
+- Three oscillator modules plus dedicated sub/noise presentation vs. preserving
+  four selectable generator lanes; document the final mapping before coding.
+- Wavetable/granular visualizer behavior and asset-selection interaction.
+- Harmonic editor and spectrum update policy.
 - Preset browser list/table, favorites, tags and current-preset modified state.
 - Modulation drag/drop and live-ring interaction.
 

@@ -19,6 +19,9 @@ Inventory of code actually present in the inspected working project:
 - OSC, MIX, FX, MATRIX, GLOBAL and PRESETS UI pages; the factory catalog
   defines 200 named/genre-tagged presets and generates parameters
   algorithmically from metadata.
+- A user-provided product reference requests a future three-oscillator
+  presentation with dedicated sub/noise and two filters. This is recorded as a
+  design requirement, not an implemented feature.
 - APVTS state save/restore and a Windows x64 VST3 build workflow.
 
 Not implemented: five independently selectable complete engines, true
