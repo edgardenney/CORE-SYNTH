@@ -8,7 +8,7 @@ namespace
 const auto background = juce::Colour::fromRGB(12, 17, 24);
 const auto panel = juce::Colour::fromRGB(26, 34, 44);
 const auto border = juce::Colour::fromRGB(54, 68, 81);
-const auto muted = juce::Colour::fromRGB(151, 168, 183);
+const auto muted = juce::Colour::fromRGB(177, 190, 201);
 const auto foreground = juce::Colour::fromRGB(229, 237, 241);
 const auto mint = juce::Colour::fromRGB(84, 220, 193);
 const auto blue = juce::Colour::fromRGB(107, 177, 235);
@@ -38,11 +38,13 @@ void drawPanel(juce::Graphics& g, juce::Rectangle<float> area, const juce::Strin
 {
     g.setColour(juce::Colours::black.withAlpha(0.25f));
     g.fillRoundedRectangle(area.translated(0.0f, 3.0f), 7.0f);
-    g.setGradientFill(juce::ColourGradient(panel.brighter(0.08f), area.getX(), area.getY(),
-                                            panel.darker(0.08f), area.getX(), area.getBottom(), false));
+    g.setGradientFill(juce::ColourGradient(panel.brighter(0.12f), area.getX(), area.getY(),
+                                            panel.darker(0.12f), area.getX(), area.getBottom(), false));
     g.fillRoundedRectangle(area, 7.0f);
     g.setColour(border);
     g.drawRoundedRectangle(area.reduced(0.5f), 7.0f, 1.0f);
+    g.setColour(juce::Colours::white.withAlpha(0.06f));
+    g.drawHorizontalLine(juce::roundToInt(area.getY() + 2.0f), area.getX() + 8.0f, area.getRight() - 8.0f);
     g.setColour(accent);
     g.fillRoundedRectangle(area.getX() + 14.0f, area.getY() + 15.0f, 3.0f, 13.0f, 1.5f);
     g.setFont(juce::Font(juce::FontOptions(12.0f, juce::Font::bold)));
@@ -50,7 +52,7 @@ void drawPanel(juce::Graphics& g, juce::Rectangle<float> area, const juce::Strin
     g.drawText(title, area.getX() + 24.0f, area.getY() + 11.0f,
                titleWidth > 0.0f ? titleWidth : area.getWidth() - 48.0f,
                20.0f, juce::Justification::centredLeft);
-    g.setFont(juce::Font(juce::FontOptions(10.0f)));
+    g.setFont(juce::Font(juce::FontOptions(10.5f)));
     g.setColour(muted);
     g.drawText(detail, area.getX() + 18.0f, area.getY() + 33.0f,
                area.getWidth() - 36.0f, 16.0f, juce::Justification::centredLeft);
@@ -59,7 +61,7 @@ void drawPanel(juce::Graphics& g, juce::Rectangle<float> area, const juce::Strin
 void caption(juce::Graphics& g, const juce::String& s, int x, int y, int width)
 {
     g.setColour(muted);
-    g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+    g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
     g.drawText(s, x, y, width, 15, juce::Justification::centredLeft);
 }
 }
@@ -76,29 +78,49 @@ void CORESynthAudioProcessorEditor::SynthLookAndFeel::drawRotarySlider(
     juce::Graphics& g, int x, int y, int width, int height, float position,
     float startAngle, float endAngle, juce::Slider& slider)
 {
-    const auto size = juce::jmin(static_cast<float>(width), static_cast<float>(height)) - 8.0f;
+    const auto size = juce::jmax(0.0f, juce::jmin(static_cast<float>(width), static_cast<float>(height)) - 3.0f);
     const auto cx = static_cast<float>(x) + static_cast<float>(width) * 0.5f;
     const auto cy = static_cast<float>(y) + static_cast<float>(height) * 0.5f;
     const auto radius = size * 0.5f;
-    const auto accent = slider.findColour(juce::Slider::rotarySliderFillColourId)
-                            .withMultipliedAlpha(slider.isEnabled() ? 1.0f : 0.35f);
+    if (radius < 5.0f)
+        return;
+    const auto alpha = slider.isEnabled() ? 1.0f : 0.35f;
+    const auto accent = slider.findColour(juce::Slider::rotarySliderFillColourId).withMultipliedAlpha(alpha);
+
+    const auto bezel = juce::Rectangle<float>(cx - radius + 3.5f, cy - radius + 3.5f,
+                                               (radius - 3.5f) * 2.0f, (radius - 3.5f) * 2.0f);
+    g.setColour(juce::Colour::fromRGB(9, 14, 19).withMultipliedAlpha(alpha));
+    g.fillEllipse(bezel);
+    g.setColour(juce::Colour::fromRGB(105, 121, 130).withMultipliedAlpha(alpha * 0.55f));
+    g.drawEllipse(bezel, 1.0f);
+
+    g.setColour(foreground.withMultipliedAlpha(alpha * 0.65f));
+    for (int tick = 0; tick <= 10; ++tick)
+    {
+        const auto angle = startAngle + (endAngle - startAngle) * static_cast<float>(tick) / 10.0f;
+        const auto outer = radius;
+        const auto inner = radius - (tick % 5 == 0 ? 3.0f : 2.0f);
+        g.drawLine(cx + std::sin(angle) * inner, cy - std::cos(angle) * inner,
+                   cx + std::sin(angle) * outer, cy - std::cos(angle) * outer, 1.0f);
+    }
 
     juce::Path track;
-    track.addCentredArc(cx, cy, radius, radius, 0.0f, startAngle, endAngle, true);
-    g.setColour(juce::Colour::fromRGB(64, 77, 89));
-    g.strokePath(track, juce::PathStrokeType(3.0f, juce::PathStrokeType::curved,
+    const auto trackRadius = radius - 5.0f;
+    track.addCentredArc(cx, cy, trackRadius, trackRadius, 0.0f, startAngle, endAngle, true);
+    g.setColour(juce::Colour::fromRGB(64, 77, 89).withMultipliedAlpha(alpha));
+    g.strokePath(track, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved,
                                              juce::PathStrokeType::rounded));
     juce::Path value;
-    value.addCentredArc(cx, cy, radius, radius, 0.0f, startAngle,
+    value.addCentredArc(cx, cy, trackRadius, trackRadius, 0.0f, startAngle,
                         startAngle + position * (endAngle - startAngle), true);
     g.setColour(accent);
-    g.strokePath(value, juce::PathStrokeType(3.0f, juce::PathStrokeType::curved,
+    g.strokePath(value, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved,
                                              juce::PathStrokeType::rounded));
 
-    const auto dial = juce::Rectangle<float>(cx - radius + 6.0f, cy - radius + 6.0f,
-                                              (radius - 6.0f) * 2.0f, (radius - 6.0f) * 2.0f);
-    g.setGradientFill(juce::ColourGradient(juce::Colour::fromRGB(100, 114, 125), cx, dial.getY(),
-                                            juce::Colour::fromRGB(37, 46, 55), cx, dial.getBottom(), false));
+    const auto dialRadius = juce::jmax(1.0f, radius - 8.0f);
+    const auto dial = juce::Rectangle<float>(cx - dialRadius, cy - dialRadius, dialRadius * 2.0f, dialRadius * 2.0f);
+    g.setGradientFill(juce::ColourGradient(juce::Colour::fromRGB(91, 103, 110).withMultipliedAlpha(alpha), cx, dial.getY(),
+                                            juce::Colour::fromRGB(38, 46, 52).withMultipliedAlpha(alpha), cx, dial.getBottom(), false));
     g.fillEllipse(dial);
     g.setColour(juce::Colour::fromRGB(17, 24, 31));
     g.drawEllipse(dial, 1.0f);
@@ -107,8 +129,36 @@ void CORESynthAudioProcessorEditor::SynthLookAndFeel::drawRotarySlider(
     const auto angle = startAngle + position * (endAngle - startAngle);
     juce::Path pointer;
     pointer.addRoundedRectangle(-1.3f, -radius + 9.0f, 2.6f, radius * 0.35f, 1.3f);
-    g.setColour(foreground);
+    g.setColour(foreground.withMultipliedAlpha(alpha));
     g.fillPath(pointer, juce::AffineTransform::rotation(angle).translated(cx, cy));
+    if (slider.hasKeyboardFocus(true))
+    {
+        g.setColour(foreground);
+        g.drawEllipse(bezel.expanded(1.0f), 1.0f);
+    }
+}
+
+void CORESynthAudioProcessorEditor::SynthLookAndFeel::drawButtonBackground(
+    juce::Graphics& g, juce::Button& button, const juce::Colour& backgroundColour,
+    bool highlighted, bool down)
+{
+    const auto bounds = button.getLocalBounds().toFloat().reduced(0.5f);
+    const auto alpha = button.isEnabled() ? 1.0f : 0.45f;
+    auto base = backgroundColour.withMultipliedAlpha(alpha);
+    if (highlighted && button.isEnabled())
+        base = base.brighter(0.12f);
+    g.setGradientFill(juce::ColourGradient(down ? base.darker(0.22f) : base.brighter(0.14f),
+                                           bounds.getX(), bounds.getY(),
+                                           down ? base : base.darker(0.18f),
+                                           bounds.getX(), bounds.getBottom(), false));
+    g.fillRoundedRectangle(bounds, 4.0f);
+    g.setColour((button.hasKeyboardFocus(true) ? foreground : border.brighter(0.30f)).withMultipliedAlpha(alpha));
+    g.drawRoundedRectangle(bounds, 4.0f, button.hasKeyboardFocus(true) ? 1.5f : 1.0f);
+    if (button.getToggleState())
+    {
+        g.setColour(button.findColour(juce::TextButton::textColourOnId).withMultipliedAlpha(alpha));
+        g.fillRect(bounds.getX() + 5.0f, bounds.getBottom() - 3.0f, bounds.getWidth() - 10.0f, 1.5f);
+    }
 }
 
 void CORESynthAudioProcessorEditor::SynthLookAndFeel::drawComboBox(
@@ -542,7 +592,7 @@ void CORESynthAudioProcessorEditor::addKnob(const juce::String& id, const juce::
     auto* label = labels.add(new juce::Label());
     label->setComponentID(id + "_label");
     label->setText(name, juce::dontSendNotification);
-    label->setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+    label->setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
     label->setColour(juce::Label::textColourId, muted);
     label->setJustificationType(juce::Justification::centred);
     const bool compactControl = id.startsWith("osc") || id.startsWith("macro");
