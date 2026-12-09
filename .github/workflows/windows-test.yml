@@ -2,7 +2,7 @@ name: Build Windows VST3
 
 on:
   push:
-    branches: [copilot/windows-test-20261208]
+    branches: [copilot/windows-test-20261208, edgardenney-editor-screenshot-ci]
   workflow_dispatch:
 
 permissions:
