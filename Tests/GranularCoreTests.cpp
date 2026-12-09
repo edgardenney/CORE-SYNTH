@@ -12,6 +12,7 @@
 #include <memory>
 #include <new>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace
@@ -27,7 +28,48 @@ void require(bool condition, const char* message)
 
 using Bytes = std::vector<unsigned char>;
 using Sample = core::sample::SampleData;
-using Player = core::granular::Player;
+using CorePlayer = core::granular::Player;
+
+class Player final
+{
+public:
+    using Parameters = CorePlayer::Parameters;
+    using Stats = CorePlayer::Stats;
+    using Error = CorePlayer::Error;
+    using ParameterStatus = CorePlayer::ParameterStatus;
+    static constexpr auto maxGrains = CorePlayer::maxGrains;
+    static constexpr auto minGrainSizeMs = CorePlayer::minGrainSizeMs;
+    static constexpr auto maxGrainSizeMs = CorePlayer::maxGrainSizeMs;
+    static constexpr auto maxDensityHz = CorePlayer::maxDensityHz;
+    static constexpr auto maxPitchSemitones = CorePlayer::maxPitchSemitones;
+
+    Player(std::shared_ptr<const Sample> source, double rate)
+        : sample(std::move(source))
+    {
+        core.prepare(rate);
+    }
+
+    bool isReady() const noexcept { return sample != nullptr && core.isReady(); }
+    Error getError() const noexcept { return core.getError(); }
+    ParameterStatus getParameterStatus() const noexcept { return core.getParameterStatus(); }
+    Parameters getParameters() const noexcept { return core.getParameters(); }
+    bool setParameters(const Parameters& parameters) noexcept { return core.setParameters(parameters); }
+    bool noteOn(const Parameters& parameters, std::uint32_t seed = 0x6D2B79F5u) noexcept
+    {
+        return isReady() && core.noteOn(parameters, seed);
+    }
+    void noteOff() noexcept { core.noteOff(); }
+    void reset(std::uint32_t seed = 0x6D2B79F5u) noexcept { core.reset(seed); }
+    Stats getStats() const noexcept { return core.getStats(); }
+    core::sample::StereoSample process(const Parameters& parameters) noexcept
+    {
+        return isReady() ? core.process(*sample, parameters) : core::sample::StereoSample {};
+    }
+
+private:
+    std::shared_ptr<const Sample> sample;
+    CorePlayer core;
+};
 
 void put16(Bytes& bytes, std::uint16_t value)
 {
@@ -108,8 +150,7 @@ std::uint64_t countZeroCrossings(const std::vector<float>& audio,
 void testInitializationAndLimits()
 {
     Player missing({}, 48000.0);
-    require(!missing.isReady() && missing.getError() == Player::Error::missingSample,
-            "Missing sample must be an explicit initialization error");
+    require(!missing.isReady(), "Missing sample must prevent rendering");
     require(!missing.noteOn(baseParameters()), "Cannot start a note without a sample");
     require(missing.process(baseParameters()).left == 0.0f,
             "Failed player must produce silence");
@@ -257,6 +298,93 @@ void testPitchAndSampleRateAwareInterpolation()
             "Source/output sample-rate ratio must be reflected in interpolation steps");
 }
 
+void testInterpolationBoundariesAndPitchAutomation()
+{
+    const auto makeSource = [](std::size_t frames)
+    {
+        return makeFloatWav(2, 44100, frames, [](int channel, std::size_t frame)
+        {
+            return static_cast<float>(std::sin(static_cast<double>(frame) * 0.73
+                                               + channel * 1.17) * 0.8);
+        });
+    };
+    const auto shortSource = makeSource(2);
+    for (const auto frames : { std::size_t{1}, std::size_t{2}, std::size_t{7}, std::size_t{31} })
+    {
+        const auto source = makeSource(frames);
+        for (const bool loop : { false, true })
+            for (const bool reverse : { false, true })
+            {
+                CorePlayer player;
+                require(player.prepare(48000.0), "Boundary test prepare failed");
+                auto parameters = baseParameters();
+                parameters.position = 0.63;
+                parameters.grainSizeMs = 20.0;
+                parameters.loop = loop;
+                parameters.reverse = reverse;
+                require(player.noteOn(parameters), "Boundary test note-on failed");
+                auto position = parameters.position * static_cast<double>(frames - 1);
+                for (int age = 0; age < 900; ++age)
+                {
+                    // Also change file length while a grain is running; the core
+                    // contract permits a different caller-pinned asset per call.
+                    const auto& active = age < 450 ? *source : *shortSource;
+                    const auto count = static_cast<std::int64_t>(active.numFrames());
+                    parameters.pitchSemitones = -8.0 + 16.0 * age / 899.0;
+                    const auto output = player.process(active, parameters);
+                    auto readPosition = position;
+                    if (loop)
+                    {
+                        readPosition = std::fmod(readPosition, static_cast<double>(count));
+                        if (readPosition < 0.0)
+                            readPosition += static_cast<double>(count);
+                        if (readPosition >= static_cast<double>(count))
+                            readPosition = 0.0;
+                    }
+                    else
+                        readPosition = std::clamp(readPosition, 0.0, static_cast<double>(count - 1));
+                    const auto base = static_cast<std::int64_t>(std::floor(readPosition));
+                    const auto t = readPosition - static_cast<double>(base);
+                    const auto tablePosition = static_cast<double>(age)
+                                             * (CorePlayer::windowTableSize - 1) / 959.0;
+                    const auto first = static_cast<std::size_t>(tablePosition);
+                    const auto fraction = static_cast<float>(tablePosition - first);
+                    const auto hann = [](std::size_t i)
+                    {
+                        return static_cast<float>(0.5 - 0.5 * std::cos(
+                            6.2831853071795864769 * i / (CorePlayer::windowTableSize - 1)));
+                    };
+                    const auto window = hann(first) + fraction * (hann(first + 1) - hann(first));
+                    for (int channel = 0; channel < 2; ++channel)
+                    {
+                        const auto tap = [&](std::int64_t index)
+                        {
+                            if (loop)
+                            {
+                                index %= count;
+                                if (index < 0) index += count;
+                            }
+                            else
+                                index = std::clamp(index, std::int64_t{0}, count - 1);
+                            return static_cast<double>(active.channelData(channel)[index]);
+                        };
+                        const auto y0 = tap(base - 1), y1 = tap(base);
+                        const auto y2 = tap(base + 1), y3 = tap(base + 2);
+                        const auto t2 = t * t, t3 = t2 * t;
+                        const auto reference = static_cast<float>(0.5 * (2 * y1 + (-y0 + y2) * t
+                            + (2 * y0 - 5 * y1 + 4 * y2 - y3) * t2
+                            + (-y0 + 3 * y1 - 3 * y2 + y3) * t3)) * window;
+                        const auto actual = channel == 0 ? output.left : output.right;
+                        require(std::abs(actual - reference) < 2.0e-5f,
+                                "Cubic boundary, stereo, asset swap or pitch automation regression");
+                    }
+                    const auto step = 44100.0 / 48000.0 * std::pow(2.0, parameters.pitchSemitones / 12.0);
+                    position += reverse ? -step : step;
+                }
+            }
+    }
+}
+
 void testDeterministicJitterAndReset()
 {
     const auto source = makeFloatWav(1, 48000, 48000,
@@ -380,6 +508,12 @@ void testDensitySizeAndNoteOff()
     parameters.densityHz = 0.0;
     Player player(source, 48000.0);
     require(player.noteOn(parameters), "Note-on failed");
+    player.noteOff();
+    for (int i = 0; i < 100; ++i)
+        player.process(parameters);
+    require(player.getStats().activeGrains == 0,
+            "Note-off before rendering must cancel the pending initial grain");
+    require(player.noteOn(parameters), "Second note-on failed");
     for (int i = 0; i < 2400; ++i)
         player.process(parameters);
     require(player.getStats().activeGrains == 1,
@@ -489,6 +623,7 @@ int main()
         testHannWindowAndOneShotTail();
         testIndependentPositionAndStereo();
         testPitchAndSampleRateAwareInterpolation();
+        testInterpolationBoundariesAndPitchAutomation();
         testDeterministicJitterAndReset();
         testInvalidParameterUpdatePreservesActiveRender();
         testExtremeFiniteSamplesWithOverlappingGrains();

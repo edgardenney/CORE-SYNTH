@@ -4,6 +4,7 @@
 #include <juce_dsp/juce_dsp.h>
 #include "Engines/Wavetable/WavetableCore.h"
 #include "Engines/Sample/SampleCore.h"
+#include "Engines/Granular/GranularCore.h"
 #include "Modulation/ModulationRoutes.h"
 #include "Effects/Rack/EffectsRackIntegration.h"
 #include <atomic>
@@ -16,7 +17,7 @@ class SynthVoice : public juce::SynthesiserVoice
 {
 public:
     explicit SynthVoice(const core::wavetable::Bank& bank);
-    void prepareToPlay(double sampleRate);
+    bool prepareToPlay(double sampleRate);
     bool canPlaySound(juce::SynthesiserSound* sound) override;
     void startNote(int midiNoteNumber, float velocity,
                    juce::SynthesiserSound* sound,
@@ -33,6 +34,7 @@ public:
     juce::AudioProcessorValueTreeState* parameters = nullptr;
     const coresynth::modulation::MacroSnapshot* macros = nullptr;
     const std::array<const core::sample::SampleData*, 3>* sampleBlock = nullptr;
+    const std::array<std::uint64_t, 3>* sampleBlockGenerations = nullptr;
 
 private:
     struct OscillatorSettings
@@ -54,6 +56,11 @@ private:
     const core::wavetable::Bank& wavetableBank;
     std::array<juce::SmoothedValue<float>, 3> wavetablePositions;
     std::array<core::sample::Player, 3> samplePlayers;
+    std::array<core::granular::Player, 3> granularPlayers;
+    std::array<std::array<juce::SmoothedValue<float>, 4>, 3> granularControls;
+    std::array<std::uint64_t, 3> granularSampleGenerations {};
+    std::array<bool, 3> granularNoteStarted {}, previousGranularEnabled {};
+    bool noteGate = false;
     float subPhase = 0.0f;
     std::uint32_t noiseState = 0xA341316Cu;
     float lfoPhase = 0.0f;
@@ -112,6 +119,7 @@ public:
     void loadFactoryPreset(int index);
     float consumeOutputPeak(int channel);
     bool hasRackPreparationError() const noexcept { return effectsRack.hasPreparationError(); }
+    bool hasGranularPreparationError() const noexcept { return granularPreparationError.load(); }
     juce::Result loadSample(int oscillatorIndex, const juce::File& file);
     std::shared_ptr<const core::sample::SampleData> getSampleForDisplay(int oscillatorIndex) const;
     juce::String getSampleError(int oscillatorIndex) const;
@@ -131,6 +139,7 @@ private:
         std::shared_ptr<const core::sample::SampleData> sample;
         juce::MemoryBlock bytes;
         juce::String name, error, encoded;
+        std::uint64_t generation = 0;
     };
     struct StateSlot
     {
@@ -156,8 +165,11 @@ private:
     std::array<std::unique_ptr<SampleAsset>, 3> retiredSamples;
     std::array<std::atomic<const SampleAsset*>, 3> publishedSamples {}, sampleHazards {};
     std::array<std::atomic<std::uint64_t>, 3> sampleVersions {};
+    std::atomic<std::uint64_t> nextSampleGeneration { 1 };
     std::array<std::atomic<bool>, 3> sampleRestorePending {};
+    std::atomic<bool> granularPreparationError { true };
     std::array<const core::sample::SampleData*, 3> sampleBlock {};
+    std::array<std::uint64_t, 3> sampleBlockGenerations {};
 
     void sampleWorkerLoop();
     bool restoreSamples(const void* data, int size, std::uint64_t sequence,

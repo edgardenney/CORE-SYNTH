@@ -30,10 +30,36 @@ Eksperimentāls 16 balsu polifonisks sintezators. Idejas autors un veidotājs:
   Trance, Psytrance, Dubstep, Drum & Bass, UK Garage, Breakbeat, Synthwave un
   Ambient EDM.
 - Harmonic ir vienkāršs aditīvs oscilators; Texture A un B ir eksperimentālas
-  viļņformas, nevis granular dzinēji. OSC 1–3 piedāvā arī wavetable un WAV
-  sample režīmus. WAV saknes nots ir MIDI 60 (C4); pieejama vienreizēja
-  atskaņošana, cilpa un modulējama skenēšanas pozīcija.
+  viļņformas, nevis granular dzinēji. OSC 1–3 piedāvā wavetable, WAV sample
+  un īstu granular sample režīmu. Granular poga pārslēdz sample atskaņošanu uz
+  graudiem; izslēgtā stāvoklī esošā sample atskaņošana nemainās. WAV saknes
+  nots ir MIDI 60 (C4); pieejama vienreizēja atskaņošana, cilpa un skenēšana.
 - DAW projekta stāvokļa saglabāšana un atjaunošana.
+
+Granular vadīklas: DUR ir jaunā grauda ilgums milisekundēs; RATE ir jaunu
+graudu palaišanas biežums sekundē; START ir normalizēta avota sākuma pozīcija
+jaunajiem graudiem; PITCH vada lasīšanas ātrumu kā pustonu nobīdi no MIDI nots
+augstuma attiecībā pret WAV saknes noti C4. Katra nots palaiž sākuma graudu,
+un Hann logs nogludina grauda sākumu/beigas. Dzinējam ir fiksēts 32 graudu limits; ja tas sasniegts,
+jaunu graudu palaišana tiek atmesta. DUR diapazons ir 2–500 ms, RATE 0–200 Hz.
+Terminoloģijā START apzīmē grauda sākuma punktu, bet DUR — tā ilgumu; tas ir
+terminoloģijas atskaites punkts, nevis cita dzinēja koda pārņemšana
+([GrainBuf reference](https://github.com/supercollider/supercollider/blob/develop/HelpSource/Classes/GrainBuf.schelp)).
+Granular dzinējs atbalsta 8–384 kHz izejas frekvenci; neatbalstīta frekvence
+vai nesagatavots dzinējs granular skatā parāda kļūdu. Atlaižot noti, jauni
+graudi netiek palaisti; jau iesāktie var pabeigt savu logu.
+
+Slodzes mērījums (Linux 6.12.115-adc.6, AMD EPYC 9V74, Release, bez DAW):
+16 balsis, 3 granular OSC katrai, stereo WAV, 500 ms graudi, 200 graudi/s,
+48 kHz un 256 paraugu bloki; pēc iesildīšanas katrai OSC/balsij ir 32 graudu
+limits, un liekās palaišanas tiek atmestas. Pirms optimizācijas 3,003 s audio
+tika apstrādātas 9,632 s: vidējais bloks 17,108 ms, maksimālais 34,587 ms.
+Pēc optimizācijas trīs mērījumos apstrāde ilga 3,590–3,667 s; vidējais bloks
+bija 6,377–6,514 ms un novērotais maksimums 14,865–22,035 ms pret 5,333 ms
+pieejamo laiku. Tā joprojām ir virs reāllaika budžeta; maksimums nav garantēta
+augšējā robeža. Rezultāts atkarīgs no aparatūras un slodzes; tas nav DAW tests
+vai apliecinājums profesionālai reāllaika gatavībai. Mērījumu var atkārtot ar
+`build/CORESynthTests_artefacts/Release/CORESynthTests --granular-benchmark`.
 
 WAV faila limits ir 3 MiB katram oscilatoram; dati tiek iegulti projekta
 stāvoklī. Stāvokļa atjaunošanas buferi rezervē 48 MiB katrai spraudņa

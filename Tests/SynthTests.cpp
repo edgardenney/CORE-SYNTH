@@ -3,6 +3,7 @@
 #include "../Source/FactoryPresets.h"
 
 #include <cmath>
+#include <chrono>
 #include <cstring>
 #include <iostream>
 #include <limits>
@@ -235,6 +236,10 @@ void testSampleIntegration()
             && channelRms(base, 0, 5000, 11000) > 2.5f * channelRms(base, 1, 5000, 11000),
             "Looped sample must play actual stereo audio");
 
+    set(source, "osc1_sample_enabled", 1.0f);
+    set(source, "osc1_sample_loop", 1.0f);
+    set(source, "osc1_granular_enabled", 1.0f);
+    set(source, "sustain", 1.0f);
     std::atomic<bool> running { true };
     std::thread audioThread([&]
     {
@@ -253,6 +258,7 @@ void testSampleIntegration()
     running.store(false);
     audioThread.join();
     require(loadsSucceeded, "Sample replacement during playback must succeed");
+    set(source, "osc1_granular_enabled", 0.0f);
 
     juce::MemoryBlock state;
     source.getStateInformation(state);
@@ -451,6 +457,253 @@ void testSampleIntegration()
         preservedInvalid.getData(), static_cast<int>(preservedInvalid.getSize()));
     require(preservedXml != nullptr && preservedXml->getStringAttribute("sample1_data") == "not-base64",
             "Invalid embedded data must not be silently discarded");
+}
+
+void testGranularIntegration()
+{
+    const char* enabledIds[] { "osc1_granular_enabled", "osc2_granular_enabled", "osc3_granular_enabled" };
+    const char* sizeIds[] { "osc1_grain_size", "osc2_grain_size", "osc3_grain_size" };
+    const char* densityIds[] { "osc1_grain_density", "osc2_grain_density", "osc3_grain_density" };
+    const char* positionIds[] { "osc1_grain_position", "osc2_grain_position", "osc3_grain_position" };
+    const char* pitchIds[] { "osc1_grain_pitch", "osc2_grain_pitch", "osc3_grain_pitch" };
+    CORESynthAudioProcessor source, restored;
+    for (int i = 0; i < 3; ++i)
+    {
+        require(source.getAPVTS().getParameter(enabledIds[i]) != nullptr
+                && source.getAPVTS().getParameter(sizeIds[i]) != nullptr
+                && source.getAPVTS().getParameter(densityIds[i]) != nullptr
+                && source.getAPVTS().getParameter(positionIds[i]) != nullptr
+                && source.getAPVTS().getParameter(pitchIds[i]) != nullptr,
+                "Each main oscillator must expose stable granular parameters");
+        require(source.getAPVTS().getRawParameterValue(enabledIds[i])->load() < 0.5f,
+                "Granular mode must default off to preserve regular sample playback");
+    }
+
+    set(source, enabledIds[0], 1.0f);
+    set(source, sizeIds[0], 235.0f);
+    set(source, densityIds[0], 63.0f);
+    set(source, positionIds[0], 0.72f);
+    set(source, pitchIds[0], -11.5f);
+    auto* sizeParameter = source.getAPVTS().getParameter(sizeIds[0]);
+    sizeParameter->setValueNotifyingHost(sizeParameter->convertTo0to1(250.0f));
+    require(std::abs(source.getAPVTS().getRawParameterValue(sizeIds[0])->load() - 250.0f) < 0.01f,
+            "New grain controls must preserve normalized host automation semantics");
+    juce::MemoryBlock state;
+    source.getStateInformation(state);
+    restore(restored, state);
+    for (int i = 0; i < 3; ++i)
+        require(std::abs(restored.getAPVTS().getRawParameterValue(enabledIds[i])->load()
+                         - (i == 0 ? 1.0f : 0.0f)) < 0.001f,
+                "Granular mode state must round-trip");
+    require(std::abs(restored.getAPVTS().getRawParameterValue(sizeIds[0])->load() - 250.0f) < 0.01f
+            && std::abs(restored.getAPVTS().getRawParameterValue(densityIds[0])->load() - 63.0f) < 0.01f
+            && std::abs(restored.getAPVTS().getRawParameterValue(positionIds[0])->load() - 0.72f) < 0.01f
+            && std::abs(restored.getAPVTS().getRawParameterValue(pitchIds[0])->load() + 11.5f) < 0.01f,
+            "Granular controls must round-trip their independent values");
+
+    auto oldState = source.getAPVTS().copyState();
+    for (int i = 0; i < 3; ++i)
+        for (const auto* id : { enabledIds[i], sizeIds[i], densityIds[i], positionIds[i], pitchIds[i] })
+            oldState.removeChild(oldState.getChildWithProperty("id", id), nullptr);
+    juce::MemoryBlock oldData;
+    auto xml = oldState.createXml();
+    juce::AudioProcessor::copyXmlToBinary(*xml, oldData);
+    restore(restored, oldData);
+    for (int i = 0; i < 3; ++i)
+        require(restored.getAPVTS().getRawParameterValue(enabledIds[i])->load() < 0.5f
+                && std::abs(restored.getAPVTS().getRawParameterValue(sizeIds[i])->load() - 100.0f) < 0.01f
+                && std::abs(restored.getAPVTS().getRawParameterValue(densityIds[i])->load() - 20.0f) < 0.01f
+                && restored.getAPVTS().getRawParameterValue(positionIds[i])->load() < 0.001f
+                && std::abs(restored.getAPVTS().getRawParameterValue(pitchIds[i])->load()) < 0.01f,
+                "Older sessions must migrate to disabled granular mode and documented defaults");
+    source.loadFactoryPreset(0);
+    for (int i = 0; i < 3; ++i)
+        require(source.getAPVTS().getRawParameterValue(enabledIds[i])->load() < 0.5f
+                && std::abs(source.getAPVTS().getRawParameterValue(sizeIds[i])->load() - 100.0f) < 0.01f
+                && std::abs(source.getAPVTS().getRawParameterValue(densityIds[i])->load() - 20.0f) < 0.01f
+                && source.getAPVTS().getRawParameterValue(positionIds[i])->load() < 0.001f
+                && std::abs(source.getAPVTS().getRawParameterValue(pitchIds[i])->load()) < 0.01f,
+                "Factory presets must reset granular mode and controls to defaults");
+
+    const auto sampleFile = juce::File::getCurrentWorkingDirectory().getChildFile(
+        "coresynth-granular-integration-" + juce::Uuid().toString() + ".wav");
+    struct Cleanup
+    {
+        juce::File file;
+        ~Cleanup() { file.deleteFile(); }
+    } cleanup { sampleFile };
+    juce::MemoryOutputStream wav;
+    constexpr int frames = 4800;
+    wav.write("RIFF", 4);
+    wav.writeInt(36 + frames * 4);
+    wav.write("WAVEfmt ", 8);
+    wav.writeInt(16);
+    wav.writeShort(1);
+    wav.writeShort(2);
+    wav.writeInt(48000);
+    wav.writeInt(48000 * 4);
+    wav.writeShort(4);
+    wav.writeShort(16);
+    wav.write("data", 4);
+    wav.writeInt(frames * 4);
+    for (int i = 0; i < frames; ++i)
+    {
+        const auto wave = std::sin(juce::MathConstants<double>::twoPi * 440.0 * i / 48000.0);
+        const auto gain = i < frames / 2 ? 0.72 : 0.18;
+        wav.writeShort(static_cast<short>(wave * gain * 30000.0));
+        wav.writeShort(static_cast<short>(wave * gain * 24000.0));
+    }
+    require(sampleFile.replaceWithData(wav.getData(), wav.getDataSize()),
+            "Create granular WAV fixture");
+
+    const auto renderMode = [&sampleFile](bool granular, float size, float density,
+                                          float position, float pitch)
+    {
+        CORESynthAudioProcessor synth;
+        init(synth, 48000.0);
+        set(synth, "sustain", 1.0f);
+        set(synth, "osc1_sample_enabled", 1.0f);
+        set(synth, "osc1_sample_loop", 1.0f);
+        set(synth, "osc1_granular_enabled", granular ? 1.0f : 0.0f);
+        set(synth, "osc1_grain_size", size);
+        set(synth, "osc1_grain_density", density);
+        set(synth, "osc1_grain_position", position);
+        set(synth, "osc1_grain_pitch", pitch);
+        require(synth.loadSample(0, sampleFile).wasOk(), "Load granular WAV fixture");
+        return render(synth, 12000, 60, 1.0f);
+    };
+    const auto ordinary = renderMode(false, 100.0f, 20.0f, 0.0f, 0.0f);
+    const auto legacyWithUnusedControls = renderMode(false, 20.0f, 0.0f, 1.0f, 12.0f);
+    const auto granular = renderMode(true, 100.0f, 20.0f, 0.0f, 0.0f);
+    require(rms(ordinary, 2400, 10000) > 0.01f && rms(granular, 2400, 10000) > 0.01f,
+            "Both legacy sample and granular modes must produce audible output");
+    double modeDifference = 0.0;
+    double disabledDifference = 0.0;
+    for (int i = 0; i < ordinary.getNumSamples(); ++i)
+    {
+        modeDifference += std::abs(ordinary.getSample(0, i) - granular.getSample(0, i));
+        disabledDifference += std::abs(ordinary.getSample(0, i) - legacyWithUnusedControls.getSample(0, i));
+    }
+    require(modeDifference > 1.0, "Granular mode must render grains instead of the legacy sample stream");
+    require(disabledDifference < 0.0001,
+            "Granular controls must not alter legacy sample playback while granular mode is off");
+
+    const auto moved = renderMode(true, 100.0f, 20.0f, 1.0f, 0.0f);
+    const auto pitched = renderMode(true, 100.0f, 20.0f, 0.0f, 12.0f);
+    const auto sparse = renderMode(true, 100.0f, 0.0f, 0.0f, 0.0f);
+    const auto shortGrains = renderMode(true, 20.0f, 20.0f, 0.0f, 0.0f);
+    const auto audioDifference = [](const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b)
+    {
+        double difference = 0.0;
+        for (int i = 0; i < a.getNumSamples(); ++i)
+            difference += std::abs(a.getSample(0, i) - b.getSample(0, i));
+        return difference;
+    };
+    require(audioDifference(granular, moved) > 1.0, "Grain position must move the source read region");
+    require(audioDifference(granular, pitched) > 1.0, "Grain pitch must change the source read rate");
+    require(audioDifference(granular, sparse) > 1.0, "Grain density must change launch scheduling");
+    require(audioDifference(granular, shortGrains) > 1.0, "Grain size must change the window duration");
+
+    for (const bool replaceSample : { false, true })
+    {
+        CORESynthAudioProcessor synth;
+        init(synth, 48000.0);
+        set(synth, "sustain", 1.0f);
+        set(synth, "release", 2.0f);
+        set(synth, "osc1_sample_enabled", 1.0f);
+        set(synth, "osc1_sample_loop", 1.0f);
+        set(synth, "osc1_grain_size", 20.0f);
+        set(synth, "osc1_grain_density", 200.0f);
+        set(synth, "osc1_granular_enabled", replaceSample ? 1.0f : 0.0f);
+        require(synth.loadSample(0, sampleFile).wasOk(), "Load release fixture");
+        const auto beforeRelease = render(synth, 4096, 60, 1.0f, 4000);
+        require(rms(beforeRelease, 2000, 3900) > 0.001f, "Release fixture must be audible");
+        if (replaceSample)
+            require(synth.loadSample(0, sampleFile).wasOk(), "Replace sample during release");
+        else
+            set(synth, "osc1_granular_enabled", 1.0f);
+        juce::AudioBuffer<float> tail(2, 4096);
+        juce::MidiBuffer empty;
+        synth.processBlock(tail, empty);
+        require(rms(tail, 1500, 4096) < 0.000001f,
+                "Sample replacement or enabling granular mode during release must not restart launches");
+        const auto nextNote = render(synth, 4096, 62, 1.0f);
+        require(rms(nextNote, 2000, 4096) > 0.001f,
+                "A new note must start grains after a released voice");
+    }
+
+    CORESynthAudioProcessor rateCheck;
+    require(rateCheck.hasGranularPreparationError(), "Unprepared granular engine must report its status");
+    rateCheck.prepareToPlay(7000.0, 128);
+    require(rateCheck.hasGranularPreparationError(), "Unsupported sample rate must report granular preparation failure");
+    rateCheck.prepareToPlay(48000.0, 128);
+    require(!rateCheck.hasGranularPreparationError(), "Successful reprepare must clear granular preparation failure");
+}
+
+void benchmarkGranular()
+{
+    const auto file = juce::File::getCurrentWorkingDirectory().getChildFile(
+        "coresynth-grain-benchmark-" + juce::Uuid().toString() + ".wav");
+    struct Cleanup { juce::File file; ~Cleanup() { file.deleteFile(); } } cleanup { file };
+    juce::MemoryOutputStream wav;
+    constexpr int frames = 4800, blockSize = 256, blocks = 563;
+    wav.write("RIFF", 4);
+    wav.writeInt(36 + frames * 4);
+    wav.write("WAVEfmt ", 8);
+    wav.writeInt(16);
+    wav.writeShort(1);
+    wav.writeShort(2);
+    wav.writeInt(48000);
+    wav.writeInt(48000 * 4);
+    wav.writeShort(4);
+    wav.writeShort(16);
+    wav.write("data", 4);
+    wav.writeInt(frames * 4);
+    for (int i = 0; i < frames; ++i)
+    {
+        const auto v = static_cast<short>(20000.0 * std::sin(juce::MathConstants<double>::twoPi * 440.0 * i / 48000.0));
+        wav.writeShort(v);
+        wav.writeShort(v);
+    }
+    require(file.replaceWithData(wav.getData(), wav.getDataSize()), "Create benchmark WAV");
+    CORESynthAudioProcessor synth;
+    init(synth, 48000.0);
+    set(synth, "sustain", 1.0f);
+    for (int i = 1; i <= 3; ++i)
+    {
+        const auto prefix = "osc" + juce::String(i);
+        require(synth.loadSample(i - 1, file).wasOk(), "Load benchmark WAV");
+        set(synth, (prefix + "_level").toRawUTF8(), 0.3f);
+        set(synth, (prefix + "_sample_enabled").toRawUTF8(), 1.0f);
+        set(synth, (prefix + "_sample_loop").toRawUTF8(), 1.0f);
+        set(synth, (prefix + "_granular_enabled").toRawUTF8(), 1.0f);
+        set(synth, (prefix + "_grain_size").toRawUTF8(), 500.0f);
+        set(synth, (prefix + "_grain_density").toRawUTF8(), 200.0f);
+    }
+    juce::AudioBuffer<float> buffer(2, blockSize);
+    juce::MidiBuffer midi;
+    for (int i = 0; i < 16; ++i)
+        midi.addEvent(juce::MidiMessage::noteOn(1, 48 + i, 1.0f), 0);
+    synth.processBlock(buffer, midi);
+    midi.clear();
+    for (int i = 0; i < 200; ++i)
+        synth.processBlock(buffer, midi);
+    double worstMs = 0.0;
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < blocks; ++i)
+    {
+        const auto blockStart = std::chrono::steady_clock::now();
+        synth.processBlock(buffer, midi);
+        const auto ms = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - blockStart).count();
+        worstMs = std::max(worstMs, ms);
+    }
+    const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    const auto audioSeconds = static_cast<double>(blocks * blockSize) / 48000.0;
+    std::cout << "16 voices, 3 OSC, 500 ms, 200 grains/s, 48 kHz, 256 frames; rendered "
+              << audioSeconds << " s in " << seconds << " s; wall/audio "
+              << seconds / audioSeconds << "; mean block " << seconds * 1000.0 / blocks
+              << " ms; max block " << worstMs << " ms; block budget 5.333 ms\n";
 }
 
 void testWavetableIntegration()
@@ -1675,8 +1928,11 @@ void testEditor()
 {
     juce::ScopedJuceInitialiser_GUI gui;
     CORESynthAudioProcessor synth;
+    synth.prepareToPlay(48000.0, 256);
     std::unique_ptr<juce::AudioProcessorEditor> editor(synth.createEditor());
     require(editor != nullptr, "Editor must be created");
+    auto* coreEditor = dynamic_cast<CORESynthAudioProcessorEditor*>(editor.get());
+    require(coreEditor != nullptr, "Expected the CORE//SYNTH editor");
     require(editor->getWidth() <= 1200 && editor->getHeight() <= 720,
             "Editor must fit on a 1280x800 screen with host window chrome");
     editor->setVisible(true);
@@ -1844,9 +2100,16 @@ void testEditor()
         auto* dropTarget = dynamic_cast<juce::FileDragAndDropTarget*>(displays[i]);
         auto* sampleToggle = dynamic_cast<juce::Button*>(findComponent(*editor, prefix + "_sample_enabled"));
         auto* loop = dynamic_cast<juce::Button*>(findComponent(*editor, prefix + "_sample_loop"));
+        auto* granularToggle = dynamic_cast<juce::Button*>(findComponent(*editor, prefix + "_granular_enabled"));
         auto* scan = dynamic_cast<juce::Slider*>(findComponent(*editor, prefix + "_sample_position"));
-        require(dropTarget != nullptr && sampleToggle != nullptr && loop != nullptr && scan != nullptr,
-                "Each main oscillator must provide sample controls and a drop target");
+        auto* grainSize = dynamic_cast<juce::Slider*>(findComponent(*editor, prefix + "_grain_size"));
+        auto* grainDensity = dynamic_cast<juce::Slider*>(findComponent(*editor, prefix + "_grain_density"));
+        auto* grainPosition = dynamic_cast<juce::Slider*>(findComponent(*editor, prefix + "_grain_position"));
+        auto* grainPitch = dynamic_cast<juce::Slider*>(findComponent(*editor, prefix + "_grain_pitch"));
+        require(dropTarget != nullptr && sampleToggle != nullptr && loop != nullptr && scan != nullptr
+                && granularToggle != nullptr && grainSize != nullptr && grainDensity != nullptr
+                && grainPosition != nullptr && grainPitch != nullptr,
+                "Each main oscillator must expose the granular controls and sample drop target");
         const auto previousImage = displayImage(*displays[i]);
         juce::StringArray files { sampleFile.getFullPathName() };
         require(dropTarget->isInterestedInFileDrag(files), "The waveform must accept WAV drops");
@@ -1854,10 +2117,98 @@ void testEditor()
         require(sampleToggle->getToggleState() && scan->isVisible() && loop->isVisible()
                 && synth.getSampleForDisplay(i) != nullptr,
                 "Dropping a sample must activate sample mode and its controls");
+        const auto checkOscillatorLayout = [&](bool granularMode)
+        {
+            std::vector<std::pair<juce::String, juce::Rectangle<int>>> regions;
+            const int x = 20 + i * 282;
+            const juce::Rectangle<int> panel(x, 112, 272, 262);
+            regions.emplace_back("header", juce::Rectangle<int>(x + 24, 123, 145, 20));
+            const auto add = [&](juce::Component* component, const juce::String& name)
+            {
+                require(component != nullptr && component->isVisible(), "Required OSC control must be visible");
+                const auto bounds = editor->getLocalArea(component, component->getLocalBounds());
+                require(!bounds.isEmpty() && panel.contains(bounds), "OSC control must fit its panel");
+                for (const auto& region : regions)
+                    if (region.second.intersects(bounds))
+                        throw std::runtime_error(("Overlapping OSC regions: " + name + " and " + region.first).toStdString());
+                regions.emplace_back(name, bounds);
+            };
+            add(sampleToggle, "sample");
+            add(loop, "loop");
+            add(granularToggle, "grain mode");
+            add(displays[i], "waveform");
+            for (const auto* suffix : { "_detune", "_level" })
+            {
+                add(findComponent(*editor, prefix + suffix), prefix + suffix);
+                add(findComponent(*editor, prefix + suffix + "_label"), prefix + suffix + " label");
+            }
+            if (granularMode)
+            {
+                for (const auto* suffix : { "_grain_size", "_grain_density", "_grain_position", "_grain_pitch" })
+                {
+                    add(findComponent(*editor, prefix + suffix), prefix + suffix);
+                    add(findComponent(*editor, prefix + suffix + "_label"), prefix + suffix + " label");
+                }
+            }
+            else
+            {
+                add(scan, "sample scan");
+                add(findComponent(*editor, prefix + "_sample_position_label"), "scan label");
+            }
+        };
+        checkOscillatorLayout(false);
         require(displayImage(*displays[i]) != previousImage,
                 "Sample display must show the loaded waveform");
+        granularToggle->setToggleState(true, juce::sendNotificationSync);
+        CORESynthEditorTestAccess::refreshRackStatus(*coreEditor);
+        require(granularToggle->isVisible() && grainSize->isVisible() && grainDensity->isVisible()
+                && grainPosition->isVisible() && grainPitch->isVisible() && !scan->isVisible()
+                && synth.getAPVTS().getRawParameterValue((prefix + "_granular_enabled").toRawUTF8())->load() > 0.5f,
+                "Granular mode must expose the four independent controls and hide legacy scan");
+        checkOscillatorLayout(true);
+        require(editor->getLocalArea(grainSize, grainSize->getLocalBounds()).getY() < 280,
+                "Granular controls must fit above the oscillator-level controls");
+        juce::Component* grainComponents[] { grainSize, grainDensity, grainPosition, grainPitch };
+        juce::Rectangle<int> grainBounds[4];
+        for (int control = 0; control < 4; ++control)
+        {
+            grainBounds[control] = editor->getLocalArea(
+                grainComponents[control], grainComponents[control]->getLocalBounds());
+            require(editor->getLocalBounds().contains(grainBounds[control]),
+                    "Granular controls must fit within the editor");
+            for (int previous = 0; previous < control; ++previous)
+                require(!grainBounds[control].intersects(grainBounds[previous]),
+                        "Granular controls must not overlap one another");
+        }
+        grainPosition->setValue(0.0, juce::sendNotificationSync);
+        const auto firstGrainStart = displayImage(*displays[i]);
+        grainPosition->setValue(1.0, juce::sendNotificationSync);
+        require(displayImage(*displays[i]) != firstGrainStart,
+                "Granular waveform display must mark the selected source start");
+        grainPosition->setValue(0.0, juce::sendNotificationSync);
+        if (i == 0)
+        {
+            const auto preparedImage = displayImage(*displays[i]);
+            synth.prepareToPlay(7000.0, 256);
+            require(synth.hasGranularPreparationError()
+                    && displayImage(*displays[i]) != preparedImage,
+                    "Unsupported granular preparation must be visible in the waveform display");
+            synth.prepareToPlay(48000.0, 256);
+            require(!synth.hasGranularPreparationError()
+                    && displayImage(*displays[i]) == preparedImage,
+                    "Supported granular preparation must restore the waveform display");
+        }
+        set(synth, (prefix + "_granular_enabled").toRawUTF8(), 0.0f);
+        CORESynthEditorTestAccess::refreshRackStatus(*coreEditor);
+        require(!grainSize->isVisible(), "Host automation must hide granular controls when the mode is off");
+        set(synth, (prefix + "_granular_enabled").toRawUTF8(), 1.0f);
+        CORESynthEditorTestAccess::refreshRackStatus(*coreEditor);
+        require(grainSize->isVisible(), "Host automation must reveal granular controls when the mode is on");
+        granularToggle->setToggleState(false, juce::sendNotificationSync);
+        CORESynthEditorTestAccess::refreshRackStatus(*coreEditor);
         sampleToggle->setToggleState(false, juce::sendNotificationSync);
-        require(!scan->isVisible() && !loop->isVisible(),
+        CORESynthEditorTestAccess::refreshRackStatus(*coreEditor);
+        require(!scan->isVisible() && !loop->isVisible() && !granularToggle->isVisible(),
                 "Leaving sample mode must hide sample-specific controls");
     }
     auto* engine = dynamic_cast<juce::ComboBox*>(findComponent(*editor, "osc1_engine"));
@@ -2175,6 +2526,11 @@ int main(int argc, char* argv[])
 {
     try
     {
+        if (argc == 2 && juce::String(argv[1]) == "--granular-benchmark")
+        {
+            benchmarkGranular();
+            return 0;
+        }
         if (argc == 2 && juce::String(argv[1]) == "--gui")
         {
             testEditor();
@@ -2182,6 +2538,7 @@ int main(int argc, char* argv[])
             return 0;
         }
         testSampleIntegration();
+        testGranularIntegration();
         testWavetableIntegration();
         testEnvelope();
         testFilterAndVelocity();

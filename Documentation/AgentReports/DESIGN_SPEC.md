@@ -1,15 +1,15 @@
 # CORE//SYNTH Design Specification
 
-**Status:** evolving proposal; further research and implementation are needed.
-Only the current prototype visuals are implemented.
+**Status:** evolving specification. Implementation status is stated explicitly
+per feature below; references are design intent, not claims about the build.
 
 ## User-provided instrument reference
 
 The user supplied a visual reference showing a compact synth signal strip with
-dedicated SUB, OSC A, OSC B, OSC C, NOISE, FILTER 1 and FILTER 2 modules. The
-three main oscillator modules use wavetable and granular engine selections;
-their visual areas show the active waveform/table or grain behavior, with
-per-module controls below. Preserve this as a product/UI requirement: the
+dedicated SUB, OSC A, OSC B, OSC C, NOISE, FILTER 1 and FILTER 2 modules. It
+requests wavetable and granular engine selections; their visual areas show the
+active waveform/table or grain behavior, with per-module controls below.
+Preserve this as a product/UI requirement: the
 modules should be independently useful, and each visible control must affect
 sound or visualization truthfully. The reference is conceptual only; create
 original panel geometry, typography, control art and signal graphics rather
@@ -17,9 +17,9 @@ than copying its exact interface.
 
 The user confirmed three main oscillator modules plus separate sub and noise.
 Keep the existing fourth oscillator and its parameter semantics for older
-projects; expose its controls in MIX as a legacy oscillator. Wavetable and
-granular engines require real DSP: a built-in two-frame wavetable and WAV
-sample playback are available, while granular synthesis remains future work.
+projects; expose its controls in MIX as a legacy oscillator. A built-in
+two-frame wavetable, WAV sample playback and a bounded granular sample engine
+are implemented; the engine's exact control scope is recorded below.
 The user also requested filter panels the same size as the OSC panels, freeing
 room for useful functions. The current compact layout places the existing
 ADSR and LFO controls beside the filters.
@@ -28,7 +28,66 @@ waveforms and noise visualization. Implement original graphics driven by the
 actual table/sample/noise data and selected position. The wavetable view uses
 the same table bank as the audio engine at a fixed reference pitch; the sample
 display uses the loaded WAV data and marks the scan offset, not a live playhead.
-Granular displays remain future work.
+The current build draws the loaded sample waveform and marks the selected start
+position in sample and granular modes. This is a parameter marker, not a live
+grain playhead or grain-cloud visualization.
+
+## Latest user OSC and granular references
+
+These are long-term functional requirements, not a request to reproduce the
+referenced commercial interface or artwork. Keep CORE//SYNTH's own visual
+language, and do not display controls or modes until they have real behavior.
+
+### Requested OSC direction
+
+The latest OSC reference calls for three independent OSC A–C modules with
+Wavetable, Multisample, Sample, Granular and Spectral modes; actual waveform
+and position views; unison and detune; two independent warp stages; pan and
+level; per-oscillator routing to filter 1 or 2; and pitch/modulation controls.
+The same reference includes clip/arp elements, which are also aspirational.
+
+**Implemented now:** the three main oscillator lanes have a built-in
+two-frame wavetable mode, regular WAV sample playback and a separate granular
+enable inside sample mode. Each has level, pan, detune and existing pitch and
+modulation behavior. The editor displays the actual loaded sample waveform and
+marks the selected sample/grain start position. The existing filters remain
+serial; there is no per-oscillator filter routing.
+
+**Not implemented:** Multisample and Spectral engines, oscillator unison,
+dual warp stages, per-oscillator filter routing, clip launching and
+arpeggiation. Do not present these as present or emulate them with decorative
+controls.
+
+### Requested granular direction
+
+The additional user reference describes a WAV waveform view and possible
+Classic/Cloud/Pitch modes; transport position, direction and speed; grain size,
+density/period and selectable window controls; variation/jitter/position/pitch,
+reverse, skip and duration; and voice count, spread, detune and pan. This list
+records intended future exploration only.
+
+**Implemented now:** a genuine sample-based granular engine in OSC 1–3,
+selected by the GRAIN button while SAMPLE is enabled. DUR controls new-grain
+duration (2–500 ms); RATE controls launch density (0–200 grains/s); START sets
+each new grain's normalized sample start; PITCH is a semitone read-rate offset
+and follows MIDI pitch relative to C4. Note-on schedules an initial grain.
+Grains use a fixed Hann window, sample-rate-aware interpolation, and a fixed
+32-grain pool; launches are dropped at pool saturation. The existing loop
+switch sets grain sample wrapping. All four grain controls are smoothed. The
+window shape, direction and grain voice count are not user-selectable. Sample
+memory is caller-pinned for rendering; the grain engine retains no sample
+ownership.
+
+**Not implemented:** Classic/Cloud/Pitch mode selection; independent
+transport direction/speed controls; selectable window or window shaping;
+jitter, reverse, skip, duration variation, per-grain voice count, spread or
+per-grain detune/pan. Do not add placeholder controls for these.
+
+For terminology only, the research consulted the
+[SuperCollider GrainBuf help page](https://github.com/supercollider/supercollider/blob/develop/HelpSource/Classes/GrainBuf.schelp):
+position is a new grain's start, duration is its length, rate is sample read
+speed, and windowing plus a grain limit matter. This reference is not a
+commercial comparison and does not imply code reuse.
 
 ## Oscillator research and proposed controls
 
@@ -39,19 +98,13 @@ Morph scans between frames; FM uses modulator amounts and ratios. Its Nimbus
 is a granular **effect**, not evidence of a granular oscillator. This single
 source is not a survey of 2026 trends or other manufacturers.
 
-For CORE//SYNTH, candidate granular controls include position (where grains
-start in the sample), size (duration), density (launch rate), pitch, position
-and pitch randomness, and stereo spread. These are design proposals, not
-implemented functions. A grain window reduces abrupt edges; overlapping
-grains require bounded processing and careful level management. Useful
-modulation targets include position, size, density and pitch, with smoothing
-where necessary. Keep each oscillator's mode and controls explicit, and
-provide an accessible WAV load action and clear file/error status.
-
-The current sample player scans one playback stream; it does not produce a
-grain cloud. Granular needs its own scheduler, bounded voice/grain pool and
-safe immutable sample ownership. New parameters and modulation destinations
-must preserve existing host automation and old project state.
+The current granular engine implements position/start, size/duration,
+density/launch rate and pitch/read-rate offset, with smoothing and an existing
+sample-position modulation route. Position and pitch randomness, stereo
+spread and added modulation destinations remain proposals, not present
+behavior. The ordinary sample player still scans one playback stream; only the
+explicit GRAIN mode schedules grains. Future parameter additions must retain
+stable host IDs and old-project migration.
 
 ## User-provided modulation reference
 
@@ -71,6 +124,19 @@ The user's later references also depict an on-screen keyboard, clip/arp,
 transpose, scale, swing, and portamento controls. These are references for
 future functional design, not claims that a sequencer, arpeggiator, scale
 quantizer or on-screen keyboard has been implemented.
+
+Two later synth references suggest multiple visible oscillator/wavetable
+visualizations and modulation curves, and clearly separated sound layers,
+oscillators, modulation sources/targets, filters and envelopes. Treat these
+as functional design inspiration, not a layout or identity to copy. Multiple
+independent sound layers and editable modulation curves are not implemented;
+the existing single envelope/LFO and matrix remain the current scope.
+
+Another user reference suggests an analog modular hardware-rack direction:
+tactile, dimensional rotary controls and clearly grouped modules and panels.
+This is future visual inspiration, not a claim that the current UI implements
+it. Retain CORE//SYNTH's own identity and avoid copying another manufacturer's
+control artwork, branding or panel geometry.
 
 ## User-provided effects rack reference
 
@@ -159,9 +225,8 @@ Interaction should be shared; appearance can vary by family:
 
 - Fixed-aspect scaled editor vs. responsive page layout; minimum dimensions.
 - Final color tokens, typography, focus treatment and reduced-motion behavior.
-- Three oscillator modules plus dedicated sub/noise presentation vs. preserving
-  four selectable generator lanes; document the final mapping before coding.
-- Wavetable/granular visualizer behavior and asset-selection interaction.
+- Grain-cloud/live-playhead visualization beyond the implemented source-start
+  marker, plus any future asset-selection improvements.
 - Harmonic editor and spectrum update policy.
 - Macro count, destination multiplicity, and whether macro values are per-preset.
 - Modulation route capacity, bipolar depth behavior, and custom curve editing.

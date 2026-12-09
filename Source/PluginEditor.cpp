@@ -34,7 +34,7 @@ float previewSample(int engine, int type, float phase, float pulseWidth)
 }
 
 void drawPanel(juce::Graphics& g, juce::Rectangle<float> area, const juce::String& title,
-               const juce::String& detail, juce::Colour accent)
+               const juce::String& detail, juce::Colour accent, float titleWidth = -1.0f)
 {
     g.setColour(juce::Colours::black.withAlpha(0.25f));
     g.fillRoundedRectangle(area.translated(0.0f, 3.0f), 7.0f);
@@ -48,7 +48,8 @@ void drawPanel(juce::Graphics& g, juce::Rectangle<float> area, const juce::Strin
     g.setFont(juce::Font(juce::FontOptions(12.0f, juce::Font::bold)));
     g.setColour(foreground);
     g.drawText(title, area.getX() + 24.0f, area.getY() + 11.0f,
-               area.getWidth() - 48.0f, 20.0f, juce::Justification::centredLeft);
+               titleWidth > 0.0f ? titleWidth : area.getWidth() - 48.0f,
+               20.0f, juce::Justification::centredLeft);
     g.setFont(juce::Font(juce::FontOptions(10.0f)));
     g.setColour(muted);
     g.drawText(detail, area.getX() + 18.0f, area.getY() + 33.0f,
@@ -229,10 +230,13 @@ CORESynthAudioProcessorEditor::WaveDisplay::WaveDisplay(juce::ComboBox& engineCh
                                                         const core::wavetable::Bank& wavetableBank,
                                                         CORESynthAudioProcessor& p, int index,
                                                         juce::Button* sampleControl,
-                                                        juce::Slider* samplePositionControl)
+                                                        juce::Slider* samplePositionControl,
+                                                        juce::Button* granularControl,
+                                                        juce::Slider* grainPositionControl)
     : engine(engineChoice), waveform(waveChoice), pulseWidth(pulseWidthControl),
       wavetable(wavetableControl), position(positionControl), bank(wavetableBank),
-      processor(p), oscillatorIndex(index), sample(sampleControl), samplePosition(samplePositionControl)
+      processor(p), oscillatorIndex(index), sample(sampleControl), samplePosition(samplePositionControl),
+      granular(granularControl), grainPosition(grainPositionControl)
 {
     engine.addListener(this);
     waveform.addListener(this);
@@ -243,6 +247,10 @@ CORESynthAudioProcessorEditor::WaveDisplay::WaveDisplay(juce::ComboBox& engineCh
         position->addListener(this);
     if (sample != nullptr)
         sample->addListener(this);
+    if (granular != nullptr)
+        granular->addListener(this);
+    if (grainPosition != nullptr)
+        grainPosition->addListener(this);
     if (samplePosition != nullptr)
         samplePosition->addListener(this);
     setInterceptsMouseClicks(sample != nullptr, false);
@@ -262,6 +270,10 @@ CORESynthAudioProcessorEditor::WaveDisplay::~WaveDisplay()
         position->removeListener(this);
     if (sample != nullptr)
         sample->removeListener(this);
+    if (granular != nullptr)
+        granular->removeListener(this);
+    if (grainPosition != nullptr)
+        grainPosition->removeListener(this);
     if (samplePosition != nullptr)
         samplePosition->removeListener(this);
 }
@@ -377,10 +389,14 @@ void CORESynthAudioProcessorEditor::WaveDisplay::paint(juce::Graphics& g)
     juce::String title;
     const bool showSample = sample != nullptr && sample->getToggleState();
     const bool showWavetable = !showSample && wavetable != nullptr && wavetable->getToggleState();
+    const bool showGranular = showSample && granular != nullptr && granular->getToggleState();
+    const bool granularError = showGranular && processor.hasGranularPreparationError();
     if (showSample)
-        title = restoringSample ? "RESTORING SAMPLE..."
+        title = granularError ? "GRANULAR ERROR"
+              : restoringSample ? "RESTORING SAMPLE..."
               : previewError.isNotEmpty() ? "SAMPLE ERROR"
-              : previewSample != nullptr ? "SAMPLE / WAV" : "DROP WAV OR CLICK TO LOAD";
+              : previewSample != nullptr ? (showGranular ? "GRANULAR / WAV" : "SAMPLE / WAV")
+                                         : (showGranular ? "GRANULAR / NO SAMPLE" : "DROP WAV OR CLICK TO LOAD");
     else if (showWavetable)
         title = "WAVETABLE / SINE - SAW";
     else switch (engineIndex)
@@ -409,6 +425,14 @@ void CORESynthAudioProcessorEditor::WaveDisplay::paint(juce::Graphics& g)
 
     if (showSample)
     {
+        if (granularError)
+        {
+            g.setColour(amber);
+            g.setFont(juce::Font(juce::FontOptions(10.0f)));
+            g.drawFittedText("Unsupported output sample rate (8–384 kHz) or not prepared",
+                             plot.toNearestInt(), juce::Justification::centred, 2);
+            return;
+        }
         if (previewError.isNotEmpty() && !restoringSample)
         {
             g.setColour(amber);
@@ -428,9 +452,10 @@ void CORESynthAudioProcessorEditor::WaveDisplay::paint(juce::Graphics& g)
                 const auto bottom = plot.getCentreY() - juce::jlimit(-1.0f, 1.0f, peak.first) * plot.getHeight() * 0.46f;
                 g.drawVerticalLine(juce::roundToInt(x), top, juce::jmax(top + 1.0f, bottom));
             }
-            if (samplePosition != nullptr)
+            auto* startPosition = showGranular ? grainPosition : samplePosition;
+            if (startPosition != nullptr)
             {
-                const auto x = plot.getX() + plot.getWidth() * static_cast<float>(samplePosition->getValue());
+                const auto x = plot.getX() + plot.getWidth() * static_cast<float>(startPosition->getValue());
                 g.setColour(amber);
                 g.drawVerticalLine(juce::roundToInt(x), plot.getY(), plot.getBottom());
             }
@@ -670,10 +695,13 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
         juce::TextButton* wavetableButton = nullptr;
         juce::TextButton* sampleButton = nullptr;
         juce::TextButton* loopButton = nullptr;
+        juce::TextButton* granularButton = nullptr;
         juce::Slider* position = nullptr;
         juce::Label* positionLabel = nullptr;
         juce::Slider* samplePosition = nullptr;
         juce::Label* samplePositionLabel = nullptr;
+        std::array<juce::Slider*, 4> grainControls {};
+        std::array<juce::Label*, 4> grainLabels {};
         if (i < 3)
         {
             addKnob(prefix + "_wt_position", "POSITION", { x + 184, 280, 72, 72 }, violet);
@@ -720,12 +748,64 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
                 loopButton->setButtonText(loopButton->getToggleState() ? "LOOP" : "ONE SHOT");
             };
             loopButton->onStateChange();
+            granularButton = granularButtons.add(new juce::TextButton("GRAIN"));
+            granularButton->setComponentID(prefix + "_granular_enabled");
+            granularButton->setTooltip("Use granular synthesis for the loaded sample");
+            granularButton->setClickingTogglesState(true);
+            granularButton->setColour(juce::TextButton::buttonColourId, panel);
+            granularButton->setColour(juce::TextButton::buttonOnColourId, juce::Colour::fromRGB(63, 54, 91));
+            granularButton->setColour(juce::TextButton::textColourOffId, muted);
+            granularButton->setColour(juce::TextButton::textColourOnId, violet);
+            addAndMakeVisible(granularButton);
+            sampleAttachments.add(new juce::AudioProcessorValueTreeState::ButtonAttachment(
+                processor.getAPVTS(), prefix + "_granular_enabled", *granularButton));
+            const juce::StringArray grainIds {
+                prefix + "_grain_size", prefix + "_grain_density",
+                prefix + "_grain_position", prefix + "_grain_pitch"
+            };
+            const juce::StringArray grainNames { "DUR ms", "RATE Hz", "START %", "PITCH st" };
+            for (int control = 0; control < grainIds.size(); ++control)
+            {
+                addKnob(grainIds[control], grainNames[control], {}, violet);
+                grainControls[static_cast<std::size_t>(control)] = knobs.getLast();
+                grainLabels[static_cast<std::size_t>(control)] = labels.getLast();
+                grainControls[static_cast<std::size_t>(control)]->setSliderStyle(juce::Slider::LinearHorizontal);
+                grainControls[static_cast<std::size_t>(control)]->setTextBoxStyle(
+                    juce::Slider::TextBoxBelow, false, 52, 14);
+                grainControls[static_cast<std::size_t>(control)]->setTooltip(grainNames[control]);
+            }
+            grainControls[0]->textFromValueFunction = [](double value)
+            {
+                return juce::String(juce::roundToInt(value));
+            };
+            grainControls[1]->textFromValueFunction = [](double value)
+            {
+                return juce::String(juce::roundToInt(value));
+            };
+            grainControls[2]->textFromValueFunction = [](double value)
+            {
+                return juce::String(juce::roundToInt(value * 100.0)) + "%";
+            };
+            grainControls[2]->valueFromTextFunction = [](const juce::String& text)
+            {
+                return text.getFloatValue() / 100.0;
+            };
+            grainControls[3]->textFromValueFunction = [](double value)
+            {
+                return juce::String(value, 1);
+            };
+            grainControls[0]->setTooltip("Duration of each new grain in milliseconds");
+            grainControls[1]->setTooltip("New grain launch rate in grains per second");
+            grainControls[2]->setTooltip("Normalized source start position for each new grain");
+            grainControls[3]->setTooltip("Read-rate pitch offset in semitones; follows MIDI note pitch");
         }
         const auto updateOscillator = [this, i, engine, waveform, pulseWidth, pulseLabel,
                                        wavetableButton, position, positionLabel, sampleButton,
-                                       samplePosition, samplePositionLabel, loopButton]
+                                       samplePosition, samplePositionLabel, loopButton,
+                                       granularButton, grainControls, grainLabels]
         {
             const bool sampleOn = sampleButton != nullptr && sampleButton->getToggleState();
+            const bool granularOn = granularButton != nullptr && granularButton->getToggleState();
             const bool wavetableOn = wavetableButton != nullptr && wavetableButton->getToggleState();
             const bool supportsWaveform = engine->getSelectedId() == 1 || engine->getSelectedId() == 3;
             const bool controlsOnPage = (currentPage == Page::oscillator && i < 3)
@@ -745,25 +825,40 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
             }
             if (samplePosition != nullptr && samplePositionLabel != nullptr)
             {
-                samplePosition->setVisible(controlsOnPage && sampleOn);
-                samplePositionLabel->setVisible(controlsOnPage && sampleOn);
+                samplePosition->setVisible(controlsOnPage && sampleOn && !granularOn);
+                samplePositionLabel->setVisible(controlsOnPage && sampleOn && !granularOn);
             }
             if (loopButton != nullptr)
                 loopButton->setVisible(controlsOnPage && sampleOn);
+            if (granularButton != nullptr)
+                granularButton->setVisible(controlsOnPage && sampleOn);
+            for (std::size_t control = 0; control < grainControls.size(); ++control)
+            {
+                if (grainControls[control] != nullptr)
+                {
+                    grainControls[control]->setVisible(controlsOnPage && sampleOn && granularOn);
+                    grainLabels[control]->setVisible(controlsOnPage && sampleOn && granularOn);
+                }
+            }
             if (wavetableButton != nullptr)
                 wavetableButton->setVisible(controlsOnPage && !sampleOn);
             repaint();
         };
         engine->onChange = updateOscillator;
         waveform->onChange = updateOscillator;
+        if (static_cast<std::size_t>(i) < oscillatorModeUpdates.size())
+            oscillatorModeUpdates[static_cast<std::size_t>(i)] = updateOscillator;
         if (wavetableButton != nullptr)
             wavetableButton->onClick = updateOscillator;
         if (sampleButton != nullptr)
             sampleButton->onClick = updateOscillator;
+        if (granularButton != nullptr)
+            granularButton->onClick = updateOscillator;
         updateOscillator();
         auto* display = waveDisplays.add(new WaveDisplay(*engine, *waveform, *pulseWidth,
                                                            wavetableButton, position, processor.getWavetableBank(),
-                                                           processor, i, sampleButton, samplePosition));
+                                                           processor, i, sampleButton, samplePosition, granularButton,
+                                                           grainControls[2]));
         display->setComponentID(prefix + "_display");
         display->setBounds(x + 18, 110, 238, 68);
         addAndMakeVisible(display);
@@ -984,22 +1079,16 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
             {
                 const int x = 20 + i * 282;
                 drawPanel(g, { static_cast<float>(x), 112.0f, 272.0f, 262.0f },
-                          "OSCILLATOR  /  0" + juce::String(i + 1), {}, mint);
+                          "OSCILLATOR  /  0" + juce::String(i + 1), {}, mint, 145.0f);
                 const auto prefix = "osc" + juce::String(i + 1);
                 const bool sampleOn = processor.getAPVTS().getRawParameterValue(prefix + "_sample_enabled")->load() >= 0.5f;
                 const bool wavetableOn = processor.getAPVTS().getRawParameterValue(prefix + "_wavetable")->load() >= 0.5f;
-                if (sampleOn)
-                {
-                    caption(g, "PLAYBACK MODE", x + 16, 212, 170);
-                    caption(g, "SAMPLE ON", x + 140, 227, 116);
-                    caption(g, "TURN OFF TO EXIT", x + 140, 241, 116);
-                }
-                else if (wavetableOn)
+                if (!sampleOn && wavetableOn)
                 {
                     caption(g, "WAVETABLE MODE", x + 16, 212, 170);
                     caption(g, "TURN WT OFF FOR ENGINE SELECT", x + 16, 234, 240);
                 }
-                else
+                else if (!sampleOn)
                 {
                     caption(g, "ENGINE", x + 16, 212, 116);
                     const auto engineType = static_cast<int>(
@@ -1152,11 +1241,12 @@ void CORESynthAudioProcessorEditor::resized()
         {
             wavetableButtons[i]->setBounds(x + 146, 117, 44, 25);
             sampleButtons[i]->setBounds(x + 194, 117, 62, 25);
-            sampleLoopButtons[i]->setBounds(x + 16, 229, 116, 27);
+            sampleLoopButtons[i]->setBounds(x + 16, 208, 94, 22);
+            granularButtons[i]->setBounds(x + 118, 208, 72, 22);
         }
         for (auto* display : waveDisplays)
             if (display->getComponentID() == prefix + "_display")
-                display->setBounds(x + 16, 148, 240, 62);
+                display->setBounds(x + 16, 146, 240, 60);
     }
     for (int i = 0; i < coresynth::modulation::routeCount; ++i)
     {
@@ -1302,6 +1392,9 @@ void CORESynthAudioProcessorEditor::updateRackStatus()
 void CORESynthAudioProcessorEditor::timerCallback()
 {
     updateRackStatus();
+    for (auto& update : oscillatorModeUpdates)
+        if (update)
+            update();
 }
 
 void CORESynthAudioProcessorEditor::showPage(Page page)
@@ -1336,6 +1429,8 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
         button->setVisible(page == Page::oscillator);
     for (auto* button : sampleButtons)
         button->setVisible(page == Page::oscillator);
+    for (auto* button : granularButtons)
+        button->setVisible(page == Page::oscillator);
     for (auto* button : rackButtons)
         button->setVisible(page == Page::rack);
     for (auto* button : rackMoveButtons)
@@ -1366,11 +1461,17 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
             moveKnob(prefix + "_pulse_width", { x + 184, mix ? 460 : 280, 72, 72 });
             moveKnob(prefix + "_wt_position", { x + 184, mix ? 460 : 280, 72, 72 });
             moveKnob(prefix + "_sample_position", { x + 184, mix ? 460 : 280, 72, 72 });
+            const juce::StringArray grainIds {
+                prefix + "_grain_size", prefix + "_grain_density",
+                prefix + "_grain_position", prefix + "_grain_pitch"
+            };
+            for (int control = 0; control < grainIds.size(); ++control)
+                moveKnob(grainIds[control], { x + 8 + control * 58, 231, 54, 31 });
             moveChoice(prefix + "_engine", { x + 16, mix ? 280 : 229, 116, 27 });
             moveChoice(prefix + "_type", { x + 140, mix ? 280 : 229, 116, 27 });
             for (auto* display : waveDisplays)
                 if (display->getComponentID() == prefix + "_display")
-                    display->setBounds(x + 16, mix ? 200 : 148, 240, 62);
+                    display->setBounds(x + 16, mix ? 200 : 146, 240, mix ? 62 : 60);
         }
     }
     if (page == Page::oscillator)

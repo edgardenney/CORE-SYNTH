@@ -21,10 +21,10 @@ Inventory of code actually present in the inspected working project:
   state; decoding on restore runs on a worker. State callbacks still use JUCE
   locking/allocation and are not realtime-safe, and the restore queue reserves
   48 MiB per plugin instance.
-- A standalone granular DSP core has a bounded grain pool, Hann windows,
-  position, density, duration, pitch and position jitter. It is not connected
-  to the plugin or its controls. Cubic interpolation is not band-limited and
-  can alias on upward transposition.
+- OSC 1-3 can use a bounded granular sample engine with Hann windows and
+  duration, density, start and pitch controls. Cubic interpolation is not
+  band-limited and can alias on upward transposition. A worst-case 16-voice,
+  three-oscillator benchmark exceeded the real-time budget; see the README.
 - Two serial state-variable filters; ADSR and one LFO.
 - Per-oscillator level/detune/pan, master output, glide, transpose and pitch
   bend; drive, delay and JUCE reverb.
@@ -62,7 +62,7 @@ Inventory of code actually present in the inspected working project:
 - APVTS state save/restore and a Windows x64 VST3 build workflow.
 
 Not implemented: five independently selectable complete engines, user
-wavetable or granular loading, FM/PM/AM routing, spectral FFT processing,
+wavetable loading, FM/PM/AM routing, spectral FFT processing,
 8 LFOs/envelopes, MSEG, step sequencer, random/S&H sources, aftertouch,
 drag-and-drop matrix, modulation of discrete engine/waveform/filter choices or
 envelope timing, favorites/user preset management, preset library migration,

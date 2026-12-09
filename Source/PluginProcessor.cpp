@@ -12,6 +12,11 @@ constexpr const char* positionIds[] { "osc1_wt_position", "osc2_wt_position", "o
 constexpr const char* sampleEnabledIds[] { "osc1_sample_enabled", "osc2_sample_enabled", "osc3_sample_enabled" };
 constexpr const char* sampleLoopIds[] { "osc1_sample_loop", "osc2_sample_loop", "osc3_sample_loop" };
 constexpr const char* samplePositionIds[] { "osc1_sample_position", "osc2_sample_position", "osc3_sample_position" };
+constexpr const char* granularEnabledIds[] { "osc1_granular_enabled", "osc2_granular_enabled", "osc3_granular_enabled" };
+constexpr const char* granularSizeIds[] { "osc1_grain_size", "osc2_grain_size", "osc3_grain_size" };
+constexpr const char* granularDensityIds[] { "osc1_grain_density", "osc2_grain_density", "osc3_grain_density" };
+constexpr const char* granularPositionIds[] { "osc1_grain_position", "osc2_grain_position", "osc3_grain_position" };
+constexpr const char* granularPitchIds[] { "osc1_grain_pitch", "osc2_grain_pitch", "osc3_grain_pitch" };
 
 float parameterValue(juce::AudioProcessorValueTreeState& p, const char* id)
 {
@@ -29,7 +34,8 @@ void restoreParameterState(juce::AudioProcessorValueTreeState& parameters, juce:
     }
     for (int i = 1; i <= 3; ++i)
         for (const auto* suffix : { "_wavetable", "_wt_position", "_sample_enabled",
-                                    "_sample_loop", "_sample_position" })
+                                    "_sample_loop", "_sample_position", "_granular_enabled",
+                                    "_grain_size", "_grain_density", "_grain_position", "_grain_pitch" })
         {
             const auto id = "osc" + juce::String(i) + suffix;
             if (!state.getChildWithProperty("id", id).isValid())
@@ -228,6 +234,20 @@ juce::AudioProcessorValueTreeState::ParameterLayout CORESynthAudioProcessor::cre
             prefix + "_sample_loop", "OSC " + juce::String(i) + " Sample Loop", false));
         parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
             prefix + "_sample_position", "OSC " + juce::String(i) + " Sample Position", 0.0f, 1.0f, 0.0f));
+        parameters.push_back(std::make_unique<juce::AudioParameterBool>(
+            prefix + "_granular_enabled", "OSC " + juce::String(i) + " Granular", false));
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+            prefix + "_grain_size", "OSC " + juce::String(i) + " Grain Size (ms)",
+            2.0f, 500.0f, 100.0f));
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+            prefix + "_grain_density", "OSC " + juce::String(i) + " Grain Density (Hz)",
+            0.0f, 200.0f, 20.0f));
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+            prefix + "_grain_position", "OSC " + juce::String(i) + " Grain Position",
+            0.0f, 1.0f, 0.0f));
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+            prefix + "_grain_pitch", "OSC " + juce::String(i) + " Grain Pitch",
+            -48.0f, 48.0f, 0.0f));
     }
     for (std::size_t i = 0; i < coresynth::modulation::sampleDestinationParameterIdsByRoute.size(); ++i)
         parameters.push_back(std::make_unique<juce::AudioParameterChoice>(
@@ -288,6 +308,7 @@ CORESynthAudioProcessor::CORESynthAudioProcessor()
         voice->parameters = &apvts;
         voice->macros = &macroSnapshot;
         voice->sampleBlock = &sampleBlock;
+        voice->sampleBlockGenerations = &sampleBlockGenerations;
         synthesiser.addVoice(voice);
     }
     synthesiser.addSound(new SynthSound());
@@ -321,9 +342,11 @@ void CORESynthAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
     reverbParameters.wetLevel = parameterValue(apvts, "fx_reverb_mix");
     reverbParameters.dryLevel = 1.0f;
     reverb.setParameters(reverbParameters);
+    bool granularPrepared = true;
     for (int i = 0; i < synthesiser.getNumVoices(); ++i)
         if (auto* voice = dynamic_cast<SynthVoice*>(synthesiser.getVoice(i)))
-            voice->prepareToPlay(sampleRate);
+            granularPrepared = voice->prepareToPlay(sampleRate) && granularPrepared;
+    granularPreparationError.store(!granularPrepared);
 }
 
 bool CORESynthAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
@@ -355,6 +378,7 @@ void CORESynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         }
         while (asset != publishedSamples[i].load());
         sampleBlock[i] = asset != nullptr && !sampleRestorePending[i].load() ? asset->sample.get() : nullptr;
+        sampleBlockGenerations[i] = sampleBlock[i] != nullptr ? asset->generation : 0;
     }
     for (std::size_t i = 0; i < macroParameters.size(); ++i)
         macroSnapshot.values[i] = macroParameters[i]->load(std::memory_order_relaxed);
@@ -586,6 +610,11 @@ void CORESynthAudioProcessor::loadFactoryPreset(int index)
             set(prefix + "_sample_enabled", 0.0f);
             set(prefix + "_sample_loop", 0.0f);
             set(prefix + "_sample_position", 0.0f);
+            set(prefix + "_granular_enabled", 0.0f);
+            set(prefix + "_grain_size", 100.0f);
+            set(prefix + "_grain_density", 20.0f);
+            set(prefix + "_grain_position", 0.0f);
+            set(prefix + "_grain_pitch", 0.0f);
         }
     }
 
@@ -853,6 +882,8 @@ void CORESynthAudioProcessor::collectRetiredSamples()
 void CORESynthAudioProcessor::publishSample(std::size_t index, std::unique_ptr<SampleAsset> asset)
 {
     collectRetiredSamples();
+    if (asset != nullptr)
+        asset->generation = nextSampleGeneration.fetch_add(1, std::memory_order_relaxed);
     auto old = std::move(sampleAssets[index]);
     sampleAssets[index] = std::move(asset);
     publishedSamples[index].store(sampleAssets[index].get());
@@ -963,14 +994,21 @@ float SynthVoice::oscValue(int index, float baseFrequency, const OscillatorSetti
     }
 }
 
-void SynthVoice::prepareToPlay(double newSampleRate)
+bool SynthVoice::prepareToPlay(double newSampleRate)
 {
     sampleRate = newSampleRate;
     for (auto& position : wavetablePositions)
         position.reset(newSampleRate, 0.02);
+    for (auto& controls : granularControls)
+        for (auto& control : controls)
+            control.reset(newSampleRate, 0.02);
+    bool granularPrepared = true;
+    for (auto& player : granularPlayers)
+        granularPrepared = player.prepare(newSampleRate) && granularPrepared;
     juce::dsp::ProcessSpec spec { newSampleRate, 2, 1 };
     filter1.prepare(spec);
     filter2.prepare(spec);
+    return granularPrepared;
 }
 
 bool SynthVoice::canPlaySound(juce::SynthesiserSound* sound)
@@ -981,10 +1019,29 @@ bool SynthVoice::canPlaySound(juce::SynthesiserSound* sound)
 void SynthVoice::startNote(int midiNoteNumber, float velocity,
                            juce::SynthesiserSound*, int pitchWheel)
 {
+    noteGate = true;
     for (float& phase : oscPhase)
         phase = 0.0f;
-    for (auto& player : samplePlayers)
-        player.reset();
+    for (std::size_t i = 0; i < samplePlayers.size(); ++i)
+    {
+        samplePlayers[i].reset();
+        granularPlayers[i].reset();
+        granularSampleGenerations[i] = 0;
+        granularNoteStarted[i] = false;
+        previousGranularEnabled[i] = false;
+        if (parameters != nullptr)
+        {
+            const char* ids[] { granularSizeIds[i], granularDensityIds[i],
+                                granularPositionIds[i], granularPitchIds[i] };
+            const float defaults[] { 100.0f, 20.0f, 0.0f, 0.0f };
+            for (std::size_t control = 0; control < granularControls[i].size(); ++control)
+            {
+                const auto* raw = parameters->getRawParameterValue(ids[control]);
+                const auto value = raw != nullptr ? raw->load(std::memory_order_relaxed) : defaults[control];
+                granularControls[i][control].setCurrentAndTargetValue(value);
+            }
+        }
+    }
     if (parameters != nullptr)
         for (int i = 0; i < 3; ++i)
             wavetablePositions[static_cast<std::size_t>(i)].setCurrentAndTargetValue(
@@ -1008,6 +1065,9 @@ void SynthVoice::startNote(int midiNoteNumber, float velocity,
 
 void SynthVoice::stopNote(float, bool allowTailOff)
 {
+    noteGate = false;
+    for (auto& player : granularPlayers)
+        player.noteOff();
     if (allowTailOff && envelope > 0.0f)
     {
         releaseLevel = envelope;
@@ -1015,6 +1075,10 @@ void SynthVoice::stopNote(float, bool allowTailOff)
     }
     else
     {
+        for (auto& player : granularPlayers)
+            player.reset();
+        granularNoteStarted.fill(false);
+        granularSampleGenerations.fill(0);
         clearCurrentNote();
         envelope = 0.0f;
         envelopeStage = EnvelopeStage::idle;
@@ -1094,6 +1158,7 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
     OscillatorSettings oscillators[4];
     bool sampleEnabled[3] {};
     bool sampleLoop[3] {};
+    bool granularEnabled[3] {};
     float samplePosition[3] {};
     for (int i = 0; i < 4; ++i)
     {
@@ -1114,6 +1179,12 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
             sampleEnabled[i] = parameterValue(*parameters, sampleEnabledIds[i]) >= 0.5f;
             sampleLoop[i] = parameterValue(*parameters, sampleLoopIds[i]) >= 0.5f;
             samplePosition[i] = parameterValue(*parameters, samplePositionIds[i]);
+            granularEnabled[i] = parameterValue(*parameters, granularEnabledIds[i]) >= 0.5f;
+            const char* ids[] { granularSizeIds[i], granularDensityIds[i],
+                                granularPositionIds[i], granularPitchIds[i] };
+            for (std::size_t control = 0; control < granularControls[static_cast<std::size_t>(i)].size(); ++control)
+                granularControls[static_cast<std::size_t>(i)][control].setTargetValue(
+                    parameterValue(*parameters, ids[control]));
         }
     }
 
@@ -1191,6 +1262,8 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
 
         float mixedLeft = 0.0f;
         float mixedRight = 0.0f;
+        float granularNotePitch = 0.0f;
+        bool haveGranularNotePitch = false;
         for (int i = 0; i < 4; ++i)
         {
             auto oscillator = oscillators[i];
@@ -1207,14 +1280,60 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
                 oscillator.pan + lfo * lfoDepth * lfoPan);
             const auto leftGain = std::sqrt(0.5f * (1.0f - pan));
             const auto rightGain = std::sqrt(0.5f * (1.0f + pan));
+            if (i < 3 && granularEnabled[i] != previousGranularEnabled[static_cast<std::size_t>(i)])
+            {
+                auto& granular = granularPlayers[static_cast<std::size_t>(i)];
+                granular.reset();
+                granularNoteStarted[static_cast<std::size_t>(i)] = false;
+                granularSampleGenerations[static_cast<std::size_t>(i)] = 0;
+                samplePlayers[static_cast<std::size_t>(i)].reset();
+                previousGranularEnabled[static_cast<std::size_t>(i)] = granularEnabled[i];
+            }
             if (i < 3 && sampleEnabled[i])
             {
                 if (sampleBlock != nullptr && (*sampleBlock)[static_cast<std::size_t>(i)] != nullptr)
                 {
-                    const auto ratio = frequency * std::pow(2.0f, oscillator.detune / 12.0f) / 261.6255653005986;
-                    const auto scan = juce::jlimit(0.0f, 1.0f, samplePosition[i] + sampleModulation[i]);
-                    const auto value = samplePlayers[static_cast<std::size_t>(i)].render(
-                        *(*sampleBlock)[static_cast<std::size_t>(i)], sampleRate, ratio, sampleLoop[i], scan);
+                    core::sample::StereoSample value {};
+                    const auto slot = static_cast<std::size_t>(i);
+                    if (granularEnabled[i])
+                    {
+                        auto& player = granularPlayers[slot];
+                        const auto generation = sampleBlockGenerations != nullptr
+                            ? (*sampleBlockGenerations)[slot] : 0;
+                        if (granularSampleGenerations[slot] != generation)
+                        {
+                            player.reset();
+                            granularSampleGenerations[slot] = generation;
+                            granularNoteStarted[slot] = false;
+                        }
+                        core::granular::Player::Parameters grainParameters;
+                        grainParameters.grainSizeMs = granularControls[slot][0].getNextValue();
+                        grainParameters.densityHz = granularControls[slot][1].getNextValue();
+                        grainParameters.position = juce::jlimit(
+                            0.0, 1.0, static_cast<double>(granularControls[slot][2].getNextValue()
+                                                       + sampleModulation[i]));
+                        if (!haveGranularNotePitch)
+                        {
+                            granularNotePitch = 12.0f * std::log2(frequency / 261.6255653005986f);
+                            haveGranularNotePitch = true;
+                        }
+                        const auto notePitch = granularNotePitch + oscillator.detune;
+                        grainParameters.pitchSemitones = granularControls[slot][3].getNextValue() + notePitch;
+                        grainParameters.loop = sampleLoop[i];
+                        if (noteGate && !granularNoteStarted[slot])
+                        {
+                            granularNoteStarted[slot] = player.noteOn(
+                                grainParameters, static_cast<std::uint32_t>(getCurrentlyPlayingNote() + 1));
+                        }
+                        value = player.process(*(*sampleBlock)[slot], grainParameters);
+                    }
+                    else
+                    {
+                        const auto ratio = frequency * std::pow(2.0f, oscillator.detune / 12.0f) / 261.6255653005986;
+                        const auto scan = juce::jlimit(0.0f, 1.0f, samplePosition[i] + sampleModulation[i]);
+                        value = samplePlayers[slot].render(
+                            *(*sampleBlock)[slot], sampleRate, ratio, sampleLoop[i], scan);
+                    }
                     mixedLeft += (value.left * oscillator.level) * leftGain;
                     mixedRight += (value.right * oscillator.level) * rightGain;
                 }

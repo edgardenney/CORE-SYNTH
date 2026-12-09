@@ -5,14 +5,13 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 
 namespace core::granular
 {
-// One Player belongs to one voice/oscillator pair. It owns a reference to
-// immutable sample data; construct and destroy it away from the audio thread.
-// Processing state is single-thread-owned: serialize noteOn/noteOff/reset,
-// process, and getStats calls on the owning audio thread.
+// One Player belongs to one voice/oscillator pair. Processing state is
+// single-thread-owned: serialize prepare/noteOn/noteOff/reset/process/getStats
+// calls on the owning audio thread. It never retains a sample pointer; callers
+// must pin the immutable sample for each process call and through that call.
 class Player final
 {
 public:
@@ -28,8 +27,7 @@ public:
     enum class Error
     {
         none,
-        missingSample,
-        invalidSample,
+        notPrepared,
         unsupportedOutputSampleRate
     };
 
@@ -69,8 +67,7 @@ public:
         std::uint64_t droppedGrainLaunches = 0;
     };
 
-    explicit Player(std::shared_ptr<const core::sample::SampleData> sample,
-                    double outputSampleRate) noexcept;
+    Player() noexcept;
     Player(const Player&) = delete;
     Player& operator=(const Player&) = delete;
     Player(Player&&) = delete;
@@ -78,6 +75,7 @@ public:
 
     bool isReady() const noexcept { return error == Error::none; }
     Error getError() const noexcept { return error; }
+    bool prepare(double outputSampleRate) noexcept;
     ParameterStatus getParameterStatus() const noexcept { return parameterStatus; }
     Parameters getParameters() const noexcept { return currentParameters; }
 
@@ -87,21 +85,22 @@ public:
     bool setParameters(const Parameters& parameters) noexcept;
 
     // Starts a repeatable note: clears all grains and counters, seeds the
-    // private PRNG, then launches one grain immediately. Returns false if the
-    // sample or output rate failed validation. Mono input is duplicated to
-    // stereo; stereo input channels remain independent.
+    // private PRNG, and schedules one immediate grain on the next process call.
+    // Returns false if preparation or parameter validation failed.
     bool noteOn(const Parameters& parameters, std::uint32_t seed = 0x6D2B79F5u) noexcept;
 
     // Stops scheduling. Already-running grains finish their Hann windows.
-    void noteOff() noexcept { noteIsActive = false; }
+    void noteOff() noexcept { noteIsActive = false; initialLaunchPending = false; }
 
     // Clears all grains and scheduling state. This does not release the sample.
     void reset(std::uint32_t seed = 0x6D2B79F5u) noexcept;
 
-    // Render one stereo frame. No allocation, locking, or sample ownership
-    // changes occur here. A rejected non-finite input leaves the last accepted
-    // parameter set active and exposes invalidNonFinite through status.
-    core::sample::StereoSample process(const Parameters& parameters) noexcept;
+    // Render one stereo frame from a caller-pinned immutable sample. Mono input
+    // is duplicated; stereo channels remain independent. No allocation,
+    // locking, or asset ownership changes occur here. A rejected non-finite
+    // input leaves the last accepted parameters active and reports status.
+    core::sample::StereoSample process(const core::sample::SampleData& sample,
+                                       const Parameters& parameters) noexcept;
 
     Stats getStats() const noexcept { return { activeGrainCount, droppedLaunches }; }
 
@@ -109,6 +108,9 @@ private:
     struct Grain
     {
         double sourcePosition = 0.0;
+        double wrapOffset = 0.0;
+        double windowScale = 0.0;
+        std::size_t wrapLength = 0;
         std::uint32_t age = 0;
         std::uint32_t length = 0;
         bool loop = false;
@@ -119,16 +121,16 @@ private:
     static std::uint32_t nextRandom(std::uint32_t& state) noexcept;
     static double wrapPosition(double position, double length) noexcept;
 
-    bool launchGrain(const Parameters& parameters) noexcept;
-    float readSample(int channel, double position, bool loop) const noexcept;
-    float readWindow(std::uint32_t age, std::uint32_t length) const noexcept;
+    bool launchGrain(const core::sample::SampleData& sample,
+                     const Parameters& parameters) noexcept;
+    core::sample::StereoSample readSample(const float* left, const float* right,
+                                          std::size_t frames, Grain& grain) const noexcept;
+    float readWindow(std::uint32_t age, double scale) const noexcept;
 
-    // The shared pointer pins the immutable data for this Player's lifetime.
-    // Do not destroy or replace the Player on the audio thread.
-    std::shared_ptr<const core::sample::SampleData> sample;
     double outputRate = 0.0;
-    Error error = Error::missingSample;
+    Error error = Error::notPrepared;
     Parameters currentParameters {};
+    Parameters initialLaunchParameters {};
     ParameterStatus parameterStatus = ParameterStatus::valid;
     std::array<Grain, maxGrains> grains {};
     std::array<float, windowTableSize> hannWindow {};
@@ -136,6 +138,8 @@ private:
     std::uint64_t droppedLaunches = 0;
     std::uint32_t randomState = 0x6D2B79F5u;
     double densityPhase = 0.0;
+    double pitchRatio = 1.0;
     bool noteIsActive = false;
+    bool initialLaunchPending = false;
 };
 }

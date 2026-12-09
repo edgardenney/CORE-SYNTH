@@ -4,6 +4,8 @@
 #include "PluginProcessor.h"
 #include "Engines/Wavetable/WavetableCore.h"
 #include "Engines/Sample/SampleCore.h"
+#include <array>
+#include <functional>
 
 class CORESynthAudioProcessorEditor : public juce::AudioProcessorEditor, private juce::Timer
 {
@@ -60,7 +62,8 @@ private:
                     juce::Slider& pulseWidthControl, juce::Button* wavetableControl,
                     juce::Slider* positionControl, const core::wavetable::Bank& wavetableBank,
                     CORESynthAudioProcessor& processor, int oscillatorIndex,
-                    juce::Button* sampleControl, juce::Slider* samplePositionControl);
+                    juce::Button* sampleControl, juce::Slider* samplePositionControl,
+                    juce::Button* granularControl, juce::Slider* grainPositionControl);
         ~WaveDisplay() override;
         void paint(juce::Graphics&) override;
         bool isInterestedInFileDrag(const juce::StringArray&) override;
@@ -84,6 +87,8 @@ private:
         int oscillatorIndex;
         juce::Button* sample;
         juce::Slider* samplePosition;
+        juce::Button* granular;
+        juce::Slider* grainPosition;
         std::unique_ptr<juce::FileChooser> fileChooser;
         std::shared_ptr<const core::sample::SampleData> previewSample;
         std::vector<std::pair<float, float>> previewPeaks;
@@ -101,6 +106,7 @@ private:
     juce::OwnedArray<juce::TextButton> wavetableButtons;
     juce::OwnedArray<juce::TextButton> sampleButtons;
     juce::OwnedArray<juce::TextButton> sampleLoopButtons;
+    juce::OwnedArray<juce::TextButton> granularButtons;
     juce::OwnedArray<WaveDisplay> waveDisplays;
     juce::OwnedArray<juce::TextButton> tabs;
     juce::OwnedArray<juce::TextButton> rackButtons;
@@ -111,6 +117,7 @@ private:
     juce::OwnedArray<juce::AudioProcessorValueTreeState::ButtonAttachment> sampleAttachments;
     juce::OwnedArray<juce::AudioProcessorValueTreeState::ButtonAttachment> rackButtonAttachments;
     std::vector<std::unique_ptr<juce::ParameterAttachment>> rackTypeAttachments;
+    std::array<std::function<void()>, 3> oscillatorModeUpdates;
     juce::ComboBox presetChoice;
     juce::ComboBox presetFamilyFilter;
     juce::ComboBox presetGenreFilter;
