@@ -3,12 +3,12 @@
 This is the shared source of truth for the 16-role development team. A status
 means only work actually performed; planned and unverified work is not marked
 complete. Agent 01 is the Chief Architect in the parent session. Agents 02-16
-are independent research assignments; implementation is gated on architecture
-approval.
+completed independent research assignments; architecture is approved and
+implementation proceeds in tested milestones.
 
 | ID | Role | Current status | Deliverable |
 |---|---|---|---|
-| 01 | Chief Architect | Research integrated; architecture proposal awaiting user approval | Architecture decisions, integration and approval gate |
+| 01 | Chief Architect | Research integrated; architecture approved; coordinating analog and modulation milestones | Architecture decisions, integration and approval gate |
 | 02 | Market & Technology Research | Report submitted; sources and verification limits recorded | 2026 market/feature research |
 | 03 | Industrial Design | Report submitted; original visual direction proposed | Original visual identity and design constraints |
 | 04 | UI/UX Design | Report submitted; current layout limitations recorded | Navigation, responsive UX and accessibility |
@@ -28,7 +28,8 @@ approval.
 ## Shared working rules
 
 - Research assignments produce cited recommendations, not implementation claims.
-- No engine implementation begins before the user approves the architecture.
+- New engine implementation follows the approved architecture and is delivered
+  in small, tested milestones.
 - Agents must not overwrite one another's files; integration is reviewed by
   Agent 01.
 - Every implementation change must preserve a buildable project and add focused
@@ -46,5 +47,6 @@ approval.
   `IMPLEMENTATION_REPORT.md`.
 - Research and proposal documents are consolidated under `Documentation/`;
   external-source limitations are stated in `AgentReports/RESEARCH.md`.
-- No new synthesis-engine implementation has started. Awaiting user approval of
-  the decisions in `AgentReports/TECHNICAL_SPEC.md`.
+- The user approved the proposal in `AgentReports/TECHNICAL_SPEC.md`.
+- Analog pulse width and eight assignable modulation routes pass Linux DSP/GUI
+  tests; the latest changes still need Windows CI.

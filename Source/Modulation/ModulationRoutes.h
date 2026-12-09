@@ -1,0 +1,71 @@
+#pragma once
+
+#include <array>
+#include <juce_audio_processors/juce_audio_processors.h>
+
+namespace coresynth::modulation
+{
+inline constexpr int routeCount = 8;
+inline constexpr std::array<const char*, routeCount> sourceParameterIds {
+    "mod_route1_source", "mod_route2_source", "mod_route3_source", "mod_route4_source",
+    "mod_route5_source", "mod_route6_source", "mod_route7_source", "mod_route8_source"
+};
+inline constexpr std::array<const char*, routeCount> destinationParameterIdsByRoute {
+    "mod_route1_destination", "mod_route2_destination", "mod_route3_destination", "mod_route4_destination",
+    "mod_route5_destination", "mod_route6_destination", "mod_route7_destination", "mod_route8_destination"
+};
+inline constexpr std::array<const char*, routeCount> depthParameterIds {
+    "mod_route1_depth", "mod_route2_depth", "mod_route3_depth", "mod_route4_depth",
+    "mod_route5_depth", "mod_route6_depth", "mod_route7_depth", "mod_route8_depth"
+};
+
+enum class Source
+{
+    none,
+    lfo,
+    envelope,
+    velocity
+};
+
+enum class Destination
+{
+    none,
+    osc1Level, osc1Detune, osc1Pan, osc1PulseWidth,
+    osc2Level, osc2Detune, osc2Pan, osc2PulseWidth,
+    osc3Level, osc3Detune, osc3Pan, osc3PulseWidth,
+    osc4Level, osc4Detune, osc4Pan, osc4PulseWidth,
+    cutoff1, resonance1, cutoff2, resonance2,
+    master, drive, driveMix, delayTime, delayFeedback, delayMix,
+    reverbRoom, reverbDamping, reverbMix,
+    count
+};
+
+inline constexpr std::array<const char*, static_cast<int>(Destination::count)> destinationParameterIds {
+    "", "osc1_level", "osc1_detune", "osc1_pan", "osc1_pulse_width",
+    "osc2_level", "osc2_detune", "osc2_pan", "osc2_pulse_width",
+    "osc3_level", "osc3_detune", "osc3_pan", "osc3_pulse_width",
+    "osc4_level", "osc4_detune", "osc4_pan", "osc4_pulse_width",
+    "cutoff1", "resonance1", "cutoff2", "resonance2",
+    "master", "fx_drive", "fx_drive_mix", "fx_delay_time", "fx_delay_feedback", "fx_delay_mix",
+    "fx_reverb_room", "fx_reverb_damping", "fx_reverb_mix"
+};
+
+inline juce::StringArray sourceNames()
+{
+    return { "Off", "LFO", "Envelope", "Velocity" };
+}
+
+inline juce::StringArray destinationNames()
+{
+    return {
+        "None",
+        "OSC 1 Level", "OSC 1 Tune", "OSC 1 Pan", "OSC 1 Pulse Width",
+        "OSC 2 Level", "OSC 2 Tune", "OSC 2 Pan", "OSC 2 Pulse Width",
+        "OSC 3 Level", "OSC 3 Tune", "OSC 3 Pan", "OSC 3 Pulse Width",
+        "OSC 4 Level", "OSC 4 Tune", "OSC 4 Pan", "OSC 4 Pulse Width",
+        "Filter 1 Cutoff", "Filter 1 Resonance", "Filter 2 Cutoff", "Filter 2 Resonance",
+        "Master", "Drive", "Drive Mix", "Delay Time", "Delay Feedback", "Delay Mix",
+        "Reverb Room", "Reverb Damping", "Reverb Mix"
+    };
+}
+}

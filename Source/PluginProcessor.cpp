@@ -69,6 +69,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout CORESynthAudioProcessor::cre
     parameters.push_back(std::make_unique<juce::AudioParameterFloat>("mx_vel_cutoff", "Velocity -> Cutoff", -1.0f, 1.0f, 0.15f));
     parameters.push_back(std::make_unique<juce::AudioParameterFloat>("mx_vel_level", "Velocity -> Level", -1.0f, 1.0f, 0.5f));
 
+    for (int i = 1; i <= coresynth::modulation::routeCount; ++i)
+    {
+        const auto prefix = "mod_route" + juce::String(i);
+        parameters.push_back(std::make_unique<juce::AudioParameterChoice>(
+            prefix + "_source", "Mod Route " + juce::String(i) + " Source",
+            coresynth::modulation::sourceNames(), 0));
+        parameters.push_back(std::make_unique<juce::AudioParameterChoice>(
+            prefix + "_destination", "Mod Route " + juce::String(i) + " Destination",
+            coresynth::modulation::destinationNames(), 0));
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+            prefix + "_depth", "Mod Route " + juce::String(i) + " Depth", -1.0f, 1.0f, 0.0f));
+    }
+
     parameters.push_back(std::make_unique<juce::AudioParameterFloat>("fx_drive", "Drive", 0.0f, 1.0f, 0.0f));
     parameters.push_back(std::make_unique<juce::AudioParameterFloat>("fx_drive_mix", "Drive Mix", 0.0f, 1.0f, 0.0f));
     parameters.push_back(std::make_unique<juce::AudioParameterFloat>("fx_delay_time", "Delay Time", 20.0f, 1200.0f, 360.0f));
@@ -98,6 +111,7 @@ CORESynthAudioProcessor::CORESynthAudioProcessor()
 void CORESynthAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     currentSampleRate = sampleRate;
+    globalLfoPhase = 0.0f;
     synthesiser.setCurrentPlaybackSampleRate(sampleRate);
     masterGain.reset(sampleRate, 0.02);
     masterGain.setCurrentAndTargetValue(parameterValue(apvts, "master"));
@@ -128,26 +142,117 @@ void CORESynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     buffer.clear();
     synthesiser.renderNextBlock(buffer, midi, 0, buffer.getNumSamples());
 
-    const auto drive = parameterValue(apvts, "fx_drive");
-    const auto driveMix = parameterValue(apvts, "fx_drive_mix");
-    const auto delayTime = parameterValue(apvts, "fx_delay_time");
-    const auto delayFeedback = parameterValue(apvts, "fx_delay_feedback");
-    const auto delayMix = parameterValue(apvts, "fx_delay_mix");
-    const auto reverbMix = parameterValue(apvts, "fx_reverb_mix");
+    float globalEnvelope = 0.0f;
+    float globalVelocity = 0.0f;
+    for (int i = 0; i < synthesiser.getNumVoices(); ++i)
+        if (auto* voice = dynamic_cast<SynthVoice*>(synthesiser.getVoice(i)))
+        {
+            if (voice->getEnvelopeForModulation() > globalEnvelope)
+            {
+                globalEnvelope = voice->getEnvelopeForModulation();
+                globalVelocity = voice->getVelocityForModulation();
+            }
+        }
+
+    struct Route
+    {
+        int source, destination;
+        float depth;
+    };
+    Route routes[coresynth::modulation::routeCount];
+    for (std::size_t i = 0; i < coresynth::modulation::sourceParameterIds.size(); ++i)
+    {
+        routes[i] = {
+            static_cast<int>(parameterValue(apvts, coresynth::modulation::sourceParameterIds[i])),
+            static_cast<int>(parameterValue(apvts, coresynth::modulation::destinationParameterIdsByRoute[i])),
+            parameterValue(apvts, coresynth::modulation::depthParameterIds[i])
+        };
+    }
+
+    const auto modulationValues = [&routes, globalEnvelope, globalVelocity](float lfo)
+    {
+        std::array<float, static_cast<int>(coresynth::modulation::Destination::count)> result {};
+        for (const auto& route : routes)
+        {
+            if (route.source == static_cast<int>(coresynth::modulation::Source::none)
+                || route.destination <= static_cast<int>(coresynth::modulation::Destination::none)
+                || route.destination >= static_cast<int>(coresynth::modulation::Destination::count))
+                continue;
+
+            float source = 0.0f;
+            switch (static_cast<coresynth::modulation::Source>(route.source))
+            {
+                case coresynth::modulation::Source::lfo: source = lfo; break;
+                case coresynth::modulation::Source::envelope: source = globalEnvelope; break;
+                case coresynth::modulation::Source::velocity: source = globalVelocity; break;
+                case coresynth::modulation::Source::none: break;
+            }
+            result[static_cast<std::size_t>(route.destination)] += source * route.depth;
+        }
+        for (auto& value : result)
+            value = juce::jlimit(-1.0f, 1.0f, value);
+        return result;
+    };
+
+    const auto lfoRate = parameterValue(apvts, "lfo_rate");
+    const auto baseMaster = parameterValue(apvts, "master");
+    const auto baseDrive = parameterValue(apvts, "fx_drive");
+    const auto baseDriveMix = parameterValue(apvts, "fx_drive_mix");
+    const auto baseDelayTime = parameterValue(apvts, "fx_delay_time");
+    const auto baseDelayFeedback = parameterValue(apvts, "fx_delay_feedback");
+    const auto baseDelayMix = parameterValue(apvts, "fx_delay_mix");
+    const auto baseReverbRoom = parameterValue(apvts, "fx_reverb_room");
+    const auto baseReverbDamping = parameterValue(apvts, "fx_reverb_damping");
+    const auto baseReverbMix = parameterValue(apvts, "fx_reverb_mix");
+    const auto initialLfo = std::sin(juce::MathConstants<float>::twoPi * globalLfoPhase);
+    const auto initialModulation = modulationValues(initialLfo);
+    const auto destination = [](coresynth::modulation::Destination id)
+    {
+        return static_cast<std::size_t>(id);
+    };
+    const auto modulated = [&initialModulation, &destination](coresynth::modulation::Destination id,
+                                                               float base, float depth = 1.0f)
+    {
+        return base + initialModulation[destination(id)] * depth;
+    };
+
     juce::dsp::Reverb::Parameters reverbParameters;
-    reverbParameters.roomSize = parameterValue(apvts, "fx_reverb_room");
-    reverbParameters.damping = parameterValue(apvts, "fx_reverb_damping");
-    reverbParameters.wetLevel = reverbMix;
+    reverbParameters.roomSize = juce::jlimit(0.1f, 1.0f,
+        modulated(coresynth::modulation::Destination::reverbRoom,
+                  baseReverbRoom, 0.45f));
+    reverbParameters.damping = juce::jlimit(0.0f, 1.0f,
+        modulated(coresynth::modulation::Destination::reverbDamping,
+                  baseReverbDamping));
+    reverbParameters.wetLevel = juce::jlimit(0.0f, 1.0f,
+        modulated(coresynth::modulation::Destination::reverbMix,
+                  baseReverbMix));
     reverbParameters.dryLevel = 1.0f;
     reverb.setParameters(reverbParameters);
 
-    const auto delayLength = juce::jlimit<std::size_t>(
-        1, delayBuffer[0].size() - 1,
-        static_cast<std::size_t>(std::round(delayTime * currentSampleRate / 1000.0)));
     auto* left = buffer.getWritePointer(0);
     auto* right = buffer.getWritePointer(1);
     for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
     {
+        const auto lfo = std::sin(juce::MathConstants<float>::twoPi * globalLfoPhase);
+        const auto modulation = modulationValues(lfo);
+        const auto valueFor = [&modulation, &destination](coresynth::modulation::Destination id,
+                                                           float base, float depth = 1.0f)
+        {
+            return base + modulation[destination(id)] * depth;
+        };
+        const auto drive = juce::jlimit(0.0f, 1.0f,
+            valueFor(coresynth::modulation::Destination::drive, baseDrive));
+        const auto driveMix = juce::jlimit(0.0f, 1.0f,
+            valueFor(coresynth::modulation::Destination::driveMix, baseDriveMix));
+        const auto delayTime = juce::jlimit(20.0f, 1200.0f,
+            valueFor(coresynth::modulation::Destination::delayTime, baseDelayTime, 590.0f));
+        const auto delayFeedback = juce::jlimit(0.0f, 0.9f,
+            valueFor(coresynth::modulation::Destination::delayFeedback, baseDelayFeedback, 0.9f));
+        const auto delayMix = juce::jlimit(0.0f, 1.0f,
+            valueFor(coresynth::modulation::Destination::delayMix, baseDelayMix));
+        const auto delayLength = juce::jlimit<std::size_t>(
+            1, delayBuffer[0].size() - 1,
+            static_cast<std::size_t>(std::round(delayTime * currentSampleRate / 1000.0)));
         float* channels[] { left, right };
         for (int channel = 0; channel < 2; ++channel)
         {
@@ -166,16 +271,20 @@ void CORESynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
             channels[channel][sample] = value;
         }
         delayWriteIndex = (delayWriteIndex + 1) % delayBuffer[0].size();
+        globalLfoPhase += lfoRate / static_cast<float>(currentSampleRate);
+        if (globalLfoPhase >= 1.0f)
+            globalLfoPhase -= 1.0f;
     }
 
-    if (reverbMix > 0.0f)
+    if (reverbParameters.wetLevel > 0.0f)
     {
         juce::dsp::AudioBlock<float> block(buffer);
         juce::dsp::ProcessContextReplacing<float> context(block);
         reverb.process(context);
     }
 
-    masterGain.setTargetValue(parameterValue(apvts, "master"));
+    masterGain.setTargetValue(juce::jlimit(0.0f, 1.0f,
+        modulated(coresynth::modulation::Destination::master, baseMaster)));
     for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
     {
         const float gain = masterGain.getNextValue();
@@ -304,7 +413,7 @@ void CORESynthAudioProcessor::setStateInformation(const void* data, int size)
 
 float SynthVoice::oscValue(int index, float baseFrequency, const OscillatorSettings& settings)
 {
-    const float frequency = baseFrequency * settings.detune;
+    const float frequency = baseFrequency * std::pow(2.0f, settings.detune / 12.0f);
     const float phaseIncrement = juce::jlimit(0.0f, 0.5f, frequency / static_cast<float>(sampleRate));
     oscPhase[index] += phaseIncrement;
     if (oscPhase[index] >= 1.0f)
@@ -417,12 +526,14 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
     const float baseCutoff1 = parameterValue(*parameters, "cutoff1");
     const float cutoff2 = juce::jlimit(1.0f, static_cast<float>(sampleRate * 0.49),
                                        parameterValue(*parameters, "cutoff2"));
+    const float baseResonance1 = parameterValue(*parameters, "resonance1");
+    const float baseResonance2 = parameterValue(*parameters, "resonance2");
     const int type1 = static_cast<int>(parameterValue(*parameters, "filter1_type"));
     const int type2 = static_cast<int>(parameterValue(*parameters, "filter2_type"));
     filter1.setType(filterType(type1));
     filter2.setType(filterType(type2));
-    filter1.setResonance(parameterValue(*parameters, "resonance1"));
-    filter2.setResonance(parameterValue(*parameters, "resonance2"));
+    filter1.setResonance(baseResonance1);
+    filter2.setResonance(baseResonance2);
     filter2.setCutoffFrequency(cutoff2);
     static constexpr const char* levelIds[] { "osc1_level", "osc2_level", "osc3_level", "osc4_level" };
     static constexpr const char* detuneIds[] { "osc1_detune", "osc2_detune", "osc3_detune", "osc4_detune" };
@@ -432,12 +543,21 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
     static constexpr const char* pulseWidthIds[] {
         "osc1_pulse_width", "osc2_pulse_width", "osc3_pulse_width", "osc4_pulse_width"
     };
+    ModulationRoute routes[coresynth::modulation::routeCount];
+    for (std::size_t i = 0; i < coresynth::modulation::sourceParameterIds.size(); ++i)
+    {
+        routes[i] = {
+            static_cast<int>(parameterValue(*parameters, coresynth::modulation::sourceParameterIds[i])),
+            static_cast<int>(parameterValue(*parameters, coresynth::modulation::destinationParameterIdsByRoute[i])),
+            parameterValue(*parameters, coresynth::modulation::depthParameterIds[i])
+        };
+    }
     OscillatorSettings oscillators[4];
     for (int i = 0; i < 4; ++i)
     {
         oscillators[i] = {
             parameterValue(*parameters, levelIds[i]),
-            std::pow(2.0f, parameterValue(*parameters, detuneIds[i]) / 12.0f),
+            parameterValue(*parameters, detuneIds[i]),
             parameterValue(*parameters, panIds[i]),
             parameterValue(*parameters, pulseWidthIds[i]),
             static_cast<int>(parameterValue(*parameters, typeIds[i])),
@@ -488,6 +608,25 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
             lfoPhase -= 1.0f;
         const float lfo = std::sin(juce::MathConstants<float>::twoPi * lfoPhase);
 
+        float routeModulation[static_cast<int>(coresynth::modulation::Destination::count)] {};
+        for (const auto& route : routes)
+        {
+            if (route.source == static_cast<int>(coresynth::modulation::Source::none)
+                || route.destination <= static_cast<int>(coresynth::modulation::Destination::none)
+                || route.destination >= static_cast<int>(coresynth::modulation::Destination::count))
+                continue;
+
+            float source = 0.0f;
+            switch (static_cast<coresynth::modulation::Source>(route.source))
+            {
+                case coresynth::modulation::Source::lfo: source = lfo; break;
+                case coresynth::modulation::Source::envelope: source = envelope; break;
+                case coresynth::modulation::Source::velocity: source = noteVelocity; break;
+                case coresynth::modulation::Source::none: break;
+            }
+            routeModulation[route.destination] += source * route.depth;
+        }
+
         const float pitchMod = pitchWheelSemitones + lfo * lfoDepth * lfoPitch
                              + envelope * envPitch;
         const auto glide = parameterValue(*parameters, "glide");
@@ -502,9 +641,17 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
         float mixedRight = 0.0f;
         for (int i = 0; i < 4; ++i)
         {
-            const auto value = oscValue(i, frequency, oscillators[i]) * oscillators[i].level;
+            auto oscillator = oscillators[i];
+            const auto firstDestination = 1 + i * 4;
+            oscillator.level = juce::jlimit(0.0f, 1.0f,
+                oscillator.level + routeModulation[firstDestination]);
+            oscillator.detune += routeModulation[firstDestination + 1] * 24.0f;
+            oscillator.pan += routeModulation[firstDestination + 2];
+            oscillator.pulseWidth = juce::jlimit(0.05f, 0.95f,
+                oscillator.pulseWidth + routeModulation[firstDestination + 3] * 0.45f);
+            const auto value = oscValue(i, frequency, oscillator) * oscillator.level;
             const auto pan = juce::jlimit(-1.0f, 1.0f,
-                oscillators[i].pan + lfo * lfoDepth * lfoPan);
+                oscillator.pan + lfo * lfoDepth * lfoPan);
             mixedLeft += value * std::sqrt(0.5f * (1.0f - pan));
             mixedRight += value * std::sqrt(0.5f * (1.0f + pan));
         }
@@ -517,7 +664,18 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
         const float cutoff1 = juce::jlimit(1.0f, static_cast<float>(sampleRate * 0.49),
             baseCutoff1 * std::pow(2.0f, cutoffMod * 4.0f));
 
-        filter1.setCutoffFrequency(cutoff1);
+        const auto routeCutoff1 = routeModulation[static_cast<int>(coresynth::modulation::Destination::cutoff1)];
+        const auto routeResonance1 = routeModulation[static_cast<int>(coresynth::modulation::Destination::resonance1)];
+        const auto routeCutoff2 = routeModulation[static_cast<int>(coresynth::modulation::Destination::cutoff2)];
+        const auto routeResonance2 = routeModulation[static_cast<int>(coresynth::modulation::Destination::resonance2)];
+        filter1.setCutoffFrequency(juce::jlimit(1.0f, static_cast<float>(sampleRate * 0.49),
+            cutoff1 * std::pow(2.0f, routeCutoff1 * 4.0f)));
+        filter1.setResonance(juce::jlimit(0.1f, 18.0f,
+            baseResonance1 + routeResonance1 * 17.9f));
+        filter2.setCutoffFrequency(juce::jlimit(1.0f, static_cast<float>(sampleRate * 0.49),
+            cutoff2 * std::pow(2.0f, routeCutoff2 * 4.0f)));
+        filter2.setResonance(juce::jlimit(0.1f, 18.0f,
+            baseResonance2 + routeResonance2 * 17.9f));
         const float filteredLeft1 = filter1.processSample(0, mixedLeft);
         const float filteredRight1 = filter1.processSample(1, mixedRight);
         const float filteredLeft2 = filter2.processSample(0, type1 == 3 ? mixedLeft : filteredLeft1);

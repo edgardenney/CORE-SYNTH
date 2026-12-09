@@ -7,8 +7,14 @@
   the inspected working tree.
 - Linux/Xvfb: editor attachment, layout, tab, preset filtering and waveform
   GUI tests passed in the inspected working tree.
+- Linux DSP tests confirm velocity-to-oscillator-level and velocity-to-drive
+  modulation routes alter rendered audio; GUI tests confirm route source,
+  destination and depth controls update APVTS parameters.
 - Windows: GitHub Actions run `48143932682` built the x64 VST3 and test target
   and passed its configured audio tests.
+- Windows: run `48263163019` built the x64 VST3 and passed configured tests for
+  the pulse-width milestone. The later modulation-matrix change has not yet
+  been through Windows CI.
 - Windows artifact contained
   `CORE_SYNTH.vst3/Contents/x86_64-win/CORE_SYNTH.vst3`, a PE32+ x86-64 binary.
 - pluginval's current documented default/minimum strictness is 5; it was not run

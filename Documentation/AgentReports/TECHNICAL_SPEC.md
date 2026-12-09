@@ -59,9 +59,10 @@ must be a separate feature with measured and host-reported latency.
   `oscN_type`, `oscN_engine`, filter, ADSR, LFO, matrix, global and FX IDs.
 - Never silently assign a new meaning to an old enum index or retype a parameter.
   Add versioned IDs/aliases and a state migration if engine selection expands.
-- Keep host parameter lists static after plugin initialization. If route depth
-  is automatable, use a fixed parameter-slot pool; store route topology in a
-  versioned state subtree.
+- Keep host parameter lists static after plugin initialization. Current
+  modulation uses eight fixed APVTS slots with automatable source, destination
+  and depth. Continuous oscillator/filter/master/FX parameters are available as
+  destinations; discrete selections and envelope times are not yet targets.
 - Factory presets need persistent stable IDs; array position must not be the
   serialized identity. The current algorithmic generator must be frozen or
   converted to static data before it becomes a released library contract.

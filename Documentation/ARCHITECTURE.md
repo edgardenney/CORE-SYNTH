@@ -12,8 +12,10 @@ generation are in `Source/FactoryPresets.cpp` and
 
 The existing code is a prototype, not a modular five-engine architecture. Its
 Texture names are not sample/granular engines, its Harmonic engine is a fixed
-three-partial additive oscillator, and modulation is a fixed set of seven
-routes. See `AgentReports/IMPLEMENTATION_REPORT.md`.
+three-partial additive oscillator. Analog pulse width and an eight-slot
+assignable modulation matrix are now implemented for continuous oscillator,
+filter, master and effects parameters. See
+`AgentReports/IMPLEMENTATION_REPORT.md`.
 
 ## Proposed target
 
@@ -31,7 +33,7 @@ output. All file/sample/table creation happens off the audio thread. New
 parameters and preset/state values are versioned; existing released parameter
 IDs are not repurposed.
 
-## Approval gate
+## Approval and implementation status
 
 The technical and visual proposals are in `AgentReports/TECHNICAL_SPEC.md` and
 `AgentReports/DESIGN_SPEC.md`. Fifteen specialist reports are summarized with
@@ -39,7 +41,8 @@ source limitations in `AgentReports/RESEARCH.md`; current feature status and
 tested/not-tested boundaries are in `IMPLEMENTATION_REPORT.md` and
 `TEST_REPORT.md`.
 
-**No new engine implementation has started.** The next step is user approval
-of the engine lane model, JUCE baseline, parameter/state compatibility policy,
-signal graph and staged order in `TECHNICAL_SPEC.md`. After approval, implement
-only the accepted design in small, testable milestones.
+The user approved the proposal. Linux DSP and GUI tests pass for implemented
+analog pulse-width and modulation features. The latest changes still need
+Windows CI before distributing an updated Windows VST3; Bitwig itself is
+untested. The remaining digital, spectral, wavetable and sample/granular engine
+milestones follow the staged order in `TECHNICAL_SPEC.md`.

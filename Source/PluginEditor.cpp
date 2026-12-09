@@ -1,6 +1,7 @@
 #include "PluginEditor.h"
 #include "FactoryPresets.h"
 #include "Engines/Analog/AnalogOscillator.h"
+#include "Modulation/ModulationRoutes.h"
 
 namespace
 {
@@ -456,17 +457,15 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
     addKnob("fx_reverb_damping", "DAMPING", { 880, 410, 72, 68 }, violet);
     addKnob("fx_reverb_mix", "REVERB MIX", { 980, 410, 72, 68 }, violet);
 
-    const juce::StringArray matrixIds {
-        "mx_lfo_cutoff", "mx_lfo_pitch", "mx_lfo_pan",
-        "mx_env_cutoff", "mx_env_pitch", "mx_vel_cutoff", "mx_vel_level"
-    };
-    const juce::StringArray matrixNames {
-        "LFO > CUTOFF", "LFO > PITCH", "LFO > PAN",
-        "ENV > CUTOFF", "ENV > PITCH", "VEL > CUTOFF", "VEL > LEVEL"
-    };
-    for (int i = 0; i < matrixIds.size(); ++i)
-        addKnob(matrixIds[i], matrixNames[i], { 67 + i * 155, 574, 70, 70 },
-                i < 3 ? amber : (i < 5 ? violet : blue));
+    for (int i = 1; i <= coresynth::modulation::routeCount; ++i)
+    {
+        const auto prefix = "mod_route" + juce::String(i);
+        addChoice(prefix + "_source", "Route " + juce::String(i) + " source",
+                  coresynth::modulation::sourceNames(), {});
+        addChoice(prefix + "_destination", "Route " + juce::String(i) + " destination",
+                  coresynth::modulation::destinationNames(), {});
+        addKnob(prefix + "_depth", "DEPTH", { 0, 0, 68, 55 }, violet);
+    }
 
     resized();
     refreshPresetList();
@@ -516,7 +515,13 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
         case Page::matrix:
             drawPanel(g, { 20.0f, 130.0f, 1120.0f, 180.0f }, "LOW FREQUENCY OSCILLATOR", "CYCLIC MODULATION SOURCE", amber);
             drawPanel(g, { 20.0f, 330.0f, 1120.0f, 350.0f }, "MODULATION MATRIX",
-                      "SOURCE  >  DESTINATION  /  BIPOLAR AMOUNT", mint);
+                      "8 ROUTES  /  OSCILLATOR + FILTER TARGETS", mint);
+            caption(g, "SOURCE", 44, 352, 105);
+            caption(g, "DESTINATION", 156, 352, 265);
+            caption(g, "DEPTH", 434, 352, 68);
+            caption(g, "SOURCE", 590, 352, 105);
+            caption(g, "DESTINATION", 702, 352, 265);
+            caption(g, "DEPTH", 980, 352, 68);
             break;
         case Page::global:
             drawPanel(g, { 20.0f, 130.0f, 1120.0f, 230.0f }, "AMPLITUDE ENVELOPE", "ADSR", violet);
@@ -571,6 +576,15 @@ void CORESynthAudioProcessorEditor::resized()
             if (display->getComponentID() == prefix + "_display")
                 display->setBounds(x + 16, 148, 240, 62);
     }
+    for (int i = 0; i < coresynth::modulation::routeCount; ++i)
+    {
+        const auto prefix = "mod_route" + juce::String(i + 1);
+        const int columnX = i < 4 ? 44 : 590;
+        const int rowY = 370 + (i % 4) * 76;
+        setChoice(prefix + "_source", { columnX, rowY, 105, 28 });
+        setChoice(prefix + "_destination", { columnX + 112, rowY, 265, 28 });
+        setKnob(prefix + "_depth", { columnX + 390, rowY - 5, 68, 55 });
+    }
     for (int i = 0; i < 2; ++i)
     {
         const auto suffix = juce::String(i + 1);
@@ -624,7 +638,7 @@ bool CORESynthAudioProcessorEditor::isVisibleOnPage(const juce::String& id, Page
         case Page::effects:
             return id.startsWith("fx_");
         case Page::matrix:
-            return id.startsWith("mx_") || id.startsWith("lfo_");
+            return id.startsWith("mx_") || id.startsWith("lfo_") || id.startsWith("mod_route");
         case Page::global:
             return id == "attack" || id == "decay" || id == "sustain" || id == "release"
                 || id == "glide" || id == "transpose" || id == "bend_range" || id == "master";

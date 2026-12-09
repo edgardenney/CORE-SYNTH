@@ -217,6 +217,42 @@ void testPulseWidth()
             "Pulse width must support asymmetric square waves");
 }
 
+void testAssignableModulationRoute()
+{
+    CORESynthAudioProcessor dry, modulated;
+    init(dry, 48000.0);
+    init(modulated, 48000.0);
+    set(dry, "sustain", 1.0f);
+    set(modulated, "sustain", 1.0f);
+    set(modulated, "mod_route1_source", 3.0f);
+    set(modulated, "mod_route1_destination", 1.0f);
+    set(modulated, "mod_route1_depth", -1.0f);
+    const auto dryAudio = render(dry, 8000, 69, 1.0f);
+    const auto modulatedAudio = render(modulated, 8000, 69, 1.0f);
+    require(rms(modulatedAudio, 3000, 7000) < rms(dryAudio, 3000, 7000) * 0.01f,
+            "Velocity modulation route must control oscillator level");
+
+    CORESynthAudioProcessor dryFx, modulatedFx;
+    init(dryFx, 48000.0);
+    init(modulatedFx, 48000.0);
+    set(dryFx, "fx_drive_mix", 1.0f);
+    set(modulatedFx, "fx_drive_mix", 1.0f);
+    set(modulatedFx, "mod_route1_source", 3.0f);
+    set(modulatedFx, "mod_route1_destination",
+        static_cast<float>(coresynth::modulation::Destination::drive));
+    set(modulatedFx, "mod_route1_depth", 1.0f);
+    const auto cleanFx = render(dryFx, 8000, 69, 1.0f);
+    const auto drivenFx = render(modulatedFx, 8000, 69, 1.0f);
+    double difference = 0.0;
+    for (int i = 3000; i < 7000; ++i)
+    {
+        const auto delta = cleanFx.getSample(0, i) - drivenFx.getSample(0, i);
+        difference += delta * delta;
+    }
+    require(std::sqrt(difference / 4000.0) > 0.05,
+            "Velocity modulation route must control the global drive effect");
+}
+
 void testSampleRatesAndState()
 {
     for (double rate : { 8000.0, 11025.0, 44100.0, 48000.0, 96000.0 })
@@ -368,8 +404,8 @@ void testEditor()
         "glide", "transpose", "bend_range",
         "fx_drive", "fx_drive_mix", "fx_delay_time", "fx_delay_feedback",
         "fx_delay_mix", "fx_reverb_room", "fx_reverb_damping", "fx_reverb_mix",
-        "mx_lfo_cutoff", "mx_lfo_pitch", "mx_lfo_pan", "mx_env_cutoff",
-        "mx_env_pitch", "mx_vel_cutoff", "mx_vel_level"
+        "mod_route1_depth", "mod_route2_depth", "mod_route3_depth", "mod_route4_depth",
+        "mod_route5_depth", "mod_route6_depth", "mod_route7_depth", "mod_route8_depth"
     };
     juce::StringArray combos { "filter1_type", "filter2_type" };
     for (int i = 1; i <= 4; ++i)
@@ -381,6 +417,12 @@ void testEditor()
         sliders.add(prefix + "_pulse_width");
         combos.add(prefix + "_engine");
         combos.add(prefix + "_type");
+    }
+    for (int i = 1; i <= coresynth::modulation::routeCount; ++i)
+    {
+        const auto prefix = "mod_route" + juce::String(i);
+        combos.add(prefix + "_source");
+        combos.add(prefix + "_destination");
     }
 
     std::vector<std::pair<juce::String, juce::Rectangle<int>>> visibleControls;
@@ -502,6 +544,22 @@ void testEditor()
             "Functional FX and factory browser controls must exist");
     fxTab->onClick();
     require(fxMix->isVisible(), "FX tab must reveal its controls");
+    auto* matrixTab = dynamic_cast<juce::Button*>(findComponent(*editor, "tab_matrix"));
+    require(matrixTab != nullptr, "Modulation page must exist");
+    matrixTab->onClick();
+    auto* routeSource = dynamic_cast<juce::ComboBox*>(findComponent(*editor, "mod_route1_source"));
+    auto* routeDestination = dynamic_cast<juce::ComboBox*>(findComponent(*editor, "mod_route1_destination"));
+    auto* routeDepth = dynamic_cast<juce::Slider*>(findComponent(*editor, "mod_route1_depth"));
+    require(routeSource != nullptr && routeDestination != nullptr && routeDepth != nullptr
+            && routeSource->isVisible() && routeDestination->isVisible() && routeDepth->isVisible(),
+            "Modulation route source, destination and depth controls must be visible");
+    routeSource->setSelectedItemIndex(3, juce::sendNotificationSync);
+    routeDestination->setSelectedItemIndex(1, juce::sendNotificationSync);
+    routeDepth->setValue(-0.5, juce::sendNotificationSync);
+    require(synth.getAPVTS().getRawParameterValue("mod_route1_source")->load() == 3.0f
+            && synth.getAPVTS().getRawParameterValue("mod_route1_destination")->load() == 1.0f
+            && std::abs(synth.getAPVTS().getRawParameterValue("mod_route1_depth")->load() + 0.5f) < 0.001f,
+            "Modulation route UI must update its host parameters");
     presetTab->onClick();
     require(presetFilter->isVisible() && presetSearch->isVisible() && presetList->isVisible(),
             "Preset tab must reveal its browser and filters");
@@ -548,6 +606,7 @@ int main(int argc, char* argv[])
         testPitchWheel();
         testSawAntialiasing();
         testPulseWidth();
+        testAssignableModulationRoute();
         testSampleRatesAndState();
         testMixAndEffects();
         testFactoryPresets();

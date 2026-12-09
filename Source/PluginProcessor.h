@@ -2,6 +2,7 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_dsp/juce_dsp.h>
+#include "Modulation/ModulationRoutes.h"
 #include <vector>
 
 class SynthVoice : public juce::SynthesiserVoice
@@ -18,6 +19,8 @@ public:
     using juce::SynthesiserVoice::renderNextBlock;
     void renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
                          int startSample, int numSamples) override;
+    float getEnvelopeForModulation() const { return envelope; }
+    float getVelocityForModulation() const { return noteVelocity; }
 
     juce::AudioProcessorValueTreeState* parameters = nullptr;
 
@@ -26,6 +29,12 @@ private:
     {
         float level, detune, pan, pulseWidth;
         int type, engine;
+    };
+
+    struct ModulationRoute
+    {
+        int source, destination;
+        float depth;
     };
 
     enum class EnvelopeStage { idle, attack, decay, sustain, release };
@@ -92,6 +101,7 @@ private:
     std::vector<float> delayBuffer[2];
     std::size_t delayWriteIndex = 0;
     double currentSampleRate = 44100.0;
+    float globalLfoPhase = 0.0f;
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameters();
 
