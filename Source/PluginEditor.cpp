@@ -146,6 +146,61 @@ void drawHardwareKnob(juce::Graphics& g, float cx, float cy, float radius, float
     g.setColour(juce::Colours::black.withAlpha(0.6f * alpha));
     g.fillEllipse(bodyRect.translated(0.0f, 3.0f).expanded(1.0f));
 
+    if (style == 5)
+    {
+        g.setGradientFill(juce::ColourGradient(juce::Colour::fromRGB(40, 42, 48).withMultipliedAlpha(alpha),
+                                               cx, cy - body, juce::Colour::fromRGB(6, 6, 8).withMultipliedAlpha(alpha),
+                                               cx, cy + body, false));
+        g.fillEllipse(bodyRect);
+        g.setColour(juce::Colours::black.withAlpha(0.6f * alpha));
+        for (int ridge = 0; ridge < 24; ++ridge)
+        {
+            const auto a = juce::MathConstants<float>::twoPi * static_cast<float>(ridge) / 24.0f;
+            g.drawLine(juce::Line<float>(onCircle(a, body * 0.78f), onCircle(a, body)), 1.2f);
+        }
+        const auto cap = bodyRect.reduced(body * 0.26f);
+        g.setGradientFill(juce::ColourGradient(juce::Colour::fromRGB(120, 176, 236).withMultipliedAlpha(alpha),
+                                               cap.getX(), cap.getY(),
+                                               juce::Colour::fromRGB(34, 88, 168).withMultipliedAlpha(alpha),
+                                               cap.getRight(), cap.getBottom(), false));
+        g.fillEllipse(cap);
+        g.setColour(juce::Colours::white.withAlpha(0.3f * alpha));
+        g.drawEllipse(cap.reduced(1.0f), 0.8f);
+        g.setColour(juce::Colour::fromRGB(236, 240, 246).withMultipliedAlpha(alpha));
+        g.drawLine(juce::Line<float>(onCircle(angle, body * 0.12f), onCircle(angle, body * 0.72f)), 2.2f);
+        return;
+    }
+
+    if (style == 4)
+    {
+        juce::Path knurl;
+        constexpr int teeth = 30;
+        for (int n = 0; n <= teeth * 2; ++n)
+        {
+            const auto a = juce::MathConstants<float>::twoPi * static_cast<float>(n) / (teeth * 2.0f);
+            const auto point = onCircle(a, body * (n % 2 == 0 ? 1.0f : 0.94f));
+            if (n == 0)
+                knurl.startNewSubPath(point);
+            else
+                knurl.lineTo(point);
+        }
+        knurl.closeSubPath();
+        g.setColour(juce::Colour::fromRGB(14, 14, 16).withMultipliedAlpha(alpha));
+        g.fillPath(knurl);
+        g.setColour(juce::Colours::white.withAlpha(0.10f * alpha));
+        g.strokePath(knurl, juce::PathStrokeType(0.6f));
+        const auto top = bodyRect.reduced(body * 0.16f);
+        g.setGradientFill(juce::ColourGradient(juce::Colour::fromRGB(52, 53, 58).withMultipliedAlpha(alpha),
+                                               cx, top.getY(), juce::Colour::fromRGB(20, 20, 23).withMultipliedAlpha(alpha),
+                                               cx, top.getBottom(), false));
+        g.fillEllipse(top);
+        g.setColour(juce::Colours::black.withAlpha(0.7f * alpha));
+        g.drawEllipse(top, 1.0f);
+        g.setColour(juce::Colours::white.withAlpha(0.96f * alpha));
+        g.drawLine(juce::Line<float>(onCircle(angle, body * 0.3f), onCircle(angle, body * 0.8f)), 2.6f);
+        return;
+    }
+
     if (style == 3)
     {
         juce::Path scallop;
@@ -267,6 +322,133 @@ void drawModuleFaceplate(juce::Graphics& g, juce::Rectangle<float> area, int sty
     drawScrew(g, area.getRight() - 11.0f, area.getY() + 17.0f);
     drawScrew(g, area.getX() + 9.0f, area.getBottom() - 9.0f);
     drawScrew(g, area.getRight() - 9.0f, area.getBottom() - 9.0f);
+}
+
+// Function-generator faceplate: blue silkscreen rings and spokes with small orange LEDs.
+void drawFunctionGeneratorFaceplate(juce::Graphics& g, juce::Rectangle<float> area)
+{
+    const auto silk = juce::Colour::fromRGB(86, 140, 220);
+    const auto body = area.withTrimmedTop(40.0f).reduced(10.0f, 6.0f);
+    const auto centre = body.getCentre();
+    juce::Graphics::ScopedSaveState state(g);
+    juce::Path shape;
+    shape.addRoundedRectangle(area.withTrimmedTop(36.0f), 9.0f);
+    g.reduceClipRegion(shape);
+    g.setColour(silk.withAlpha(0.20f));
+    g.drawEllipse(body, 1.0f);
+    const auto inner = body.reduced(body.getWidth() * 0.27f, body.getHeight() * 0.27f);
+    g.drawEllipse(inner, 1.0f);
+    constexpr int spokes = 12;
+    for (int spoke = 0; spoke < spokes; ++spoke)
+    {
+        const auto a = juce::MathConstants<float>::twoPi * (static_cast<float>(spoke) + 0.5f) / spokes;
+        const auto direction = juce::Point<float>(std::sin(a), -std::cos(a));
+        const auto from = centre + juce::Point<float>(direction.x * inner.getWidth() * 0.5f,
+                                                      direction.y * inner.getHeight() * 0.5f);
+        const auto to = centre + juce::Point<float>(direction.x * body.getWidth() * 0.5f,
+                                                    direction.y * body.getHeight() * 0.5f);
+        g.setColour(silk.withAlpha(0.14f));
+        g.drawLine(juce::Line<float>(from, to), 1.0f);
+        const auto ledPoint = centre + juce::Point<float>(direction.x * inner.getWidth() * 0.5f,
+                                                          direction.y * inner.getHeight() * 0.5f);
+        g.setColour(amber.withAlpha(0.22f));
+        g.fillEllipse(juce::Rectangle<float>(8.0f, 8.0f).withCentre(ledPoint));
+        g.setColour(amber.withAlpha(0.75f));
+        g.fillEllipse(juce::Rectangle<float>(4.0f, 4.0f).withCentre(ledPoint));
+    }
+}
+
+juce::Rectangle<float> filterScreenArea(juce::Rectangle<float> panelArea)
+{
+    return { panelArea.getX() + 16.0f, panelArea.getY() + 92.0f, panelArea.getWidth() - 32.0f, 52.0f };
+}
+
+// Black hardware filter module with a pixel pattern, status LED and a live response screen.
+void drawFilterModule(juce::Graphics& g, juce::Rectangle<float> area, int type, float cutoff, float resonance)
+{
+    {
+        juce::Graphics::ScopedSaveState state(g);
+        juce::Path shape;
+        shape.addRoundedRectangle(area.withTrimmedTop(36.0f), 9.0f);
+        g.reduceClipRegion(shape);
+        g.setColour(juce::Colour::fromRGB(9, 10, 12).withAlpha(0.72f));
+        g.fillRect(area.withTrimmedTop(36.0f));
+
+        static constexpr int pixels[][2] { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 2, 1 }, { 2, 2 }, { 0, 2 }, { 3, 2 } };
+        const auto cluster = [&g](float x, float y, bool mirror)
+        {
+            for (const auto& p : pixels)
+            {
+                const auto px = mirror ? -p[0] : p[0];
+                g.fillRect(x + static_cast<float>(px) * 6.0f, y + static_cast<float>(p[1]) * 6.0f, 5.0f, 5.0f);
+            }
+        };
+        g.setColour(blue.withAlpha(0.16f));
+        cluster(area.getCentreX() - 12.0f, area.getY() + 160.0f, false);
+        cluster(area.getCentreX() + 8.0f, area.getY() + 204.0f, true);
+    }
+
+    const bool active = type != 3;
+    const auto ledColour = active ? juce::Colour::fromRGB(70, 230, 110) : juce::Colour::fromRGB(70, 30, 30);
+    const auto led = juce::Rectangle<float>(7.0f, 7.0f).withCentre({ area.getRight() - 32.0f, area.getY() + 17.0f });
+    if (active)
+    {
+        g.setColour(ledColour.withAlpha(0.25f));
+        g.fillEllipse(led.expanded(4.0f));
+    }
+    g.setColour(ledColour);
+    g.fillEllipse(led);
+    g.setColour(juce::Colours::black.withAlpha(0.6f));
+    g.drawEllipse(led, 0.8f);
+    drawScrew(g, area.getRight() - 11.0f, area.getY() + 17.0f);
+    drawScrew(g, area.getX() + 9.0f, area.getBottom() - 9.0f);
+    drawScrew(g, area.getRight() - 9.0f, area.getBottom() - 9.0f);
+
+    const auto screen = filterScreenArea(area);
+    g.setColour(juce::Colour::fromRGB(4, 8, 12));
+    g.fillRoundedRectangle(screen, 4.0f);
+    g.setColour(blue.withAlpha(0.08f));
+    for (int line = 1; line < 8; ++line)
+    {
+        const auto x = screen.getX() + screen.getWidth() * static_cast<float>(line) / 8.0f;
+        g.drawVerticalLine(static_cast<int>(x), screen.getY() + 2.0f, screen.getBottom() - 2.0f);
+    }
+    const auto zeroDb = screen.getY() + screen.getHeight() * 0.4f;
+    g.drawHorizontalLine(static_cast<int>(zeroDb), screen.getX() + 2.0f, screen.getRight() - 2.0f);
+
+    juce::Path curve;
+    const auto q = juce::jmax(0.1f, resonance);
+    for (int step = 0; step <= 120; ++step)
+    {
+        const auto t = static_cast<float>(step) / 120.0f;
+        const auto frequency = 20.0f * std::pow(1000.0f, t);
+        const auto w = frequency / juce::jmax(1.0f, cutoff);
+        const auto denominator = std::sqrt((1.0f - w * w) * (1.0f - w * w) + (w / q) * (w / q));
+        float magnitude = 1.0f;
+        if (type == 0)
+            magnitude = 1.0f / denominator;
+        else if (type == 1)
+            magnitude = (w / q) / denominator;
+        else if (type == 2)
+            magnitude = w * w / denominator;
+        const auto db = juce::jlimit(-36.0f, 24.0f, 20.0f * std::log10(juce::jmax(1.0e-4f, magnitude)));
+        const auto x = screen.getX() + 3.0f + t * (screen.getWidth() - 6.0f);
+        const auto y = juce::jmap(db, 24.0f, -36.0f, screen.getY() + 3.0f, screen.getBottom() - 3.0f);
+        if (step == 0)
+            curve.startNewSubPath(x, y);
+        else
+            curve.lineTo(x, y);
+    }
+    auto fill = curve;
+    fill.lineTo(screen.getRight() - 3.0f, screen.getBottom() - 2.0f);
+    fill.lineTo(screen.getX() + 3.0f, screen.getBottom() - 2.0f);
+    fill.closeSubPath();
+    g.setGradientFill(juce::ColourGradient(blue.withAlpha(active ? 0.28f : 0.08f), screen.getX(), screen.getY(),
+                                           blue.withAlpha(0.0f), screen.getX(), screen.getBottom(), false));
+    g.fillPath(fill);
+    glowStroke(g, curve, active ? blue : muted.withAlpha(0.5f), 1.6f);
+    g.setColour(juce::Colours::white.withAlpha(0.08f));
+    g.drawRoundedRectangle(screen, 4.0f, 1.0f);
 }
 }
 
@@ -1544,7 +1726,9 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
                   { "Low-pass", "Band-pass", "High-pass", "Bypass" },
                   { x, 376, 166, 26 });
         addKnob("cutoff" + n, "CUTOFF " + n, { x + 4, 410, 66, 68 }, blue);
+        knobs.getLast()->getProperties().set("knobStyle", 4);
         addKnob("resonance" + n, "RES " + n, { x + 96, 410, 66, 68 }, blue);
+        knobs.getLast()->getProperties().set("knobStyle", 4);
     }
 
     const juce::StringArray envIds { "attack", "decay", "sustain", "release" };
@@ -1922,10 +2106,21 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
             }
             drawPanel(g, { 866.0f, 112.0f, 274.0f, 124.0f }, "SUB", "WAVEFORM  /  OCTAVE", mint);
             drawPanel(g, { 866.0f, 240.0f, 274.0f, 134.0f }, "SAMPLER", {}, amber);
-            drawPanel(g, { 20.0f, 388.0f, 272.0f, 262.0f }, "FILTER 01", "SERIAL FILTER STAGE", blue);
-            drawPanel(g, { 302.0f, 388.0f, 272.0f, 262.0f }, "FILTER 02", "SERIAL FILTER STAGE", blue);
+            for (int f = 0; f < 2; ++f)
+            {
+                const auto n = juce::String(f + 1);
+                const juce::Rectangle<float> filterArea { 20.0f + static_cast<float>(f) * 282.0f, 388.0f, 272.0f, 262.0f };
+                drawPanel(g, filterArea, "FILTER 0" + n, "SERIAL FILTER STAGE", blue);
+                auto& state = processor.getAPVTS();
+                drawFilterModule(g, filterArea,
+                                 static_cast<int>(state.getRawParameterValue("filter" + n + "_type")->load()),
+                                 state.getRawParameterValue("cutoff" + n)->load(),
+                                 state.getRawParameterValue("resonance" + n)->load());
+            }
             drawPanel(g, { 584.0f, 388.0f, 272.0f, 262.0f }, "AMPLITUDE ENVELOPE", "ADSR  /  PER VOICE", violet);
+            drawFunctionGeneratorFaceplate(g, { 584.0f, 388.0f, 272.0f, 262.0f });
             drawPanel(g, { 866.0f, 388.0f, 274.0f, 262.0f }, "LFO", "RATE  /  DEPTH", amber);
+            drawFunctionGeneratorFaceplate(g, { 866.0f, 388.0f, 274.0f, 262.0f });
             break;
         case Page::mix:
             for (int i = 0; i < 4; ++i)
@@ -2032,9 +2227,13 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
             }
             const std::array<juce::Colour, 2> envelopeColours { blue, violet };
             for (int i = 0; i < coresynth::modulation::modEnvelopeCount; ++i)
-                drawPanel(g, { static_cast<float>(20 + i * 570), 424.0f, 550.0f, 262.0f },
+            {
+                const juce::Rectangle<float> envelopeArea { static_cast<float>(20 + i * 570), 424.0f, 550.0f, 262.0f };
+                drawPanel(g, envelopeArea,
                           "MOD ENVELOPE  /  0" + juce::String(i + 1), "ADSR  /  PER VOICE",
                           envelopeColours[static_cast<std::size_t>(i)]);
+                drawFunctionGeneratorFaceplate(g, envelopeArea);
+            }
             break;
         }
         case Page::matrix:
@@ -2141,8 +2340,8 @@ void CORESynthAudioProcessorEditor::resized()
         const auto suffix = juce::String(i + 1);
         const int x = 20 + i * 282;
         setChoice("filter" + suffix + "_type", { x + 16, 446, 240, 28 });
-        setKnob("cutoff" + suffix, { x + 24, 510, 72, 72 });
-        setKnob("resonance" + suffix, { x + 176, 510, 72, 72 });
+        setKnob("cutoff" + suffix, { x + 22, 540, 80, 80 });
+        setKnob("resonance" + suffix, { x + 178, 550, 64, 64 });
     }
 
     const juce::StringArray envIds { "attack", "decay", "sustain", "release" };
@@ -2353,6 +2552,20 @@ void CORESynthAudioProcessorEditor::timerCallback()
     for (auto& update : oscillatorModeUpdates)
         if (update)
             update();
+    if (currentPage == Page::oscillator)
+    {
+        auto& state = processor.getAPVTS();
+        const std::array<float, 6> filterState {
+            state.getRawParameterValue("filter1_type")->load(), state.getRawParameterValue("cutoff1")->load(),
+            state.getRawParameterValue("resonance1")->load(), state.getRawParameterValue("filter2_type")->load(),
+            state.getRawParameterValue("cutoff2")->load(), state.getRawParameterValue("resonance2")->load()
+        };
+        if (filterState != lastFilterState)
+        {
+            lastFilterState = filterState;
+            repaint(20, 388, 554, 262);
+        }
+    }
 }
 
 void CORESynthAudioProcessorEditor::showPage(Page page)
@@ -2374,6 +2587,13 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
     for (auto* knob : knobs)
         knob->setVisible(knob->getComponentID() == "master"
                          || isVisibleOnPage(knob->getComponentID(), page));
+    for (auto* knob : knobs)
+    {
+        const auto id = knob->getComponentID();
+        if (id == "attack" || id == "decay" || id == "sustain" || id == "release"
+            || id == "lfo_depth" || id.startsWith("menv") || (id.startsWith("lfo") && id.endsWith("_rate")))
+            knob->getProperties().set("knobStyle", 5);
+    }
     for (auto* label : labels)
     {
         const auto id = label->getComponentID().upToFirstOccurrenceOf("_label", false, false);

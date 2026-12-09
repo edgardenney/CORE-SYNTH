@@ -38,7 +38,8 @@ private:
         float phase = 0.0f;
     };
 
-    class SamplerDisplay : public juce::Component, public juce::FileDragAndDropTarget, private juce::Timer
+    class SamplerDisplay : public juce::Component, public juce::SettableTooltipClient,
+                           public juce::FileDragAndDropTarget, private juce::Timer
     {
     public:
         explicit SamplerDisplay(CORESynthAudioProcessor&);
@@ -175,6 +176,7 @@ private:
     juce::Label presetDescription;
     juce::Label rackStatus;
     Page currentPage = Page::oscillator;
+    std::array<float, 6> lastFilterState {};
     int selectedRackEqSlot = -1;
     int currentPreset = -1;
 
