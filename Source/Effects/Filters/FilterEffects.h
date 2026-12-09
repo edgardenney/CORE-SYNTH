@@ -75,6 +75,17 @@ struct Section
 
 enum class Type { lowPass, highPass, bandPass, notch, peak };
 
+inline Coefficients peak(double cosine, double sine, double q, double gainDb) noexcept
+{
+    if (gainDb == 0.0)
+        return {};
+    const double alpha = sine / (2.0 * q);
+    const double a = std::pow(10.0, gainDb / 40.0);
+    const double b0 = 1 + alpha * a, b1 = -2 * cosine, b2 = 1 - alpha * a;
+    const double a0 = 1 + alpha / a, a1 = -2 * cosine, a2 = 1 - alpha / a;
+    return { b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0 };
+}
+
 // RBJ cookbook biquads, with a constant-peak-gain band-pass.
 inline Coefficients design(Type type, double rate, double frequency, double q,
                            double gainDb = 0.0) noexcept
@@ -83,7 +94,10 @@ inline Coefficients design(Type type, double rate, double frequency, double q,
         return {};
     const double omega = 2.0 * pi * frequency / rate;
     const double cosine = std::cos(omega);
-    const double alpha = std::sin(omega) / (2.0 * q);
+    const double sine = std::sin(omega);
+    if (type == Type::peak)
+        return peak(cosine, sine, q, gainDb);
+    const double alpha = sine / (2.0 * q);
     double b0 = 0, b1 = 0, b2 = 0, a0 = 1 + alpha;
     double a1 = -2 * cosine, a2 = 1 - alpha;
     switch (type)
@@ -100,13 +114,7 @@ inline Coefficients design(Type type, double rate, double frequency, double q,
         case Type::notch:
             b0 = 1; b1 = -2 * cosine; b2 = 1;
             break;
-        case Type::peak:
-        {
-            const double a = std::pow(10.0, gainDb / 40.0);
-            b0 = 1 + alpha * a; b1 = -2 * cosine; b2 = 1 - alpha * a;
-            a0 = 1 + alpha / a; a2 = 1 - alpha / a;
-            break;
-        }
+        case Type::peak: break;
     }
     return { b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0 };
 }
@@ -212,10 +220,9 @@ public:
                 return false;
         rate = sampleRate;
         prepared = true;
+        trigValid.fill(false);
         for (std::size_t i = 0; i < N; ++i)
-            sections[i].coefficients = detail::design(detail::Type::peak, rate,
-                                                       bands[i].frequencyHz, bands[i].q,
-                                                       bands[i].gainDb);
+            updateCoefficients(i);
         reset();
         return true;
     }
@@ -228,9 +235,10 @@ public:
         if (value.frequencyHz == bands[index].frequencyHz && value.q == bands[index].q
             && value.gainDb == bands[index].gainDb)
             return true;
+        if (value.frequencyHz != bands[index].frequencyHz)
+            trigValid[index] = false;
         bands[index] = value;
-        sections[index].coefficients = detail::design(detail::Type::peak, rate,
-                                                       value.frequencyHz, value.q, value.gainDb);
+        updateCoefficients(index);
         return true;
     }
 
@@ -246,8 +254,28 @@ public:
     }
 
 private:
+    void updateCoefficients(std::size_t index) noexcept
+    {
+        const auto& band = bands[index];
+        if (band.gainDb == 0.0)
+        {
+            sections[index].coefficients = {};
+            return;
+        }
+        if (!trigValid[index])
+        {
+            const double omega = 2.0 * detail::pi * band.frequencyHz / rate;
+            cosines[index] = std::cos(omega);
+            sines[index] = std::sin(omega);
+            trigValid[index] = true;
+        }
+        sections[index].coefficients = detail::peak(cosines[index], sines[index], band.q, band.gainDb);
+    }
+
     std::array<EQBand, N> bands;
     std::array<detail::Section, N> sections {};
+    std::array<double, N> cosines {}, sines {};
+    std::array<bool, N> trigValid {};
     double rate = 0;
     bool prepared = false;
 };

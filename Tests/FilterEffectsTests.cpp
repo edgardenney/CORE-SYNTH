@@ -293,6 +293,30 @@ void testParameterAutomation()
     require(graphic.process(&left, &right, 1) && left != 0 && right == 0,
             "graphic change erased band history");
 }
+void testEQCoefficientCache()
+{
+    f::ParametricEQ eq;
+    for (double rate : {48000.0, 96000.0})
+    {
+        require(eq.prepare(rate), "EQ cache prepare");
+        f::detail::Section reference;
+        for (int i = 0; i < 4000; ++i)
+        {
+            const f::EQBand band {i % 7 == 0 ? 2400.0 : 1000.0,
+                                  0.5 + (i % 10) * 0.2,
+                                  i % 13 == 0 ? 0.0 : (i % 2 == 0 ? -8.0 : 9.0)};
+            require(eq.setBand(0, band), "EQ cache automation");
+            reference.coefficients = f::detail::design(f::detail::Type::peak, rate,
+                                                        band.frequencyHz, band.q, band.gainDb);
+            float left = static_cast<float>(std::sin(i * 0.07) * 0.1);
+            float right = left * -0.5f;
+            const auto expectedLeft = static_cast<float>(reference.process(left, 0));
+            const auto expectedRight = static_cast<float>(reference.process(right, 1));
+            require(eq.process(&left, &right, 1) && near(left, expectedLeft, 1e-7)
+                    && near(right, expectedRight, 1e-7), "EQ cached coefficients differ from direct design");
+        }
+    }
+}
 } // namespace
 
 int main()
@@ -304,6 +328,7 @@ int main()
         testInvalid();
         testStateAndBoundaries();
         testParameterAutomation();
+        testEQCoefficientCache();
         f::LowPassFilter lp;
         f::HighPassFilter hp;
         f::BandPassFilter bp;

@@ -202,6 +202,61 @@ public:
             }
             return;
         }
+        const auto configureSlot = [&](std::size_t i, float amount)
+        {
+            auto& s = smooth[i];
+            EffectsRackCore::Slot slot;
+            slot.effect = s.type;
+            slot.mix = s.mix.getNextValue();
+            // Feed during fade-out, then advance old tails without new input.
+            // A zero wet setting alone is not a bypass.
+            slot.enabled = (targets.enabled || amount > 0.0f)
+                        && (targets.slot[i].enabled || slot.mix > 0.0f);
+            slot.drive = s.drive.getNextValue();
+            slot.bias = s.bias.getNextValue();
+            slot.delayMs = s.time.getNextValue();
+            slot.feedback = s.feedback.getNextValue();
+            slot.gainDb = s.gain.getNextValue();
+            slot.cutoffHz = s.cutoff.getNextValue();
+            slot.filterFrequencyHz = std::clamp(s.filterFrequency.getNextValue(), 20.0f,
+                                                frequencyLimit);
+            slot.filterQ = std::clamp(s.filterQ.getNextValue(), 0.1f, 10.0f);
+            for (std::size_t b = 0; b < 3; ++b)
+                slot.eqBands[b] = { std::clamp(s.eqFrequency[b].getNextValue(), 20.0f, frequencyLimit),
+                                    std::clamp(s.eqQ[b].getNextValue(), 0.1f, 10.0f),
+                                    std::clamp(s.eqGain[b].getNextValue(), -24.0f, 24.0f) };
+            for (std::size_t b = 0; b < 5; ++b)
+                slot.graphicGains[b] = std::clamp(s.graphicGain[b].getNextValue(), -24.0f, 24.0f);
+            return rack.setSlot(i, slot);
+        };
+        const auto fail = [&]
+        {
+            ready = false;
+            preparationError.store(true, std::memory_order_release);
+        };
+        // A settled rack uses the same slot and level values for every sample.
+        // Keep the per-sample path for bypass, switching and all automation ramps.
+        if (targets.enabled && !blend.isSmoothing() && blend.getCurrentValue() >= 1.0f
+            && !inputSmooth.isSmoothing() && !outputSmooth.isSmoothing() && !mixSmooth.isSmoothing()
+            && order == targets.order)
+        {
+            bool settled = true;
+            for (std::size_t i = 0; i < slots.size(); ++i)
+                settled = settled && smooth[i].type == targets.slot[i].effect && !smooth[i].isSmoothing();
+            if (settled)
+            {
+                rack.setLevels({ inputSmooth.getNextValue(), outputSmooth.getNextValue(),
+                                 mixSmooth.getNextValue() });
+                for (std::size_t i = 0; i < slots.size(); ++i)
+                    if (!configureSlot(i, 1.0f))
+                    {
+                        fail();
+                        return;
+                    }
+                rack.process(left, right, static_cast<std::size_t>(count));
+                return;
+            }
+        }
         for (int n = 0; n < count; ++n)
         {
             bool changing = order != targets.order;
@@ -220,33 +275,9 @@ public:
                              mixSmooth.getNextValue() });
             for (std::size_t i = 0; i < slots.size(); ++i)
             {
-                auto& s = smooth[i];
-                EffectsRackCore::Slot slot;
-                slot.effect = s.type;
-                slot.mix = s.mix.getNextValue();
-                // Feed during fade-out, then advance old tails without new input.
-                // A zero wet setting alone is not a bypass.
-                slot.enabled = (targets.enabled || amount > 0.0f)
-                            && (targets.slot[i].enabled || slot.mix > 0.0f);
-                slot.drive = s.drive.getNextValue();
-                slot.bias = s.bias.getNextValue();
-                slot.delayMs = s.time.getNextValue();
-                slot.feedback = s.feedback.getNextValue();
-                slot.gainDb = s.gain.getNextValue();
-                slot.cutoffHz = s.cutoff.getNextValue();
-                slot.filterFrequencyHz = std::clamp(s.filterFrequency.getNextValue(), 20.0f,
-                                                    frequencyLimit);
-                slot.filterQ = std::clamp(s.filterQ.getNextValue(), 0.1f, 10.0f);
-                for (std::size_t b = 0; b < 3; ++b)
-                    slot.eqBands[b] = { std::clamp(s.eqFrequency[b].getNextValue(), 20.0f, frequencyLimit),
-                                        std::clamp(s.eqQ[b].getNextValue(), 0.1f, 10.0f),
-                                        std::clamp(s.eqGain[b].getNextValue(), -24.0f, 24.0f) };
-                for (std::size_t b = 0; b < 5; ++b)
-                    slot.graphicGains[b] = std::clamp(s.graphicGain[b].getNextValue(), -24.0f, 24.0f);
-                if (!rack.setSlot(i, slot))
+                if (!configureSlot(i, amount))
                 {
-                    ready = false;
-                    preparationError.store(true, std::memory_order_release);
+                    fail();
                     return;
                 }
             }
@@ -292,6 +323,19 @@ private:
         Smooth mix, drive, bias, time, feedback, gain, cutoff, filterFrequency, filterQ;
         std::array<Smooth, 3> eqFrequency, eqQ, eqGain;
         std::array<Smooth, 5> graphicGain;
+
+        bool isSmoothing() const noexcept
+        {
+            if (mix.isSmoothing() || drive.isSmoothing() || bias.isSmoothing()
+                || time.isSmoothing() || feedback.isSmoothing() || gain.isSmoothing()
+                || cutoff.isSmoothing() || filterFrequency.isSmoothing() || filterQ.isSmoothing())
+                return true;
+            const auto running = [](const Smooth& value) { return value.isSmoothing(); };
+            return std::any_of(eqFrequency.begin(), eqFrequency.end(), running)
+                || std::any_of(eqQ.begin(), eqQ.end(), running)
+                || std::any_of(eqGain.begin(), eqGain.end(), running)
+                || std::any_of(graphicGain.begin(), graphicGain.end(), running);
+        }
     };
     struct Targets
     {

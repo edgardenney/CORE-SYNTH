@@ -7,6 +7,7 @@
 #include <cstring>
 #include <iostream>
 #include <limits>
+#include <numeric>
 #include <set>
 #include <stdexcept>
 
@@ -886,6 +887,52 @@ void testWavetableIntegration()
             require(std::abs(eq.getAPVTS().getRawParameterValue("rack1_eq1_frequency")->load() - 200) < 0.01f
                     && std::abs(eq.getAPVTS().getRawParameterValue("rack8_graphic5_gain")->load()) < 0.001f,
                     "Factory presets must reset EQ parameters");
+        }
+        {
+            CORESynthAudioProcessor blockSynth, sampleSynth;
+            const auto both = [&](const char* id, float value)
+            {
+                set(blockSynth, id, value);
+                set(sampleSynth, id, value);
+            };
+            both("rack_enabled", 1);
+            both("rack1_enabled", 1);
+            both("rack1_type", 9);
+            both("rack1_eq1_gain", 6);
+            both("rack2_enabled", 1);
+            both("rack2_type", 2);
+            both("rack2_time", 4);
+            both("rack2_feedback", 0.4f);
+            coresynth::effects::EffectsRackIntegration blockRack(blockSynth.getAPVTS());
+            coresynth::effects::EffectsRackIntegration sampleRack(sampleSynth.getAPVTS());
+            blockRack.prepare(48000);
+            sampleRack.prepare(48000);
+            for (int block = 0; block < 40; ++block)
+            {
+                if (block == 4) both("rack1_eq1_gain", -6);
+                if (block == 10) both("rack1_enabled", 0);
+                if (block == 15) both("rack1_enabled", 1);
+                if (block == 20) both("rack1_type", 10);
+                if (block == 24) both("rack1_graphic3_gain", 8);
+                if (block == 28) both("rack1_position", 3);
+                if (block == 32) both("rack_enabled", 0);
+                if (block == 36) both("rack_enabled", 1);
+                std::array<float, 256> left {}, right {}, referenceLeft {}, referenceRight {};
+                for (std::size_t n = 0; n < left.size(); ++n)
+                {
+                    left[n] = static_cast<float>(std::sin((block * 256 + static_cast<int>(n)) * 0.031) * 0.2);
+                    right[n] = -0.5f * left[n];
+                }
+                referenceLeft = left;
+                referenceRight = right;
+                blockRack.process(left.data(), right.data(), static_cast<int>(left.size()));
+                for (std::size_t n = 0; n < left.size(); ++n)
+                    sampleRack.process(&referenceLeft[n], &referenceRight[n], 1);
+                for (std::size_t n = 0; n < left.size(); ++n)
+                    require(std::abs(left[n] - referenceLeft[n]) < 1e-6f
+                            && std::abs(right[n] - referenceRight[n]) < 1e-6f,
+                            "Block rack processing must match sample-by-sample processing");
+            }
         }
         {
             CORESynthAudioProcessor filters;
@@ -2854,6 +2901,79 @@ void testEditor()
     const auto audible = render(synth, 4800, 69, 1.0f);
     require(rms(audible, 3000, 4800) > 0.01f, "Oscillator level control must affect audio");
 }
+
+void benchmarkRackEQ()
+{
+    constexpr double rate = 48000.0;
+    constexpr int blockSize = 256, warmup = 100, measured = 600;
+    CORESynthAudioProcessor synth;
+    auto& params = synth.getAPVTS();
+    set(synth, "rack_enabled", 1);
+    for (std::size_t slot = 0; slot < 8; ++slot)
+        set(synth, coresynth::effects::slotParameterId(slot, "enabled").toRawUTF8(), 1);
+    std::array<float, blockSize> left {}, right {};
+    for (int type : {9, 10})
+        for (bool automated : {false, true})
+        {
+            std::vector<std::pair<juce::RangedAudioParameter*, std::array<float, 2>>> changes;
+            for (std::size_t slot = 0; slot < 8; ++slot)
+            {
+                set(synth, coresynth::effects::slotParameterId(slot, "type").toRawUTF8(), static_cast<float>(type));
+                const auto add = [&](const juce::String& id, float first, float second)
+                {
+                    auto* parameter = params.getParameter(id);
+                    require(parameter != nullptr, "Benchmark parameter missing");
+                    changes.push_back({parameter, {first, second}});
+                };
+                if (type == 9)
+                    for (int band = 0; band < 3; ++band)
+                    {
+                        const float centre = std::array<float, 3> {200, 1000, 3000}[static_cast<std::size_t>(band)];
+                        add(coresynth::effects::eqParameterId(slot, band, "frequency"), centre * 0.8f, centre * 1.2f);
+                        add(coresynth::effects::eqParameterId(slot, band, "q"), 0.8f, 1.2f);
+                        add(coresynth::effects::eqParameterId(slot, band, "gain"), -2, 2);
+                    }
+                else
+                    for (int band = 0; band < 5; ++band)
+                        add(coresynth::effects::eqParameterId(slot, band, "gain", true), -2, 2);
+            }
+            const auto update = [&](int phase)
+            {
+                for (const auto& change : changes)
+                    change.first->setValueNotifyingHost(change.first->convertTo0to1(change.second[static_cast<std::size_t>(phase)]));
+            };
+            update(0);
+            coresynth::effects::EffectsRackIntegration rack(params);
+            rack.prepare(rate);
+            require(!rack.hasPreparationError(), "Benchmark rack preparation");
+            std::vector<double> timings;
+            timings.reserve(measured);
+            double checksum = 0;
+            for (int block = 0; block < warmup + measured; ++block)
+            {
+                if (automated)
+                    update(block % 2);
+                for (int n = 0; n < blockSize; ++n)
+                {
+                    left[static_cast<std::size_t>(n)] = 0.02f * std::sin(static_cast<float>(block * blockSize + n) * 0.07f);
+                    right[static_cast<std::size_t>(n)] = -0.5f * left[static_cast<std::size_t>(n)];
+                }
+                const auto start = std::chrono::steady_clock::now();
+                rack.process(left.data(), right.data(), blockSize);
+                const auto end = std::chrono::steady_clock::now();
+                if (block >= warmup)
+                    timings.push_back(std::chrono::duration<double, std::milli>(end - start).count());
+                require(!rack.hasPreparationError() && std::isfinite(left.back()) && std::isfinite(right.back()),
+                        "Benchmark rack output invalid");
+                checksum += left.back();
+            }
+            std::sort(timings.begin(), timings.end());
+            const auto mean = std::accumulate(timings.begin(), timings.end(), 0.0) / timings.size();
+            std::cout << (type == 9 ? "parametric" : "graphic") << (automated ? " automated" : " static")
+                      << " mean_ms=" << mean << " p95_ms=" << timings[timings.size() * 95 / 100]
+                      << " max_ms=" << timings.back() << " checksum=" << checksum << '\n';
+        }
+}
 }
 
 int main(int argc, char* argv[])
@@ -2863,6 +2983,11 @@ int main(int argc, char* argv[])
         if (argc == 2 && juce::String(argv[1]) == "--granular-benchmark")
         {
             benchmarkGranular();
+            return 0;
+        }
+        if (argc == 2 && juce::String(argv[1]) == "--rack-eq-benchmark")
+        {
+            benchmarkRackEQ();
             return 0;
         }
         if (argc == 2 && juce::String(argv[1]) == "--gui")

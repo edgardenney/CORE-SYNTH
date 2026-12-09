@@ -56,6 +56,32 @@ compatibility or hardware-audio test.
   sample rate, and selecting a filter or EQ below 8 kHz bypasses the rack with an
   error indicator. The dynamics cores include a
   sample-peak limiter (not true-peak) and a non-oversampled clipper.
+- Rack EQ timing (Linux release build, AMD EPYC 9V74, two available logical
+  CPUs, 48 kHz, stereo, 256 samples/block, 5.333 ms/block budget): the
+  `CORESynthTests --rack-eq-benchmark` harness times only
+  `EffectsRackIntegration::process`, not host parameter writes or the rest of
+  the synth. Eight enabled EQs run serially at full mix; 100 warmup and 600
+  measured blocks use a nonzero stereo signal. Static settings use −2 dB per
+  band. Automation alternates each block between ±2 dB on every band and, for
+  all parametric bands, 0.8/1.2 Q and 0.8/1.2 times their default frequencies.
+  Thus 40 graphic or 72 parametric parameters retarget their 20 ms ramps every
+  5.333 ms.
+  In a lightly loaded alternating before/after run, mean/p95 milliseconds per
+  block were: parametric static 0.208/0.243 → 0.046/0.046; parametric automated
+  0.422/0.471 → 0.372/0.401; graphic static 0.226/0.244 → 0.067/0.068;
+  graphic automated 0.561/0.600 → 0.425/0.462. An earlier loaded baseline
+  reached 8.56 ms and 12.60 ms maximum blocks for automated parametric and
+  graphic EQ respectively; scheduler contention makes these wall-clock results
+  unsuitable as a real-time guarantee. This is not a full synth, Windows, DAW,
+  low-buffer, or multi-instance benchmark.
+  Settled enabled racks configure once per block; active ramps and switches
+  still run per sample. EQ caches sine/cosine only while frequency and sample
+  rate are unchanged; coefficients still update per sample with no
+  interpolation approximation. Block/sample equivalence, automation, bypass,
+  delay tails and coefficient-cache invalidation are covered by tests. No
+  separate pre-EQ legacy-FX CPU baseline was measured; their settled path
+  benefits from the same optimization, while automated legacy slots still
+  incur EQ bookkeeping.
 - Analog pulse width is now a host parameter with an OSC-page control and a
   shared waveform implementation.
 - Eight assignable modulation routes support LFO, envelope and velocity
