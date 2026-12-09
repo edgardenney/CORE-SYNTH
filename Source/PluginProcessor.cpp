@@ -61,7 +61,8 @@ void restoreParameterState(juce::AudioProcessorValueTreeState& parameters, juce:
             missing.add(id);
     for (std::size_t i = 0; i < coresynth::effects::EffectsRackCore::slotCount; ++i)
         for (const auto* suffix : { "type", "enabled", "mix", "drive", "bias", "time",
-                                    "feedback", "position", "gain_db", "dc_cutoff" })
+                                    "feedback", "position", "gain_db", "dc_cutoff",
+                                    "filter_frequency", "filter_q" })
         {
             const auto id = coresynth::effects::slotParameterId(i, suffix);
             if (!state.getChildWithProperty("id", id).isValid())
@@ -279,6 +280,18 @@ juce::AudioProcessorValueTreeState::ParameterLayout CORESynthAudioProcessor::cre
         const auto name = "Rack Slot " + juce::String(static_cast<int>(i + 1)) + " ";
         parameters.push_back(std::make_unique<juce::AudioParameterFloat>(id("gain_db"), name + "Gain dB", -60.0f, 24.0f, 0.0f));
         parameters.push_back(std::make_unique<juce::AudioParameterFloat>(id("dc_cutoff"), name + "DC Cutoff Hz", 1.0f, 30.0f, 10.0f));
+    }
+    // Append new parameters so existing host parameter indices remain unchanged.
+    for (std::size_t i = 0; i < coresynth::effects::EffectsRackCore::slotCount; ++i)
+    {
+        const auto id = [i](const char* suffix) { return coresynth::effects::slotParameterId(i, suffix); };
+        const auto name = "Rack Slot " + juce::String(static_cast<int>(i + 1)) + " ";
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+            id("filter_frequency"), name + "Filter Frequency Hz",
+            juce::NormalisableRange<float>(20.0f, 20000.0f, 0.0f, 0.3f), 1000.0f));
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+            id("filter_q"), name + "Filter Q",
+            juce::NormalisableRange<float>(0.1f, 10.0f), 0.70710678f));
     }
 
     return { parameters.begin(), parameters.end() };
@@ -565,7 +578,8 @@ void CORESynthAudioProcessor::loadFactoryPreset(int index)
             parameter->setValueNotifyingHost(parameter->getDefaultValue());
     for (std::size_t i = 0; i < coresynth::effects::EffectsRackCore::slotCount; ++i)
         for (const auto* suffix : { "type", "enabled", "mix", "drive", "bias", "time",
-                                    "feedback", "position", "gain_db", "dc_cutoff" })
+                                    "feedback", "position", "gain_db", "dc_cutoff",
+                                    "filter_frequency", "filter_q" })
             if (auto* parameter = apvts.getParameter(coresynth::effects::slotParameterId(i, suffix)))
                 parameter->setValueNotifyingHost(parameter->getDefaultValue());
 

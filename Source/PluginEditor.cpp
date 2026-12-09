@@ -578,8 +578,8 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
     addAndMakeVisible(logo);
     addAndMakeVisible(masterMeter);
     rackStatus.setComponentID("rack_preparation_error");
-    rackStatus.setText("FX RACK ERROR: bypassed (prepare failed)", juce::dontSendNotification);
-    rackStatus.setTooltip("The effects rack could not allocate its buffers or the sample rate is unsupported.");
+    rackStatus.setText("FX RACK ERROR: bypassed (rate / setup)", juce::dontSendNotification);
+    rackStatus.setTooltip("Rack preparation failed, or a filter is selected below 8 kHz. The rack is bypassed.");
     rackStatus.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
     rackStatus.setColour(juce::Label::textColourId, amber);
     rackStatus.setJustificationType(juce::Justification::centredRight);
@@ -939,14 +939,18 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
         choice->addItem("Stereo delay", 3);
         choice->addItem("Gain utility", 4);
         choice->addItem("DC remover", 5);
+        choice->addItem("Low pass", 6);
+        choice->addItem("High pass", 7);
+        choice->addItem("Band pass", 8);
+        choice->addItem("Notch", 9);
         addAndMakeVisible(choice);
         auto attachment = std::make_unique<juce::ParameterAttachment>(
             *processor.getAPVTS().getParameter(id("type")),
             [this, choice, i](float value)
             {
                 const auto type = juce::roundToInt(value);
-                choice->setSelectedId(type >= 0 && type <= 4 ? type + 1 : 0, juce::dontSendNotification);
-                if (type > 4)
+                choice->setSelectedId(type >= 0 && type <= 8 ? type + 1 : 0, juce::dontSendNotification);
+                if (type > 8)
                     choice->setText("Unavailable " + juce::String(type), juce::dontSendNotification);
                 updateRackSlotVisibility(i);
                 repaint();
@@ -1000,12 +1004,31 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
             };
             addAndMakeVisible(move);
         }
-        for (const auto* suffix : { "position", "mix", "drive", "bias", "time", "feedback", "gain_db", "dc_cutoff" })
+        for (const auto* suffix : { "position", "mix", "drive", "bias", "time", "feedback",
+                                    "gain_db", "dc_cutoff", "filter_frequency", "filter_q" })
         {
             addKnob(id(suffix), suffix, {}, mint);
             auto* slider = knobs.getLast();
             slider->setSliderStyle(juce::Slider::LinearHorizontal);
             slider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 47, 20);
+            if (juce::String(suffix) == "filter_frequency")
+            {
+                slider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 70, 20);
+                slider->setNumDecimalPlacesToDisplay(0);
+                slider->setTextValueSuffix(" Hz");
+                slider->textFromValueFunction = [](double value) { return juce::String(value, 0); };
+                slider->valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue(); };
+                slider->setTooltip("Filter frequency in Hz (limited below Nyquist at low sample rates)");
+                slider->updateText();
+            }
+            else if (juce::String(suffix) == "filter_q")
+            {
+                slider->setNumDecimalPlacesToDisplay(2);
+                slider->textFromValueFunction = [](double value) { return juce::String(value, 2); };
+                slider->valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue(); };
+                slider->setTooltip("Filter Q (resonance / bandwidth)");
+                slider->updateText();
+            }
             if (juce::String(suffix) == "position")
             {
                 slider->textFromValueFunction = [](double value) { return juce::String(juce::roundToInt(value) + 1); };
@@ -1125,7 +1148,7 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
             caption(g, "EFFECT", 92, 233, 130);
             caption(g, "ON", 238, 233, 45);
             caption(g, "ORDER", 293, 233, 70);
-            bool saturatorVisible = false, delayVisible = false, utilityVisible = false;
+            bool saturatorVisible = false, delayVisible = false, utilityVisible = false, filterVisible = false;
             for (auto* choice : choices)
                 if (choice->getComponentID().startsWith("rack")
                     && choice->getComponentID().endsWith("_type"))
@@ -1133,8 +1156,9 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
                     saturatorVisible = saturatorVisible || choice->getSelectedId() == 2;
                     delayVisible = delayVisible || choice->getSelectedId() == 3;
                     utilityVisible = utilityVisible || choice->getSelectedId() == 4 || choice->getSelectedId() == 5;
+                    filterVisible = filterVisible || (choice->getSelectedId() >= 6 && choice->getSelectedId() <= 9);
                 }
-            if (saturatorVisible || delayVisible || utilityVisible)
+            if (saturatorVisible || delayVisible || utilityVisible || filterVisible)
                 caption(g, "MIX", 375, 233, 100);
             if (saturatorVisible)
             {
@@ -1157,6 +1181,11 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
                             caption(g, "GAIN dB", 620, 258 + i * 48, 75);
                         else if (choice->getSelectedId() == 5)
                             caption(g, "CUTOFF Hz", 620, 258 + i * 48, 90);
+                        else if (choice->getSelectedId() >= 6 && choice->getSelectedId() <= 9)
+                        {
+                            caption(g, "FREQ Hz", 620, 258 + i * 48, 90);
+                            caption(g, "Q", 850, 258 + i * 48, 35);
+                        }
                     }
             }
             break;
@@ -1311,6 +1340,8 @@ void CORESynthAudioProcessorEditor::resized()
         setKnob(id("feedback"), { 850, y, 120, 28 });
         setKnob(id("gain_db"), { 490, y, 120, 28 });
         setKnob(id("dc_cutoff"), { 490, y, 120, 28 });
+        setKnob(id("filter_frequency"), { 490, y, 120, 28 });
+        setKnob(id("filter_q"), { 720, y, 120, 28 });
     }
     const juce::StringArray matrixIds {
         "mx_lfo_cutoff", "mx_lfo_pitch", "mx_lfo_pan",
@@ -1367,7 +1398,7 @@ void CORESynthAudioProcessorEditor::updateRackSlotVisibility(std::size_t slot)
     {
         const auto& name = knob->getComponentID();
         if (name == id("mix"))
-            knob->setVisible(currentPage == Page::rack && selected >= 2 && selected <= 5);
+            knob->setVisible(currentPage == Page::rack && selected >= 2 && selected <= 9);
         else if (name == id("drive") || name == id("bias"))
             knob->setVisible(currentPage == Page::rack && selected == 2);
         else if (name == id("time") || name == id("feedback"))
@@ -1376,6 +1407,8 @@ void CORESynthAudioProcessorEditor::updateRackSlotVisibility(std::size_t slot)
             knob->setVisible(currentPage == Page::rack && selected == 4);
         else if (name == id("dc_cutoff"))
             knob->setVisible(currentPage == Page::rack && selected == 5);
+        else if (name == id("filter_frequency") || name == id("filter_q"))
+            knob->setVisible(currentPage == Page::rack && selected >= 6 && selected <= 9);
     }
 }
 

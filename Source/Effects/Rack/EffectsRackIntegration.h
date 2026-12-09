@@ -3,6 +3,7 @@
 #include "EffectsRackCore.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <array>
+#include <limits>
 
 namespace coresynth::effects
 {
@@ -35,12 +36,14 @@ public:
             p.position = parameters.getRawParameterValue(slotParameterId(i, "position"));
             p.gain = parameters.getRawParameterValue(slotParameterId(i, "gain_db"));
             p.cutoff = parameters.getRawParameterValue(slotParameterId(i, "dc_cutoff"));
+            p.filterFrequency = parameters.getRawParameterValue(slotParameterId(i, "filter_frequency"));
+            p.filterQ = parameters.getRawParameterValue(slotParameterId(i, "filter_q"));
         }
     }
 
     double tailSeconds() const noexcept
     {
-        const auto targets = readTargets();
+        const auto targets = readTargets(false);
         if (!targets.enabled || targets.levels.mix <= 0.0f)
             return 0.0;
         double result = 0.0;
@@ -62,6 +65,10 @@ public:
 
     void prepare(double rate)
     {
+        sampleRate = rate;
+        // Discard the previous configuration before preparing at a new rate:
+        // old filter cutoffs may not be valid at the new Nyquist frequency.
+        rack = Core {};
         ready = rack.prepare(rate);
         if (!ready)
         {
@@ -69,12 +76,13 @@ public:
             return;
         }
         const auto targets = readTargets();
+        const bool unsupported = hasUnsupportedFilters(targets);
         order = targets.order;
         rack.setOrder(order);
         for (std::size_t i = 0; i < slots.size(); ++i)
         {
             auto& s = smooth[i];
-            s.type = targets.slot[i].effect;
+            s.type = unsupported ? Core::Effect::none : targets.slot[i].effect;
             initialise(s.mix, rate, targets.slot[i].enabled ? targets.slot[i].mix : 0.0f);
             initialise(s.drive, rate, targets.slot[i].drive);
             initialise(s.bias, rate, targets.slot[i].bias);
@@ -82,16 +90,24 @@ public:
             initialise(s.feedback, rate, targets.slot[i].feedback);
             initialise(s.gain, rate, targets.slot[i].gainDb);
             initialise(s.cutoff, rate, targets.slot[i].cutoffHz);
+            initialise(s.filterFrequency, rate, targets.slot[i].filterFrequencyHz);
+            initialise(s.filterQ, rate, targets.slot[i].filterQ);
             auto initial = targets.slot[i];
+            initial.effect = s.type;
             initial.enabled = targets.enabled && initial.enabled;
             initial.mix = s.mix.getCurrentValue();
-            rack.setSlot(i, initial);
+            if (!rack.setSlot(i, initial))
+            {
+                ready = false;
+                preparationError.store(true, std::memory_order_release);
+                return;
+            }
         }
         initialise(inputSmooth, rate, targets.levels.inputGain);
         initialise(outputSmooth, rate, targets.levels.outputGain);
         initialise(mixSmooth, rate, targets.levels.mix);
         initialise(blend, rate, targets.enabled ? 1.0f : 0.0f);
-        preparationError.store(false, std::memory_order_release);
+        preparationError.store(unsupported, std::memory_order_release);
     }
 
     void process(float* left, float* right, int count) noexcept
@@ -99,6 +115,13 @@ public:
         if (!ready || count <= 0)
             return;
         const auto targets = readTargets();
+        if (hasUnsupportedFilters(targets))
+        {
+            preparationError.store(true, std::memory_order_release);
+            return;
+        }
+        preparationError.store(false, std::memory_order_release);
+        const auto frequencyLimit = maxFilterFrequency();
         inputSmooth.setTargetValue(targets.levels.inputGain);
         outputSmooth.setTargetValue(targets.levels.outputGain);
         mixSmooth.setTargetValue(targets.levels.mix);
@@ -113,6 +136,8 @@ public:
             s.feedback.setTargetValue(t.feedback);
             s.gain.setTargetValue(t.gainDb);
             s.cutoff.setTargetValue(t.cutoffHz);
+            s.filterFrequency.setTargetValue(t.filterFrequencyHz);
+            s.filterQ.setTargetValue(t.filterQ);
         }
         if (!targets.enabled && !blend.isSmoothing() && blend.getCurrentValue() <= 0.0f
             && std::all_of(smooth.begin(), smooth.end(), [](const SlotSmooth& s)
@@ -134,6 +159,8 @@ public:
                 s.feedback.skip(count);
                 s.gain.skip(count);
                 s.cutoff.skip(count);
+                s.filterFrequency.skip(count);
+                s.filterQ.skip(count);
             }
             return;
         }
@@ -169,7 +196,15 @@ public:
                 slot.feedback = s.feedback.getNextValue();
                 slot.gainDb = s.gain.getNextValue();
                 slot.cutoffHz = s.cutoff.getNextValue();
-                rack.setSlot(i, slot);
+                slot.filterFrequencyHz = std::clamp(s.filterFrequency.getNextValue(), 20.0f,
+                                                    frequencyLimit);
+                slot.filterQ = std::clamp(s.filterQ.getNextValue(), 0.1f, 10.0f);
+                if (!rack.setSlot(i, slot))
+                {
+                    ready = false;
+                    preparationError.store(true, std::memory_order_release);
+                    return;
+                }
             }
             const float dryLeft = left[n], dryRight = right[n];
             if (amount > 0.0f || std::any_of(smooth.begin(), smooth.end(), [](const SlotSmooth& s)
@@ -183,8 +218,15 @@ public:
             }
             else if (amount < 1.0f)
             {
-                left[n] = dryLeft + (left[n] - dryLeft) * amount;
-                right[n] = dryRight + (right[n] - dryRight) * amount;
+                const auto crossfade = [amount](float dry, float wet)
+                {
+                    constexpr double limit = std::numeric_limits<float>::max();
+                    const double d = std::isfinite(dry) ? dry : 0.0;
+                    const double w = std::isfinite(wet) ? wet : 0.0;
+                    return static_cast<float>(std::clamp(d + (w - d) * amount, -limit, limit));
+                };
+                left[n] = crossfade(dryLeft, left[n]);
+                right[n] = crossfade(dryRight, right[n]);
             }
         }
     }
@@ -195,12 +237,13 @@ private:
     struct Parameters
     {
         std::atomic<float> *type {}, *enabled {}, *mix {}, *drive {}, *bias {},
-                           *time {}, *feedback {}, *position {}, *gain {}, *cutoff {};
+                           *time {}, *feedback {}, *position {}, *gain {}, *cutoff {},
+                           *filterFrequency {}, *filterQ {};
     };
     struct SlotSmooth
     {
         Core::Effect type = Core::Effect::none;
-        Smooth mix, drive, bias, time, feedback, gain, cutoff;
+        Smooth mix, drive, bias, time, feedback, gain, cutoff, filterFrequency, filterQ;
     };
     struct Targets
     {
@@ -210,13 +253,32 @@ private:
         Core::Order order;
     };
 
+    bool hasUnsupportedFilters(const Targets& targets) const noexcept
+    {
+        return sampleRate < 8000.0
+            && std::any_of(targets.slot.begin(), targets.slot.end(), [](const Core::Slot& slot)
+            {
+                return slot.effect == Core::Effect::lowPass || slot.effect == Core::Effect::highPass
+                    || slot.effect == Core::Effect::bandPass || slot.effect == Core::Effect::notch;
+            });
+    }
+
+    float maxFilterFrequency() const noexcept
+    {
+        return sampleRate >= 8000.0 && sampleRate <= 384000.0
+            ? std::min(20000.0f, std::nextafter(static_cast<float>(sampleRate * 0.49), 0.0f))
+            : 20000.0f;
+    }
+
     static void initialise(Smooth& value, double rate, float target)
     {
         value.reset(rate, 0.02);
         value.setCurrentAndTargetValue(target);
     }
 
-    Targets readTargets() const noexcept
+    // Tail queries can run concurrently with prepare and do not need the
+    // audio-thread sample rate or Nyquist-limited filter values.
+    Targets readTargets(bool limitFilterFrequency = true) const noexcept
     {
         Targets t;
         const auto read = [](const std::atomic<float>* value, float low, float high, float fallback)
@@ -236,7 +298,11 @@ private:
             s.effect = type == 1 ? Core::Effect::saturator
                      : type == 2 ? Core::Effect::delay
                      : type == 3 ? Core::Effect::gain
-                     : type == 4 ? Core::Effect::dcRemover : Core::Effect::none;
+                     : type == 4 ? Core::Effect::dcRemover
+                     : type == 5 ? Core::Effect::lowPass
+                     : type == 6 ? Core::Effect::highPass
+                     : type == 7 ? Core::Effect::bandPass
+                     : type == 8 ? Core::Effect::notch : Core::Effect::none;
             s.enabled = read(p.enabled, 0.0f, 1.0f, 0.0f) >= 0.5f;
             s.mix = read(p.mix, 0.0f, 1.0f, 1.0f);
             s.drive = read(p.drive, 0.0f, 20.0f, 1.0f);
@@ -245,6 +311,9 @@ private:
             s.feedback = read(p.feedback, -0.95f, 0.95f, 0.35f);
             s.gainDb = read(p.gain, -60.0f, 24.0f, 0.0f);
             s.cutoffHz = read(p.cutoff, 1.0f, 30.0f, 10.0f);
+            s.filterFrequencyHz = std::min(read(p.filterFrequency, 20.0f, 20000.0f, 1000.0f),
+                                           limitFilterFrequency ? maxFilterFrequency() : 20000.0f);
+            s.filterQ = read(p.filterQ, 0.1f, 10.0f, 0.70710678f);
             positions[i] = static_cast<int>(read(p.position, 0.0f, 7.0f, static_cast<float>(i)));
             t.order[i] = i;
         }
@@ -264,6 +333,7 @@ private:
     }
 
     Core rack;
+    double sampleRate = 0.0;
     bool ready = false;
     std::atomic<bool> preparationError { false };
     std::atomic<float> *enabled {}, *input {}, *output {}, *mix {};

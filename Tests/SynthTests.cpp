@@ -765,12 +765,154 @@ void testWavetableIntegration()
         auto* type = params.getParameter("rack1_type");
         require(type != nullptr && type->getNumSteps() == 128,
                 "Rack effect automation range must remain fixed");
-        for (int value = 0; value <= 4; ++value)
+        for (int value = 0; value <= 8; ++value)
             require(std::abs(type->convertTo0to1(static_cast<float>(value)) - value / 127.0f) < 1e-6f,
                     "Rack type normalized values must stay fixed");
         require(std::abs(params.getParameter("rack1_drive")->convertTo0to1(10.0f) - 0.5f) < 1e-6f
                 && std::abs(params.getParameter("rack1_time")->convertTo0to1(1000.5f) - 0.5f) < 1e-6f,
                 "Existing rack parameter ranges must stay fixed");
+        {
+            CORESynthAudioProcessor filters;
+            set(filters, "rack_enabled", 1);
+            set(filters, "rack1_enabled", 1);
+            set(filters, "rack1_filter_frequency", 1000);
+            set(filters, "rack1_filter_q", 1);
+            coresynth::effects::EffectsRackIntegration filterRack(filters.getAPVTS());
+            const auto response = [&](int typeValue, double frequency)
+            {
+                set(filters, "rack1_type", static_cast<float>(typeValue));
+                filterRack.prepare(48000);
+                double inEnergy = 0, outEnergy = 0;
+                for (int i = 0; i < 16000; ++i)
+                {
+                    float l = static_cast<float>(std::sin(juce::MathConstants<double>::twoPi
+                                                          * frequency * i / 48000));
+                    float r = -0.5f * l;
+                    const double input = l;
+                    filterRack.process(&l, &r, 1);
+                    require(std::isfinite(l) && std::abs(r + 0.5f * l) < 1e-5f,
+                            "Filter adapter stereo/finite output");
+                    if (i >= 8000) { inEnergy += input * input; outEnergy += l * l; }
+                }
+                return std::sqrt(outEnergy / inEnergy);
+            };
+            require(response(5, 8000) < 0.02 && response(5, 100) > 0.99
+                    && response(6, 100) < 0.02 && response(6, 8000) > 0.99
+                    && response(7, 1000) > 0.99 && response(7, 100) < 0.11
+                    && response(8, 1000) < 0.01 && response(8, 100) > 0.99,
+                    "Plugin rack filter frequency responses");
+            set(filters, "rack1_type", 5);
+            set(filters, "rack1_filter_frequency", 20000);
+            set(filters, "rack1_filter_q", 10);
+            for (double rate : { 8000.0, 22050.0, 44100.0, 48000.0, 96000.0, 192000.0, 384000.0 })
+            {
+                filterRack.prepare(rate);
+                require(!filterRack.hasPreparationError(), "Supported filter sample rate rejected");
+                for (int i = 0; i < 128; ++i)
+                {
+                    float l = i == 0 ? 1.0f : 0.0f, r = -l;
+                    filterRack.process(&l, &r, 1);
+                    require(std::isfinite(l) && std::isfinite(r), "Filter sample-rate stability");
+                }
+            }
+            filterRack.prepare(8000);
+            require(!filterRack.hasPreparationError(), "8 kHz filter preparation");
+            float l = 1, r = -1;
+            filterRack.process(&l, &r, 1);
+            require(std::isfinite(l) && std::isfinite(r), "Nyquist-clamped filter");
+            filterRack.prepare(7999);
+            require(filterRack.hasPreparationError(), "Unsupported filter rate must report error");
+            l = 0.5f; r = -0.25f;
+            filterRack.process(&l, &r, 1);
+            require(l == 0.5f && r == -0.25f, "Unsupported filter rate must bypass");
+            set(filters, "rack1_type", 0);
+            filterRack.process(&l, &r, 1);
+            require(!filterRack.hasPreparationError(), "Removing unsupported filter must recover");
+            filterRack.prepare(48000);
+            set(filters, "rack1_type", 5);
+            set(filters, "rack1_filter_frequency", 1000);
+            set(filters, "rack1_filter_q", 1);
+            filterRack.prepare(48000);
+            CORESynthAudioProcessor unchanged;
+            set(unchanged, "rack_enabled", 1);
+            set(unchanged, "rack1_enabled", 1);
+            set(unchanged, "rack1_type", 5);
+            set(unchanged, "rack1_filter_frequency", 1000);
+            set(unchanged, "rack1_filter_q", 1);
+            coresynth::effects::EffectsRackIntegration unchangedRack(unchanged.getAPVTS());
+            unchangedRack.prepare(48000);
+            for (int i = 0; i < 3000; ++i)
+            {
+                l = static_cast<float>(std::sin(i * 0.3)); r = l;
+                float refL = l, refR = r;
+                filterRack.process(&l, &r, 1);
+                unchangedRack.process(&refL, &refR, 1);
+                require(std::abs(l - refL) < 1e-5f, "Filter automation baseline");
+            }
+            set(filters, "rack1_filter_frequency", 10000);
+            set(filters, "rack1_filter_q", 4);
+            l = r = 0.5f;
+            float refL = l, refR = r;
+            filterRack.process(&l, &r, 1);
+            unchangedRack.process(&refL, &refR, 1);
+            require(std::abs(l - refL) < 0.01f, "Filter parameter changes must be smoothed");
+            for (int i = 0; i < 1500; ++i)
+            {
+                l = r = static_cast<float>(std::sin(i * 0.3));
+                filterRack.process(&l, &r, 1);
+                require(std::isfinite(l), "Filter automation output must remain finite");
+            }
+            set(filters, "rack1_filter_frequency", 1000);
+            set(filters, "rack1_filter_q", 1);
+            filterRack.prepare(48000);
+            for (int i = 0; i < 4000; ++i) { l = r = 0.5f; filterRack.process(&l, &r, 1); }
+            set(filters, "rack1_type", 6);
+            float previous = l;
+            for (int i = 0; i < 3000; ++i)
+            {
+                l = r = 0.5f;
+                filterRack.process(&l, &r, 1);
+                require(std::isfinite(l) && std::abs(l - previous) < 0.01f,
+                        "Filter type switch must crossfade");
+                previous = l;
+            }
+            require(std::abs(l) < 0.001f, "Filter type switch must reach new output");
+            set(filters, "rack1_type", 7);
+            l = std::numeric_limits<float>::max();
+            r = std::numeric_limits<float>::infinity();
+            filterRack.process(&l, &r, 1);
+            require(std::isfinite(l) && std::isfinite(r),
+                    "Filter crossfade must handle extreme and non-finite input");
+            set(filters, "rack1_type", 8);
+            set(filters, "rack1_filter_frequency", 4321);
+            set(filters, "rack1_filter_q", 3);
+            juce::MemoryBlock state;
+            filters.getStateInformation(state);
+            CORESynthAudioProcessor restored;
+            restore(restored, state);
+            require(restored.getAPVTS().getRawParameterValue("rack1_type")->load() == 8
+                    && std::abs(restored.getAPVTS().getRawParameterValue("rack1_filter_frequency")->load() - 4321) < 0.01f
+                    && std::abs(restored.getAPVTS().getRawParameterValue("rack1_filter_q")->load() - 3) < 0.001f,
+                    "Filter settings must round-trip");
+            auto old = filters.getAPVTS().copyState();
+            for (int i = old.getNumChildren(); --i >= 0;)
+            {
+                auto id = old.getChild(i).getProperty("id").toString();
+                if (id.endsWith("_filter_frequency") || id.endsWith("_filter_q"))
+                    old.removeChild(i, nullptr);
+            }
+            juce::MemoryBlock legacy;
+            auto xml = old.createXml();
+            juce::AudioProcessor::copyXmlToBinary(*xml, legacy);
+            restore(restored, legacy);
+            require(std::abs(restored.getAPVTS().getRawParameterValue("rack1_filter_frequency")->load() - 1000) < 0.01f
+                    && std::abs(restored.getAPVTS().getRawParameterValue("rack1_filter_q")->load() - 0.70710678f) < 0.001f,
+                    "Old states must default new filter parameters");
+            filters.loadFactoryPreset(0);
+            require(std::abs(filters.getAPVTS().getRawParameterValue("rack1_filter_frequency")->load() - 1000) < 0.01f
+                    && std::abs(filters.getAPVTS().getRawParameterValue("rack1_filter_q")->load() - 0.70710678f) < 0.001f,
+                    "Presets must reset filter parameters");
+        }
         {
             CORESynthAudioProcessor utility;
             set(utility, "rack_enabled", 1);
@@ -1036,6 +1178,17 @@ void testWavetableIntegration()
         for (int i = 2000; i < 4800; ++i)
             difference += std::abs(a.getSample(0, i) - b.getSample(0, i));
         require(difference > 10, "Rack must affect actual plugin render");
+        CORESynthAudioProcessor filterWet;
+        init(filterWet, 48000);
+        set(filterWet, "rack_enabled", 1);
+        set(filterWet, "rack1_type", 5);
+        set(filterWet, "rack1_enabled", 1);
+        set(filterWet, "rack1_filter_frequency", 100);
+        const auto filtered = render(filterWet, 4800, 60, 1.0f);
+        difference = 0;
+        for (int i = 2000; i < 4800; ++i)
+            difference += std::abs(a.getSample(0, i) - filtered.getSample(0, i));
+        require(difference > 1, "Rack filter must affect actual plugin render");
 
         CORESynthAudioProcessor baseline, bypassed;
         init(baseline, 48000); init(bypassed, 48000);
@@ -2403,7 +2556,8 @@ void testEditor()
             require(component != nullptr && component->isVisible(), "Rack slot control must be visible");
             checkLayout(*component, prefix + suffix);
         }
-        for (const auto* suffix : { "mix", "drive", "bias", "time", "feedback", "gain_db", "dc_cutoff" })
+        for (const auto* suffix : { "mix", "drive", "bias", "time", "feedback", "gain_db", "dc_cutoff",
+                                    "filter_frequency", "filter_q" })
         {
             auto* component = findComponent(*editor, prefix + suffix);
             require(component != nullptr && !component->isVisible(), "Empty slot effect controls must be hidden");
@@ -2413,7 +2567,7 @@ void testEditor()
     auto* rackOn = dynamic_cast<juce::Button*>(findComponent(*editor, "rack1_enabled"));
     auto* rackPosition = dynamic_cast<juce::Slider*>(findComponent(*editor, "rack1_position"));
     auto* thirdPosition = dynamic_cast<juce::Slider*>(findComponent(*editor, "rack3_position"));
-    require(rackType && rackOn && rackPosition && rackType->getNumItems() == 5,
+    require(rackType && rackOn && rackPosition && rackType->getNumItems() == 9,
             "Rack must expose only implemented effects");
     juce::Label* thirdPositionText = nullptr;
     if (thirdPosition != nullptr)
@@ -2450,6 +2604,39 @@ void testEditor()
     dcControl->setValue(22, juce::sendNotificationSync);
     require(std::abs(synth.getAPVTS().getRawParameterValue("rack1_dc_cutoff")->load() - 22) < 0.001f,
             "DC control must update host parameter");
+    const auto rackBaseControls = visibleControls;
+    for (int typeId = 6; typeId <= 9; ++typeId)
+    {
+        visibleControls = rackBaseControls;
+        rackType->setSelectedId(typeId, juce::sendNotificationSync);
+        require(rackControlVisible("mix") && rackControlVisible("filter_frequency")
+                && rackControlVisible("filter_q") && !rackControlVisible("gain_db")
+                && !rackControlVisible("dc_cutoff") && !rackControlVisible("time")
+                && !rackControlVisible("drive"), "Filter-specific GUI visibility");
+        checkLayout(*findComponent(*editor, "rack1_filter_frequency"), "rack1_filter_frequency");
+        checkLayout(*findComponent(*editor, "rack1_filter_q"), "rack1_filter_q");
+    }
+    auto* filterFrequency = dynamic_cast<juce::Slider*>(findComponent(*editor, "rack1_filter_frequency"));
+    auto* filterQ = dynamic_cast<juce::Slider*>(findComponent(*editor, "rack1_filter_q"));
+    require(filterFrequency && filterQ && filterFrequency->getTextValueSuffix() == " Hz"
+            && filterFrequency->getTextFromValue(1000) == "1000 Hz"
+            && filterQ->getTextFromValue(0.70710678) == "0.71",
+            "Filter GUI units");
+    filterFrequency->setValue(2345, juce::sendNotificationSync);
+    filterQ->setValue(2, juce::sendNotificationSync);
+    require(std::abs(synth.getAPVTS().getRawParameterValue("rack1_filter_frequency")->load() - 2345) < 0.01f
+            && std::abs(synth.getAPVTS().getRawParameterValue("rack1_filter_q")->load() - 2) < 0.001f,
+            "Filter GUI must update parameters");
+#if defined(CORE_SYNTH_TESTING)
+    CORESynthStateRestoreTestAccess::prepareRack(synth, 7999);
+    CORESynthEditorTestAccess::refreshRackStatus(*synthEditor);
+    require(rackError->isVisible() && synth.hasRackPreparationError(),
+            "Unsupported filter rate must display rack error");
+    CORESynthStateRestoreTestAccess::prepareRack(synth, 48000);
+    CORESynthEditorTestAccess::refreshRackStatus(*synthEditor);
+    require(!rackError->isVisible(), "Valid filter rate must clear rack error");
+#endif
+    visibleControls = rackBaseControls;
     rackType->setSelectedId(3, juce::sendNotificationSync);
     require(rackControlVisible("mix") && rackControlVisible("time") && rackControlVisible("feedback")
             && !rackControlVisible("drive") && !rackControlVisible("bias"),

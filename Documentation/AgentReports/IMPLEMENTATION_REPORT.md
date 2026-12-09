@@ -2,6 +2,11 @@
 
 Inventory of code actually present in the inspected working project:
 
+Filter integration verification: Linux standalone and CTest were built against
+the local JUCE tree. Rack response, plugin rendering, automation, state
+migration and headless GUI controls are covered by tests. This is not a DAW
+compatibility or hardware-audio test.
+
 - JUCE/C++ polyphonic instrument with 16 voices and four oscillator slots.
 - Oscillator choices currently include Analog, Harmonic, Texture A and
   Texture B. Analog has sine, saw, square and triangle; saw/square use PolyBLEP.
@@ -31,12 +36,18 @@ Inventory of code actually present in the inspected working project:
 - The user requested an effects rack with 50 distinct effect types and up to
   eight simultaneous active modules. The original drive/delay/reverb remain
   fixed effects. A separate rack after them now supports eight ordered slots,
-  with saturator, stereo delay, gain utility and DC offset remover; it starts bypassed for compatibility.
+  with saturator, stereo delay, gain utility, DC offset remover and four
+  second-order low-pass, high-pass, band-pass and notch filters; it starts
+  bypassed for compatibility.
   Rack parameters and order are saved with host state. The remaining effect
   catalog, oversampling and rack-specific presets are not implemented.
 - Standalone DSP cores exist for six EQ/filter types and six dynamics types.
-  They are not yet connected to the plugin or its rack.
-  The filter cores need automation smoothing; the dynamics cores include a
+  Four filters are connected to the rack; the two EQs and dynamics cores remain
+  standalone. Rack filter frequency and Q use 20 ms smoothing, while type/order
+  changes fade through bypass. Rapid resonant automation can still produce
+  transients. Filters support 8–384 kHz; cutoff is limited to 0.49 times the
+  sample rate, and selecting a filter below 8 kHz bypasses the rack with an
+  error indicator. The dynamics cores include a
   sample-peak limiter (not true-peak) and a non-oversampled clipper.
 - Analog pulse width is now a host parameter with an OSC-page control and a
   shared waveform implementation.
