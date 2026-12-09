@@ -89,7 +89,8 @@ void drawPanel(juce::Graphics& g, juce::Rectangle<float> area, const juce::Strin
     g.setColour(accent);
     g.fillEllipse(dot);
 
-    g.setFont(juce::Font(juce::FontOptions(12.0f, juce::Font::bold)).withExtraKerningFactor(0.08f));
+    g.setFont(juce::Font(juce::FontOptions(12.0f, juce::Font::bold))
+                  .withExtraKerningFactor(titleWidth > 0.0f ? 0.02f : 0.08f));
     g.setColour(foreground);
     g.drawText(title, area.getX() + 26.0f, area.getY() + 9.0f,
                titleWidth > 0.0f ? titleWidth : area.getWidth() - 48.0f,
