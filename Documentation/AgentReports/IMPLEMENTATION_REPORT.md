@@ -10,6 +10,9 @@ Inventory of code actually present in the inspected working project:
 - Two serial state-variable filters; ADSR and one LFO.
 - Per-oscillator level/detune/pan, master output, glide, transpose and pitch
   bend; drive, delay and JUCE reverb.
+- The user requested an effects rack with 50 distinct effect types and up to
+  eight simultaneous active modules. The current drive/delay/reverb controls
+  are fixed effects, not that rack.
 - Analog pulse width is now a host parameter with an OSC-page control and a
   shared waveform implementation.
 - Eight assignable modulation routes support LFO, envelope and velocity
@@ -28,6 +31,8 @@ Inventory of code actually present in the inspected working project:
 - A user-provided product reference requests a future three-oscillator
   presentation with dedicated sub/noise and two filters. This is recorded as a
   design requirement, not an implemented feature.
+- The 50-effect rack, rack ordering/bypass controls and rack presets are future
+  work; none of the 50-effect catalog is implemented yet.
 - APVTS state save/restore and a Windows x64 VST3 build workflow.
 
 Not implemented: five independently selectable complete engines, true
@@ -35,7 +40,7 @@ wavetable/sample/granular loading, FM/PM/AM routing, spectral FFT processing,
 8 LFOs/envelopes, MSEG, step sequencer, random/S&H sources, aftertouch,
 drag-and-drop matrix, modulation of discrete engine/waveform/filter choices or
 envelope timing, favorites/user preset management, preset library migration,
-resizable responsive GUI and complete VST3 validation.
+50-effect catalog/rack, resizable responsive GUI and complete VST3 validation.
 
 Known validation: Linux core tests and GUI tests passed in the inspected
 working project, including PWM state compatibility and assignable modulation

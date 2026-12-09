@@ -17,7 +17,7 @@ VST3 / JUCE AudioProcessor
   │    ├─ Wavetable
   │    └─ Sample / Granular
   ├─ Modulation sources, destinations and fixed-capacity route snapshot
-  ├─ Voice filters -> master mix -> prepared global FX chain -> output
+  ├─ Voice filters -> master mix -> fixed-capacity 8-slot effects rack -> output
   └─ GUI pages, preset browser, meters and nonblocking asset-management UI
 ```
 
@@ -55,11 +55,17 @@ and realtime-safe.
 ## Signal graph
 
 MIDI -> voice allocation -> up to four selected generator lanes -> voice mix ->
-voice filter 1/2 -> stereo voice sum -> global FX chain -> master output.
-Initial effects stay fixed-order (drive, delay, reverb) for compatibility;
-reordering/parallel buses is a later graph feature. Spectral generation starts
-as a time-domain additive bank (zero FFT frame latency); any STFT processing
-must be a separate feature with measured and host-reported latency.
+voice filter 1/2 -> stereo voice sum -> up to eight ordered rack slots -> master
+output. The user requested a 50-effect catalog, with no more than eight modules
+active at once. Rack slots need enable/bypass, order, input/output level and
+wet/dry mix; effect-specific parameters are visible for the selected module.
+Keep current drive/delay/reverb behavior available during migration. The rack
+must prepare resources off the audio callback, report any processing latency,
+and stay within profiled CPU/memory budgets. Define stable host parameter IDs
+or a versioned state/automation policy for per-slot effect changes before
+implementing the full catalog. Spectral generation starts as a time-domain
+additive bank (zero FFT frame latency); any STFT processing must be a separate
+feature with measured and host-reported latency.
 
 ## Parameter/state compatibility
 
@@ -71,6 +77,10 @@ must be a separate feature with measured and host-reported latency.
   modulation uses eight fixed APVTS slots with automatable source, destination
   and depth. Continuous oscillator/filter/master/FX parameters are available as
   destinations; discrete selections and envelope times are not yet targets.
+- The planned effects rack has eight fixed slots selecting from 50 effect types.
+  Keep slot identities and state migration stable when a different type is
+  selected. Every declared effect control needs a real DSP destination; do not
+  silently map unrelated effect parameters to generic placeholders.
 - The user clarified that “mapping” means internal modulation assignment, not
   external MIDI Learn. Current sources are one LFO, the ADSR envelope and
   velocity, with eight routes. The requested direction includes an assignable

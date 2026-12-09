@@ -35,6 +35,20 @@ The current build only has one LFO, one ADSR envelope, velocity, and eight
 assignable routes. Multiple LFOs/envelopes, custom MSEG, and an assignable
 macro bank remain future work; do not imply they are already present.
 
+## User-provided effects rack reference
+
+The user wants an effects rack with a library of 50 distinct effect types and
+up to eight active modules at once. Use the reference as a functional guide:
+stacked effect cards with a distinct identity and controls, clear module
+enable/bypass and reorder actions, rack-level input/output and mix, and rack
+presets. Each active module should expose its own relevant parameters and
+modulation targets where supported. The design must be original rather than a
+pixel-for-pixel recreation of the reference.
+
+All 50 entries are intended as working DSP effects, not visual placeholders.
+They are a future implementation goal; the current plugin has only drive,
+delay and reverb.
+
 ## Original design direction
 
 - An opaque, dark studio instrument with a graphite chassis and restrained
@@ -94,6 +108,9 @@ Interaction should be shared; appearance can vary by family:
 - Harmonic editor and spectrum update policy.
 - Macro count, destination multiplicity, and whether macro values are per-preset.
 - Modulation route capacity, bipolar depth behavior, and custom curve editing.
+- The 50-effect catalog, effect categories and per-effect parameter sets.
+- Rack slot identity/state migration and how effect-specific host automation
+  parameters remain stable when changing a slot's effect type.
 - Preset browser list/table, favorites, tags and current-preset modified state.
 - Modulation drag/drop and live-ring interaction.
 
