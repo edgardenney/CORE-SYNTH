@@ -176,6 +176,8 @@ private:
     juce::Label presetDescription;
     juce::Label rackStatus;
     Page currentPage = Page::oscillator;
+    juce::String lastModelNames;
+    juce::String oscillatorModelName(int index) const;
     std::array<float, 6> lastFilterState {};
     int selectedRackEqSlot = -1;
     int currentPreset = -1;
