@@ -1768,7 +1768,7 @@ void testModulationSources()
         set(*synth, "sustain", 1.0f);
     set(modulated, "menv1_attack", 0.001f);
     set(modulated, "menv1_sustain", 1.0f);
-    set(modulated, "mod_route1_source", static_cast<float>(Source::modEnvelope1));
+    set(modulated, "mod_route1_extra_source", 3.0f);
     set(modulated, "mod_route1_destination", 1.0f);
     set(modulated, "mod_route1_depth", -1.0f);
     const auto dryAudio = render(dry, 8000, 69, 1.0f);
@@ -2069,13 +2069,13 @@ void testMacroParametersAndState()
         auto* legacyDestination = dynamic_cast<juce::AudioParameterChoice*>(source.getAPVTS().getParameter("mod_route1_destination"));
         auto* auxiliary = dynamic_cast<juce::AudioParameterChoice*>(source.getAPVTS().getParameter("mod_route1_aux_destination"));
         auto* macroSource = dynamic_cast<juce::AudioParameterChoice*>(source.getAPVTS().getParameter("mod_route1_macro_source"));
-        require(legacySource != nullptr && legacySource->choices.size() == 8
+        require(legacySource != nullptr && legacySource->choices.size() == 4
                 && legacySource->choices[3] == "Velocity"
                 && legacyDestination != nullptr && legacyDestination->choices.size() == 30
                 && auxiliary != nullptr && auxiliary->choices.size() == 3
                 && macroSource != nullptr && macroSource->choices.size() == 9 && macroSource->getIndex() == 0,
                 "Macro selector must be separate and preserve all legacy choice ranges");
-        legacySource->setValueNotifyingHost(2.0f / 7.0f);
+        legacySource->setValueNotifyingHost(2.0f / 3.0f);
         legacyDestination->setValueNotifyingHost(15.0f / 29.0f);
         auxiliary->setValueNotifyingHost(0.5f);
         require(legacySource->getIndex() == 2 && legacyDestination->getIndex() == 15
@@ -2222,11 +2222,15 @@ void testSampleRatesAndState()
     set(loadingOldState, "noise_level", 0.6f);
     for (const auto* id : coresynth::modulation::auxiliaryDestinationParameterIdsByRoute)
         set(loadingOldState, id, 2.0f);
+    for (const auto* id : coresynth::modulation::extraSourceParameterIdsByRoute)
+        set(loadingOldState, id, 2.0f);
     auto oldState = oldVersion.getAPVTS().copyState();
     oldState.removeChild(oldState.getChildWithProperty("id", "osc1_pulse_width"), nullptr);
     for (const auto* id : { "sub_level", "sub_wave", "sub_octave", "noise_level" })
         oldState.removeChild(oldState.getChildWithProperty("id", id), nullptr);
     for (const auto* id : coresynth::modulation::auxiliaryDestinationParameterIdsByRoute)
+        oldState.removeChild(oldState.getChildWithProperty("id", id), nullptr);
+    for (const auto* id : coresynth::modulation::extraSourceParameterIdsByRoute)
         oldState.removeChild(oldState.getChildWithProperty("id", id), nullptr);
     juce::MemoryBlock oldStateData;
     if (auto oldStateXml = oldState.createXml())
@@ -2242,6 +2246,9 @@ void testSampleRatesAndState()
     for (const auto* id : coresynth::modulation::auxiliaryDestinationParameterIdsByRoute)
         require(std::abs(loadingOldState.getAPVTS().getRawParameterValue(id)->load()) < 0.000001f,
                 "Missing auxiliary destinations must reset to Off when old state is loaded");
+    for (const auto* id : coresynth::modulation::extraSourceParameterIdsByRoute)
+        require(std::abs(loadingOldState.getAPVTS().getRawParameterValue(id)->load()) < 0.000001f,
+                "Missing extra route sources must reset to None when old state is loaded");
 
     set(source, "sub_level", 0.65f);
     set(source, "sub_wave", 1.0f);
@@ -2807,7 +2814,13 @@ void testEditor()
         require(macro != nullptr && macro->isVisible(), "Macro controls must be visible");
         checkLayout(*macro, id);
     }
+    routeSource->setSelectedItemIndex(6, juce::sendNotificationSync);
+    require(synth.getAPVTS().getRawParameterValue("mod_route1_source")->load() == 0.0f
+            && synth.getAPVTS().getRawParameterValue("mod_route1_extra_source")->load() == 3.0f,
+            "New route sources must use the extra-source parameter");
     routeSource->setSelectedItemIndex(3, juce::sendNotificationSync);
+    require(synth.getAPVTS().getRawParameterValue("mod_route1_extra_source")->load() == 0.0f,
+            "Choosing a legacy source must clear the extra source");
     routeDestination->setSelectedItemIndex(1, juce::sendNotificationSync);
     routeAux->setSelectedItemIndex(2, juce::sendNotificationSync);
     auto* routeMacro = dynamic_cast<juce::ComboBox*>(findComponent(*editor, "mod_route1_macro_source"));

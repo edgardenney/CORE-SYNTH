@@ -58,6 +58,9 @@ void restoreParameterState(juce::AudioProcessorValueTreeState& parameters, juce:
     for (const auto* id : coresynth::modulation::auxiliaryDestinationParameterIdsByRoute)
         if (!state.getChildWithProperty("id", id).isValid())
             missing.add(id);
+    for (const auto* id : coresynth::modulation::extraSourceParameterIdsByRoute)
+        if (!state.getChildWithProperty("id", id).isValid())
+            missing.add(id);
     for (const auto* id : coresynth::modulation::macroParameterIds)
         if (!state.getChildWithProperty("id", id).isValid())
             missing.add(id);
@@ -252,6 +255,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout CORESynthAudioProcessor::cre
             coresynth::modulation::auxiliaryDestinationParameterIdsByRoute[i],
             "Mod Route " + juce::String(static_cast<int>(i + 1)) + " Additional Destination",
             coresynth::modulation::auxiliaryDestinationNames(), 0));
+    for (std::size_t i = 0; i < coresynth::modulation::extraSourceParameterIdsByRoute.size(); ++i)
+        parameters.push_back(std::make_unique<juce::AudioParameterChoice>(
+            coresynth::modulation::extraSourceParameterIdsByRoute[i],
+            "Mod Route " + juce::String(static_cast<int>(i + 1)) + " Extra Source",
+            coresynth::modulation::extraSourceNames(), 0));
 
     for (std::size_t i = 0; i < coresynth::modulation::macroParameterIds.size(); ++i)
         parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
@@ -538,7 +546,9 @@ void CORESynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     for (std::size_t i = 0; i < coresynth::modulation::sourceParameterIds.size(); ++i)
     {
         routes[i] = {
-            static_cast<int>(parameterValue(apvts, coresynth::modulation::sourceParameterIds[i])),
+            coresynth::modulation::effectiveSource(
+                static_cast<int>(parameterValue(apvts, coresynth::modulation::sourceParameterIds[i])),
+                static_cast<int>(parameterValue(apvts, coresynth::modulation::extraSourceParameterIdsByRoute[i]))),
             static_cast<int>(parameterValue(apvts, coresynth::modulation::destinationParameterIdsByRoute[i])),
             static_cast<int>(parameterValue(apvts, coresynth::modulation::auxiliaryDestinationParameterIdsByRoute[i])),
             macroSnapshot.sources[i],
@@ -813,6 +823,8 @@ void CORESynthAudioProcessor::loadFactoryPreset(int index)
     set("sampler_loop", 0.0f);
     set("sampler_pan", 0.0f);
     for (const auto* id : coresynth::modulation::auxiliaryDestinationParameterIdsByRoute)
+        set(id, 0.0f);
+    for (const auto* id : coresynth::modulation::extraSourceParameterIdsByRoute)
         set(id, 0.0f);
     for (const auto* id : coresynth::modulation::macroParameterIds)
         set(id, 0.0f);
@@ -1337,7 +1349,9 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
     for (std::size_t i = 0; i < coresynth::modulation::sourceParameterIds.size(); ++i)
     {
         routes[i] = {
-            static_cast<int>(parameterValue(*parameters, coresynth::modulation::sourceParameterIds[i])),
+            coresynth::modulation::effectiveSource(
+                static_cast<int>(parameterValue(*parameters, coresynth::modulation::sourceParameterIds[i])),
+                static_cast<int>(parameterValue(*parameters, coresynth::modulation::extraSourceParameterIdsByRoute[i]))),
             static_cast<int>(parameterValue(*parameters, coresynth::modulation::destinationParameterIdsByRoute[i])),
             static_cast<int>(parameterValue(*parameters, coresynth::modulation::auxiliaryDestinationParameterIdsByRoute[i])),
             static_cast<int>(parameterValue(*parameters, coresynth::modulation::sampleDestinationParameterIdsByRoute[i])),

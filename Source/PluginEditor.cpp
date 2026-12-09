@@ -1722,6 +1722,34 @@ void CORESynthAudioProcessorEditor::addChoice(const juce::String& id, const juce
         processor.getAPVTS(), id, *choice));
 }
 
+// One combo drives the legacy four-choice source plus the extra-source parameter.
+void CORESynthAudioProcessorEditor::bindRouteSource(juce::ComboBox& combo, int route)
+{
+    choiceAttachments.removeLast();
+    auto& state = processor.getAPVTS();
+    const auto index = static_cast<std::size_t>(route);
+    auto* legacy = state.getParameter(coresynth::modulation::sourceParameterIds[index]);
+    auto* extra = state.getParameter(coresynth::modulation::extraSourceParameterIdsByRoute[index]);
+    auto* legacyValue = state.getRawParameterValue(coresynth::modulation::sourceParameterIds[index]);
+    auto* extraValue = state.getRawParameterValue(coresynth::modulation::extraSourceParameterIdsByRoute[index]);
+    auto refresh = [&combo, legacyValue, extraValue](float)
+    {
+        combo.setSelectedItemIndex(coresynth::modulation::effectiveSource(
+                                       juce::roundToInt(legacyValue->load()), juce::roundToInt(extraValue->load())),
+                                   juce::dontSendNotification);
+    };
+    auto* legacyAttachment = routeSourceAttachments.add(new juce::ParameterAttachment(*legacy, refresh));
+    auto* extraAttachment = routeSourceAttachments.add(new juce::ParameterAttachment(*extra, refresh));
+    combo.onChange = [&combo, legacyAttachment, extraAttachment]
+    {
+        const auto selected = juce::jmax(0, combo.getSelectedItemIndex());
+        const auto legacyCount = coresynth::modulation::legacySourceCount;
+        legacyAttachment->setValueAsCompleteGesture(static_cast<float>(selected < legacyCount ? selected : 0));
+        extraAttachment->setValueAsCompleteGesture(static_cast<float>(selected < legacyCount ? 0 : selected - legacyCount + 1));
+    };
+    legacyAttachment->sendInitialUpdate();
+}
+
 CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProcessor& p)
     : AudioProcessorEditor(&p), processor(p), masterMeter(p)
 {
@@ -2294,8 +2322,9 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
     {
         const auto prefix = "mod_route" + juce::String(i);
         addChoice(prefix + "_source", "Route " + juce::String(i) + " source",
-                  coresynth::modulation::sourceNames(), {});
+                  coresynth::modulation::allSourceNames(), {});
         auto* routeSource = choices.getLast();
+        bindRouteSource(*routeSource, i - 1);
         addChoice(prefix + "_destination", "Route " + juce::String(i) + " destination",
                   coresynth::modulation::destinationNames(), {});
         addChoice(prefix + "_aux_destination", "Route " + juce::String(i) + " additional target",

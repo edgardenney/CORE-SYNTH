@@ -162,6 +162,7 @@ private:
     std::vector<Page> tabPages;
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>> attachments;
     juce::OwnedArray<juce::AudioProcessorValueTreeState::ComboBoxAttachment> choiceAttachments;
+    juce::OwnedArray<juce::ParameterAttachment> routeSourceAttachments;
     juce::OwnedArray<juce::AudioProcessorValueTreeState::ButtonAttachment> wavetableAttachments;
     juce::OwnedArray<juce::AudioProcessorValueTreeState::ButtonAttachment> sampleAttachments;
     juce::OwnedArray<juce::AudioProcessorValueTreeState::ButtonAttachment> rackButtonAttachments;
@@ -187,6 +188,7 @@ private:
                  juce::Rectangle<int> bounds, juce::Colour colour);
     void addChoice(const juce::String& id, const juce::String& name,
                    const juce::StringArray& options, juce::Rectangle<int> bounds);
+    void bindRouteSource(juce::ComboBox& combo, int route);
     void showPage(Page);
     void updateRackSlotVisibility(std::size_t slot);
     void updateRackEqSelection();

@@ -84,7 +84,30 @@ inline constexpr std::array<const char*, static_cast<int>(Destination::count)> d
 
 inline juce::StringArray sourceNames()
 {
+    return { "Off", "LFO", "Envelope", "Velocity" };
+}
+
+// Sources added after the first release live in a separate parameter so automation
+// recorded against the original four-choice source keeps its meaning.
+inline constexpr int legacySourceCount = 4;
+inline constexpr std::array<const char*, routeCount> extraSourceParameterIdsByRoute {
+    "mod_route1_extra_source", "mod_route2_extra_source", "mod_route3_extra_source", "mod_route4_extra_source",
+    "mod_route5_extra_source", "mod_route6_extra_source", "mod_route7_extra_source", "mod_route8_extra_source"
+};
+
+inline juce::StringArray extraSourceNames()
+{
+    return { "None", "LFO 2", "LFO 3", "Mod Env 1", "Mod Env 2" };
+}
+
+inline juce::StringArray allSourceNames()
+{
     return { "Off", "LFO", "Envelope", "Velocity", "LFO 2", "LFO 3", "Mod Env 1", "Mod Env 2" };
+}
+
+inline int effectiveSource(int legacySource, int extraSource)
+{
+    return extraSource > 0 ? legacySourceCount - 1 + extraSource : legacySource;
 }
 
 inline juce::StringArray macroSourceNames()
