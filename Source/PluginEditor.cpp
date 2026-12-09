@@ -1028,6 +1028,17 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
         attachment->sendInitialUpdate();
         rackTypeAttachments.push_back(std::move(attachment));
         addRackButton(id("enabled"), "ON");
+        auto* editEq = rackEqEditButtons.add(new juce::TextButton("EDIT EQ"));
+        editEq->setComponentID(id("eq_edit"));
+        editEq->setName("Edit rack slot " + juce::String(static_cast<int>(i + 1)) + " parametric EQ");
+        editEq->setTooltip("Show this slot's three parametric EQ bands");
+        editEq->onClick = [this, i]
+        {
+            selectedRackEqSlot = static_cast<int>(i);
+            updateRackEqSelection();
+            repaint();
+        };
+        addChildComponent(editEq);
         for (const int direction : { -1, 1 })
         {
             auto* move = rackMoveButtons.add(new juce::TextButton(direction < 0 ? "UP" : "DOWN"));
@@ -1109,7 +1120,7 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
                 addKnob(paramId, description, {}, mint);
                 auto* slider = knobs.getLast();
                 slider->setSliderStyle(juce::Slider::LinearHorizontal);
-                slider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 42, 20);
+                slider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 70, 20);
                 slider->setName(description);
                 slider->setTooltip(description + " (frequency is limited below Nyquist)");
                 const int decimals = juce::String(field) == "frequency" ? 0
@@ -1250,6 +1261,23 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
         {
             drawPanel(g, { 20.0f, 115.0f, 1120.0f, 550.0f }, "SERIAL FX RACK",
                       "AFTER LEGACY FX  /  SLOT IDENTITIES ARE FIXED", mint);
+            if (selectedRackEqSlot >= 0)
+            {
+                g.setColour(background.withAlpha(0.55f));
+                g.fillRoundedRectangle(640.0f, 123.0f, 480.0f, 105.0f, 5.0f);
+                g.setColour(border);
+                g.drawRoundedRectangle(640.5f, 123.5f, 479.0f, 104.0f, 5.0f, 1.0f);
+                caption(g, "PARAMETRIC EQ  /  SLOT " + juce::String(selectedRackEqSlot + 1),
+                        650, 126, 400);
+                for (int band = 0; band < 3; ++band)
+                {
+                    const int x = 650 + band * 155;
+                    caption(g, "BAND " + juce::String(band + 1), x, 143, 125);
+                    caption(g, "FREQ Hz", x, 160, 52);
+                    caption(g, "Q", x, 180, 52);
+                    caption(g, "GAIN dB", x, 200, 52);
+                }
+            }
             caption(g, "SLOT", 36, 233, 48);
             caption(g, "EFFECT", 92, 233, 130);
             caption(g, "ON", 238, 233, 45);
@@ -1292,25 +1320,14 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
                             caption(g, "FREQ Hz", 620, 258 + i * 48, 90);
                             caption(g, "Q", 850, 258 + i * 48, 35);
                         }
-                        else if (choice->getSelectedId() == 10 || choice->getSelectedId() == 11)
+                        else if (choice->getSelectedId() == 11)
                         {
                             g.setColour(juce::Colours::lightgrey);
                             g.setFont(juce::Font(juce::FontOptions(9.0f)));
-                            if (choice->getSelectedId() == 10)
-                            {
-                                for (int b = 0; b < 3; ++b)
-                                    for (int field = 0; field < 3; ++field)
-                                        g.drawText(juce::String(b + 1) + (field == 0 ? " Hz" : field == 1 ? " Q" : " dB"),
-                                                   490 + (b * 3 + field) * 53, 246 + i * 48, 52, 12,
-                                                   juce::Justification::centred);
-                            }
-                            else
-                            {
-                                const std::array<const char*, 5> names {"100 Hz", "250 Hz", "500 Hz", "1 kHz", "2 kHz"};
-                                for (int b = 0; b < 5; ++b)
-                                    g.drawText(juce::String(names[static_cast<std::size_t>(b)]) + " dB", 490 + b * 95, 246 + i * 48,
-                                               90, 12, juce::Justification::centred);
-                            }
+                            const std::array<const char*, 5> names {"100 Hz", "250 Hz", "500 Hz", "1 kHz", "2 kHz"};
+                            for (int b = 0; b < 5; ++b)
+                                g.drawText(juce::String(names[static_cast<std::size_t>(b)]) + " dB", 490 + b * 95, 246 + i * 48,
+                                           90, 12, juce::Justification::centred);
                         }
                     }
             }
@@ -1468,12 +1485,14 @@ void CORESynthAudioProcessorEditor::resized()
         setKnob(id("dc_cutoff"), { 490, y, 120, 28 });
         setKnob(id("filter_frequency"), { 490, y, 120, 28 });
         setKnob(id("filter_q"), { 720, y, 120, 28 });
+        if (rackEqEditButtons.size() > static_cast<int>(i))
+            rackEqEditButtons[static_cast<int>(i)]->setBounds(490, y, 105, 28);
         for (int b = 0; b < 3; ++b)
         {
             const std::array<const char*, 3> fields {"frequency", "q", "gain"};
             for (int field = 0; field < 3; ++field)
                 setKnob(coresynth::effects::eqParameterId(i, b, fields[static_cast<std::size_t>(field)]),
-                        { 490 + (b * 3 + field) * 53, y + 7, 52, 25 });
+                        { 700 + b * 155, 158 + field * 20, 100, 20 });
         }
         for (int b = 0; b < 5; ++b)
             setKnob(coresynth::effects::eqParameterId(i, b, "gain", true),
@@ -1545,10 +1564,45 @@ void CORESynthAudioProcessorEditor::updateRackSlotVisibility(std::size_t slot)
             knob->setVisible(currentPage == Page::rack && selected == 5);
         else if (name == id("filter_frequency") || name == id("filter_q"))
             knob->setVisible(currentPage == Page::rack && selected >= 6 && selected <= 9);
-        else if (name.startsWith(id("eq")))
-            knob->setVisible(currentPage == Page::rack && selected == 10);
         else if (name.startsWith(id("graphic")))
             knob->setVisible(currentPage == Page::rack && selected == 11);
+    }
+    updateRackEqSelection();
+}
+
+void CORESynthAudioProcessorEditor::updateRackEqSelection()
+{
+    std::array<bool, coresynth::effects::EffectsRackCore::slotCount> available {};
+    for (std::size_t slot = 0; slot < available.size(); ++slot)
+        for (auto* choice : choices)
+            if (choice->getComponentID() == coresynth::effects::slotParameterId(slot, "type"))
+                available[slot] = choice->getSelectedId() == 10;
+
+    if (selectedRackEqSlot < 0 || !available[static_cast<std::size_t>(selectedRackEqSlot)])
+    {
+        selectedRackEqSlot = -1;
+        for (std::size_t slot = 0; slot < available.size(); ++slot)
+            if (available[slot])
+            {
+                selectedRackEqSlot = static_cast<int>(slot);
+                break;
+            }
+    }
+
+    for (std::size_t slot = 0; slot < available.size(); ++slot)
+    {
+        const auto selected = selectedRackEqSlot == static_cast<int>(slot);
+        if (slot < static_cast<std::size_t>(rackEqEditButtons.size()))
+        {
+            auto* button = rackEqEditButtons[static_cast<int>(slot)];
+            button->setVisible(currentPage == Page::rack && available[slot]);
+            button->setToggleState(selected, juce::dontSendNotification);
+            button->setButtonText(selected ? "EDITING" : "EDIT EQ");
+        }
+        const auto prefix = coresynth::effects::slotParameterId(slot, "eq");
+        for (auto* knob : knobs)
+            if (knob->getComponentID().startsWith(prefix))
+                knob->setVisible(currentPage == Page::rack && selected);
     }
 }
 

@@ -113,6 +113,7 @@ private:
     juce::OwnedArray<juce::TextButton> tabs;
     juce::OwnedArray<juce::TextButton> rackButtons;
     juce::OwnedArray<juce::TextButton> rackMoveButtons;
+    juce::OwnedArray<juce::TextButton> rackEqEditButtons;
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>> attachments;
     juce::OwnedArray<juce::AudioProcessorValueTreeState::ComboBoxAttachment> choiceAttachments;
     juce::OwnedArray<juce::AudioProcessorValueTreeState::ButtonAttachment> wavetableAttachments;
@@ -128,6 +129,7 @@ private:
     juce::Label presetDescription;
     juce::Label rackStatus;
     Page currentPage = Page::oscillator;
+    int selectedRackEqSlot = -1;
     int currentPreset = -1;
 
     void addKnob(const juce::String& id, const juce::String& name,
@@ -136,6 +138,7 @@ private:
                    const juce::StringArray& options, juce::Rectangle<int> bounds);
     void showPage(Page);
     void updateRackSlotVisibility(std::size_t slot);
+    void updateRackEqSelection();
     void updateRackStatus();
     void timerCallback() override;
     void refreshPresetList();

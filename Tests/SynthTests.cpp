@@ -2828,6 +2828,72 @@ void testEditor()
     eqGain->setValue(8, juce::sendNotificationSync);
     require(std::abs(synth.getAPVTS().getRawParameterValue("rack1_eq2_gain")->load() - 8) < 0.001f,
             "Parametric EQ control must update host");
+    auto* editEq1 = dynamic_cast<juce::Button*>(findComponent(*editor, "rack1_eq_edit"));
+    require(editEq1 && editEq1->isVisible() && editEq1->getToggleState(),
+            "First parametric EQ must be selected for editing");
+    set(synth, "rack2_type", 10);
+    auto* simultaneousGraphic = findComponent(*editor, "rack2_graphic5_gain");
+    require(simultaneousGraphic && simultaneousGraphic->isVisible() && rackControlVisible("eq2_gain"),
+            "Parametric detail and another slot's graphic EQ must be visible together");
+    checkLayout(*simultaneousGraphic, "rack2_graphic5_gain");
+    for (int band = 1; band <= 3; ++band)
+        for (const auto* field : { "frequency", "q", "gain" })
+        {
+            const auto id = "rack1_eq" + juce::String(band) + "_" + field;
+            auto* slider = dynamic_cast<juce::Slider*>(findComponent(*editor, id));
+            const auto value = juce::String(field) == "frequency" ? 20000.0
+                             : juce::String(field) == "q" ? 10.0 : -24.0;
+            set(synth, id.toRawUTF8(), static_cast<float>(value));
+            juce::Label* textBox = nullptr;
+            for (auto* child : slider->getChildren())
+                if (auto* label = dynamic_cast<juce::Label*>(child))
+                    textBox = label;
+            require(textBox && textBox->isEditable()
+                    && textBox->getText() == slider->getTextFromValue(value)
+                    && textBox->getFont().getStringWidthFloat(textBox->getText())
+                        <= static_cast<float>(textBox->getBorderSize().subtractedFrom(textBox->getLocalBounds()).getWidth()),
+                    "EQ value must be editable and fit without ellipsis");
+        }
+    auto* frequency = dynamic_cast<juce::Slider*>(findComponent(*editor, "rack1_eq1_frequency"));
+    juce::Label* frequencyText = nullptr;
+    for (auto* child : frequency->getChildren())
+        if (auto* label = dynamic_cast<juce::Label*>(child))
+            frequencyText = label;
+    require(frequencyText != nullptr, "Frequency text box must exist");
+    frequencyText->showEditor();
+    auto* textEditor = frequencyText->getCurrentTextEditor();
+    require(textEditor && textEditor->getWantsKeyboardFocus(), "EQ text entry must accept keyboard focus");
+    set(synth, "rack2_graphic5_gain", 5);
+    require(frequencyText->getCurrentTextEditor() == textEditor, "Unrelated automation must not close EQ entry");
+    textEditor->setText("12345");
+    frequencyText->hideEditor(false);
+    require(std::abs(synth.getAPVTS().getRawParameterValue("rack1_eq1_frequency")->load() - 12345) < 0.1f,
+            "Typed EQ frequency must update its host parameter");
+    set(synth, "rack3_type", 9);
+    auto* editEq3 = dynamic_cast<juce::Button*>(findComponent(*editor, "rack3_eq_edit"));
+    require(editEq3 && editEq3->isVisible() && !editEq3->getToggleState(),
+            "Another parametric EQ must offer a selection button");
+    editEq3->onClick();
+    require(editEq3->getToggleState() && !rackControlVisible("eq2_gain")
+            && findComponent(*editor, "rack3_eq2_gain")->isVisible()
+            && simultaneousGraphic->isVisible(), "EQ selection must preserve the graphic slot");
+    set(synth, "rack3_type", 0);
+    require(editEq1->getToggleState() && rackControlVisible("eq2_gain"),
+            "Removing the selected EQ must select a remaining one");
+    editor->setSize(1280, 800);
+    require(rackControlVisible("eq2_gain") && simultaneousGraphic->isVisible()
+            && editor->getLocalBounds().contains(findComponent(*editor, "rack1_eq3_gain")->getBounds()),
+            "EQ controls must remain accessible when the editor is resized");
+    editor->setSize(1160, 720);
+    juce::MemoryBlock eqGuiState;
+    synth.getStateInformation(eqGuiState);
+    set(synth, "rack1_type", 0);
+    require(!rackControlVisible("eq2_gain"), "EQ details must hide when its type changes");
+    restore(synth, eqGuiState);
+    require(rackControlVisible("eq2_gain") && simultaneousGraphic->isVisible()
+            && std::abs(synth.getAPVTS().getRawParameterValue("rack1_eq1_frequency")->load() - 12345) < 0.1f,
+            "Restored EQ state must restore the editable detail and value");
+    set(synth, "rack2_type", 0);
     visibleControls = rackBaseControls;
     rackType->setSelectedId(11, juce::sendNotificationSync);
     for (int band = 1; band <= 5; ++band)

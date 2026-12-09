@@ -24,6 +24,9 @@ Eksperimentāls 16 balsu polifonisks sintezators. Idejas autors un veidotājs:
   Q (0.1–10) un gain (−24 līdz +24 dB). Graphic EQ ir piecas fiksētas
   peaking joslas (100, 250, 500, 1000, 2000 Hz, Q 1.4) ar gain vadību
   (−24 līdz +24 dB). Katru vērtību var mainīt vai ievadīt tās laukā.
+  Parametric EQ slotā izvēlies EDIT EQ: augšējā panelī vienlaikus redzamas
+  visas trīs joslas. Ja šādu slotu ir vairāki, EDIT EQ pārslēdz rediģējamo
+  slotu, nemainot tā vērtības vai apstrādes secību.
   Katram slotam ir
   ieslēgšana, mix un efekta parametri; ORDER nosaka secību, vienādus ORDER
   sakārto pēc slota numura; UP/DOWN pārkārto slotus. RACK ON, INPUT, OUTPUT un RACK MIX vada visu rindu.
