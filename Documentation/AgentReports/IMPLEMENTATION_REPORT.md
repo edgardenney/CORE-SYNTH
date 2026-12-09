@@ -16,9 +16,12 @@ Inventory of code actually present in the inspected working project:
   sources. Continuous targets cover all oscillator level/tune/pan/pulse-width
   parameters, filter cutoff/resonance, master and drive/delay/reverb controls.
   The original fixed modulation parameters remain for state/preset compatibility.
-- The user confirmed external MIDI Learn/controller mapping as a separate
-  requirement in addition to internal LFO/ADSR modulation; MIDI Learn is not
-  implemented yet.
+- The user clarified that mapping means internal modulation assignment. The
+  reference additionally requests an assignable macro bank, multiple
+  LFO/envelope sources, custom path/MSEG shapes and performance sources. The
+  current implementation remains one LFO, one ADSR, velocity and eight routes;
+  the expanded modulation system is not yet implemented. External MIDI Learn
+  was a misinterpretation and is not in the confirmed scope.
 - OSC, MIX, FX, MATRIX, GLOBAL and PRESETS UI pages; the factory catalog
   defines 200 named/genre-tagged presets and generates parameters
   algorithmically from metadata.

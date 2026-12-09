@@ -20,6 +20,21 @@ lanes. Reconcile this product layout with the DSP/resource model before
 implementing additional engines. Do not claim dedicated sub/noise or
 wavetable/granular modules are implemented yet.
 
+## User-provided modulation reference
+
+The user clarified that their mapping/modulation example means an internal
+modulation system, not external MIDI Learn. Use it as a functional reference
+for an assignable macro bank, multiple envelope/LFO sources, custom path/MSEG
+shapes, performance sources such as velocity/note, and visible source-to-
+destination assignments. Macro controls should be able to affect one or more
+destinations; routes need editable depth and clear assignment feedback.
+Implement an original, readable layout and behavior rather than copying the
+reference's exact graphics or arrangement.
+
+The current build only has one LFO, one ADSR envelope, velocity, and eight
+assignable routes. Multiple LFOs/envelopes, custom MSEG, and an assignable
+macro bank remain future work; do not imply they are already present.
+
 ## Original design direction
 
 - An opaque, dark studio instrument with a graphite chassis and restrained
@@ -57,15 +72,13 @@ Interaction should be shared; appearance can vary by family:
 - Double-click resets to parameter default; typed numeric entry is available.
 - Host automation remains attached to the same stable parameter IDs and reports
   user gestures to the host.
-- Keep two distinct workflows: internal modulation assignment (LFO and ADSR
-  envelope to a synth destination) and external MIDI Learn (a hardware CC
-  controlling a parameter). The current modulation matrix already offers LFO,
-  envelope and velocity sources; MIDI Learn is still to be implemented.
-- MIDI Learn should show the assigned CC and support replacing or clearing a
-  binding. Decide whether mappings are stored per project/preset or globally,
-  and how duplicate CC assignments behave, before implementation.
+- Internal modulation assignment is the confirmed mapping workflow: choose a
+  source, assign one or more compatible destinations, set depth/polarity, and
+  show the assignment on both the source and destination controls where useful.
+- External MIDI Learn is not what the user meant by this reference and is not
+  included in the confirmed scope.
 - Right-click offers only actions that exist (reset, typed entry, copy/paste,
-  MIDI Learn or modulation assignment).
+  modulation assignment).
 - Do not add decorative controls or claim modulation where a destination is not
   implemented.
 - Contrast values and Windows DPI behavior must be measured before calling the
@@ -79,7 +92,8 @@ Interaction should be shared; appearance can vary by family:
   four selectable generator lanes; document the final mapping before coding.
 - Wavetable/granular visualizer behavior and asset-selection interaction.
 - Harmonic editor and spectrum update policy.
-- MIDI Learn mapping persistence and behavior when a CC is already assigned.
+- Macro count, destination multiplicity, and whether macro values are per-preset.
+- Modulation route capacity, bipolar depth behavior, and custom curve editing.
 - Preset browser list/table, favorites, tags and current-preset modified state.
 - Modulation drag/drop and live-ring interaction.
 
