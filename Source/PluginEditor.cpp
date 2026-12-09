@@ -108,6 +108,166 @@ void caption(juce::Graphics& g, const juce::String& s, int x, int y, int width)
     g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)).withExtraKerningFactor(0.06f));
     g.drawText(s, x, y, width, 15, juce::Justification::centredLeft);
 }
+
+// Each oscillator is styled like a different hardware module: 1 = skirted knob with an
+// aluminium cap, 2 = matte knob with a wide white pointer, 3 = scalloped knob with a dot.
+void drawHardwareKnob(juce::Graphics& g, float cx, float cy, float radius, float angle,
+                      float startAngle, float endAngle, bool bipolar, juce::Colour accent,
+                      float alpha, int style)
+{
+    const auto onCircle = [cx, cy](float a, float r)
+    {
+        return juce::Point<float>(cx + std::sin(a) * r, cy - std::cos(a) * r);
+    };
+
+    g.setColour(juce::Colours::white.withAlpha(0.34f * alpha));
+    for (int tick = 0; tick <= 10; ++tick)
+    {
+        const auto a = startAngle + (endAngle - startAngle) * static_cast<float>(tick) / 10.0f;
+        const bool major = tick == 0 || tick == 5 || tick == 10;
+        g.drawLine(juce::Line<float>(onCircle(a, radius - (major ? 4.5f : 3.0f)), onCircle(a, radius)),
+                   major ? 1.4f : 0.9f);
+    }
+
+    const auto arcRadius = radius - 6.5f;
+    const auto arcStart = bipolar ? (startAngle + endAngle) * 0.5f : startAngle;
+    if (std::abs(angle - arcStart) > 0.001f)
+    {
+        juce::Path value;
+        value.addCentredArc(cx, cy, arcRadius, arcRadius, 0.0f,
+                            juce::jmin(arcStart, angle), juce::jmax(arcStart, angle), true);
+        glowStroke(g, value, accent, 1.6f);
+    }
+
+    const auto body = radius - 9.0f;
+    if (body < 4.0f)
+        return;
+    const auto bodyRect = juce::Rectangle<float>(body * 2.0f, body * 2.0f).withCentre({ cx, cy });
+    g.setColour(juce::Colours::black.withAlpha(0.6f * alpha));
+    g.fillEllipse(bodyRect.translated(0.0f, 3.0f).expanded(1.0f));
+
+    if (style == 3)
+    {
+        juce::Path scallop;
+        constexpr int notches = 14;
+        for (int n = 0; n <= notches * 4; ++n)
+        {
+            const auto a = juce::MathConstants<float>::twoPi * static_cast<float>(n) / (notches * 4.0f);
+            const auto r = body * (1.0f - 0.07f * (0.5f + 0.5f * std::cos(a * notches)));
+            const auto point = juce::Point<float>(cx + std::sin(a) * r, cy - std::cos(a) * r);
+            if (n == 0)
+                scallop.startNewSubPath(point);
+            else
+                scallop.lineTo(point);
+        }
+        scallop.closeSubPath();
+        g.setGradientFill(juce::ColourGradient(juce::Colour::fromRGB(58, 60, 66).withMultipliedAlpha(alpha),
+                                               cx, cy - body, juce::Colour::fromRGB(10, 10, 12).withMultipliedAlpha(alpha),
+                                               cx, cy + body, false));
+        g.fillPath(scallop);
+        const auto cap = bodyRect.reduced(body * 0.24f);
+        g.setGradientFill(juce::ColourGradient(juce::Colour::fromRGB(44, 46, 52).withMultipliedAlpha(alpha),
+                                               cx, cap.getY(), juce::Colour::fromRGB(16, 16, 19).withMultipliedAlpha(alpha),
+                                               cx, cap.getBottom(), false));
+        g.fillEllipse(cap);
+        g.setColour(juce::Colours::white.withAlpha(0.12f * alpha));
+        g.drawEllipse(cap, 1.0f);
+        const auto dotSize = juce::jmax(3.0f, body * 0.16f);
+        g.setColour(juce::Colours::white.withAlpha(0.95f * alpha));
+        g.fillEllipse(juce::Rectangle<float>(dotSize, dotSize).withCentre(onCircle(angle, body * 0.6f)));
+        return;
+    }
+
+    g.setGradientFill(juce::ColourGradient(juce::Colour::fromRGB(46, 48, 54).withMultipliedAlpha(alpha),
+                                           cx, cy - body, juce::Colour::fromRGB(8, 8, 10).withMultipliedAlpha(alpha),
+                                           cx, cy + body, false));
+    g.fillEllipse(bodyRect);
+
+    if (style == 1)
+    {
+        g.setColour(juce::Colours::black.withAlpha(0.55f * alpha));
+        for (int ridge = 0; ridge < 36; ++ridge)
+        {
+            const auto a = juce::MathConstants<float>::twoPi * static_cast<float>(ridge) / 36.0f;
+            g.drawLine(juce::Line<float>(onCircle(a, body * 0.8f), onCircle(a, body)), 1.0f);
+        }
+        const auto cap = bodyRect.reduced(body * 0.36f);
+        g.setGradientFill(juce::ColourGradient(juce::Colour::fromRGB(226, 228, 232).withMultipliedAlpha(alpha),
+                                               cap.getX(), cap.getY(),
+                                               juce::Colour::fromRGB(118, 122, 130).withMultipliedAlpha(alpha),
+                                               cap.getRight(), cap.getBottom(), false));
+        g.fillEllipse(cap);
+        g.setColour(juce::Colours::white.withAlpha(0.25f * alpha));
+        for (float r = cap.getWidth() * 0.12f; r < cap.getWidth() * 0.5f; r += 2.0f)
+            g.drawEllipse(juce::Rectangle<float>(r * 2.0f, r * 2.0f).withCentre({ cx, cy }), 0.4f);
+        g.setColour(juce::Colours::white.withAlpha(0.95f * alpha));
+        g.drawLine(juce::Line<float>(onCircle(angle, body * 0.66f), onCircle(angle, body * 0.97f)), 2.2f);
+        g.setColour(juce::Colour::fromRGB(30, 32, 36).withMultipliedAlpha(alpha));
+        g.drawLine(juce::Line<float>(onCircle(angle, body * 0.12f), onCircle(angle, body * 0.6f)), 1.4f);
+        return;
+    }
+
+    g.setGradientFill(juce::ColourGradient(juce::Colours::white.withAlpha(0.18f * alpha), cx, bodyRect.getY(),
+                                           juce::Colours::white.withAlpha(0.0f), cx, cy, false));
+    g.drawEllipse(bodyRect.reduced(1.0f), 1.0f);
+    const auto side = angle + juce::MathConstants<float>::halfPi;
+    juce::Path wedge;
+    wedge.startNewSubPath(onCircle(angle, body * 0.96f));
+    wedge.lineTo(cx + std::sin(side) * body * 0.13f, cy - std::cos(side) * body * 0.13f);
+    wedge.lineTo(onCircle(angle + juce::MathConstants<float>::pi, body * 0.1f));
+    wedge.lineTo(cx - std::sin(side) * body * 0.13f, cy + std::cos(side) * body * 0.13f);
+    wedge.closeSubPath();
+    g.setColour(juce::Colours::white.withAlpha(0.95f * alpha));
+    g.fillPath(wedge);
+}
+
+void drawScrew(juce::Graphics& g, float cx, float cy)
+{
+    const auto head = juce::Rectangle<float>(9.0f, 9.0f).withCentre({ cx, cy });
+    g.setGradientFill(juce::ColourGradient(juce::Colour::fromRGB(170, 174, 182), head.getX(), head.getY(),
+                                           juce::Colour::fromRGB(70, 74, 82), head.getRight(), head.getBottom(), false));
+    g.fillEllipse(head);
+    g.setColour(juce::Colours::black.withAlpha(0.6f));
+    g.drawEllipse(head, 0.8f);
+    g.drawLine(cx - 3.0f, cy - 1.5f, cx + 3.0f, cy + 1.5f, 1.2f);
+}
+
+void drawModuleFaceplate(juce::Graphics& g, juce::Rectangle<float> area, int style, juce::Colour accent)
+{
+    {
+        juce::Graphics::ScopedSaveState state(g);
+        juce::Path shape;
+        shape.addRoundedRectangle(area.withTrimmedTop(36.0f), 9.0f);
+        g.reduceClipRegion(shape);
+        if (style == 1)
+        {
+            for (float y = area.getY() + 36.0f; y < area.getBottom(); y += 2.0f)
+            {
+                const auto shade = 0.012f + 0.02f * (0.5f + 0.5f * std::sin(y * 1.7f + std::sin(y * 0.23f) * 4.0f));
+                g.setColour(juce::Colours::white.withAlpha(shade));
+                g.fillRect(area.getX(), y, area.getWidth(), 1.0f);
+            }
+        }
+        else if (style == 2)
+        {
+            g.setColour(accent.withAlpha(0.18f));
+            const auto mid = area.getCentreX();
+            g.drawLine(mid, area.getY() + 100.0f, mid, area.getY() + 165.0f, 1.0f);
+            g.drawRoundedRectangle(area.getX() + 10.0f, area.getY() + 162.0f, area.getWidth() - 20.0f, 92.0f, 6.0f, 1.0f);
+            g.drawLine(area.getX() + 10.0f, area.getY() + 208.0f, area.getX() + 20.0f, area.getY() + 208.0f, 1.0f);
+            g.drawLine(area.getRight() - 20.0f, area.getY() + 208.0f, area.getRight() - 10.0f, area.getY() + 208.0f, 1.0f);
+        }
+        else
+        {
+            g.setColour(juce::Colours::white.withAlpha(0.022f));
+            for (float d = -area.getHeight(); d < area.getWidth(); d += 9.0f)
+                g.drawLine(area.getX() + d, area.getBottom(), area.getX() + d + area.getHeight(), area.getY(), 3.0f);
+        }
+    }
+    drawScrew(g, area.getRight() - 11.0f, area.getY() + 17.0f);
+    drawScrew(g, area.getX() + 9.0f, area.getBottom() - 9.0f);
+    drawScrew(g, area.getRight() - 9.0f, area.getBottom() - 9.0f);
+}
 }
 
 CORESynthAudioProcessorEditor::SynthLookAndFeel::SynthLookAndFeel()
@@ -145,6 +305,19 @@ void CORESynthAudioProcessorEditor::SynthLookAndFeel::drawRotarySlider(
     if (active)
         accent = accent.brighter(0.25f);
     const auto angle = startAngle + position * (endAngle - startAngle);
+
+    if (const int hardwareStyle = static_cast<int>(slider.getProperties().getWithDefault("knobStyle", 0));
+        hardwareStyle > 0)
+    {
+        drawHardwareKnob(g, cx, cy, radius, angle, startAngle, endAngle,
+                         slider.getMinimum() < 0.0 && slider.getMaximum() > 0.0, accent, alpha, hardwareStyle);
+        if (slider.hasKeyboardFocus(true))
+        {
+            g.setColour(foreground.withAlpha(0.8f));
+            g.drawEllipse(juce::Rectangle<float>(radius * 2.0f, radius * 2.0f).withCentre({ cx, cy }), 1.0f);
+        }
+        return;
+    }
 
     const auto trackRadius = radius - 3.0f;
     const auto trackWidth = juce::jlimit(2.0f, 4.0f, radius * 0.11f);
@@ -1716,8 +1889,10 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
             for (int i = 0; i < 3; ++i)
             {
                 const int x = 20 + i * 282;
-                drawPanel(g, { static_cast<float>(x), 112.0f, 272.0f, 262.0f },
-                          "OSCILLATOR  /  0" + juce::String(i + 1), {}, mint, 145.0f);
+                static const juce::StringArray moduleNames { "HELIX", "DUAL", "BLAST" };
+                const juce::Rectangle<float> moduleArea { static_cast<float>(x), 112.0f, 272.0f, 262.0f };
+                drawPanel(g, moduleArea, "OSC 0" + juce::String(i + 1) + "  /  " + moduleNames[i], {}, mint, 120.0f);
+                drawModuleFaceplate(g, moduleArea, i + 1, mint);
                 const auto prefix = "osc" + juce::String(i + 1);
                 const bool sampleOn = processor.getAPVTS().getRawParameterValue(prefix + "_sample_enabled")->load() >= 0.5f;
                 const bool wavetableOn = processor.getAPVTS().getRawParameterValue(prefix + "_wavetable")->load() >= 0.5f;
@@ -2245,12 +2420,37 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
                         choice->setBounds(bounds);
             };
             const bool mix = page == Page::mix;
-            moveKnob(prefix + "_level", { x + (mix ? 30 : 100), mix ? 335 : 280, 72, 72 });
-            moveKnob(prefix + "_pan", { x + 170, 335, 72, 72 });
-            moveKnob(prefix + "_detune", { x + 16, mix ? 460 : 280, 72, 72 });
-            moveKnob(prefix + "_pulse_width", { x + 184, mix ? 460 : 280, 72, 72 });
-            moveKnob(prefix + "_wt_position", { x + 184, mix ? 460 : 280, 72, 72 });
-            moveKnob(prefix + "_sample_position", { x + 184, mix ? 460 : 280, 72, 72 });
+            for (auto* knob : knobs)
+                if (knob->getComponentID().startsWith(prefix + "_"))
+                {
+                    knob->getProperties().set("knobStyle", mix || i == 3 ? 0 : i + 1);
+                    knob->repaint();
+                }
+            if (!mix && i < 3)
+            {
+                // Distinct hardware-style knob arrangement for each oscillator module.
+                const std::array<std::array<juce::Rectangle<int>, 3>, 3> arrangement {{
+                    {{ { x + 16, 279, 76, 76 }, { x + 118, 291, 60, 60 }, { x + 196, 291, 60, 60 } }},
+                    {{ { x + 18, 291, 60, 60 }, { x + 98, 279, 76, 76 }, { x + 194, 291, 60, 60 } }},
+                    {{ { x + 18, 280, 64, 64 }, { x + 106, 296, 60, 60 }, { x + 190, 280, 64, 64 } }}
+                }};
+                const auto& slots = arrangement[static_cast<std::size_t>(i)];
+                moveKnob(prefix + "_detune", slots[0]);
+                moveKnob(prefix + "_level", slots[1]);
+                moveKnob(prefix + "_pulse_width", slots[2]);
+                moveKnob(prefix + "_wt_position", slots[2]);
+                moveKnob(prefix + "_sample_position", slots[2]);
+                moveKnob(prefix + "_pan", { x + 170, 335, 72, 72 });
+            }
+            else
+            {
+                moveKnob(prefix + "_level", { x + (mix ? 30 : 100), mix ? 335 : 280, 72, 72 });
+                moveKnob(prefix + "_pan", { x + 170, 335, 72, 72 });
+                moveKnob(prefix + "_detune", { x + 16, mix ? 460 : 280, 72, 72 });
+                moveKnob(prefix + "_pulse_width", { x + 184, mix ? 460 : 280, 72, 72 });
+                moveKnob(prefix + "_wt_position", { x + 184, mix ? 460 : 280, 72, 72 });
+                moveKnob(prefix + "_sample_position", { x + 184, mix ? 460 : 280, 72, 72 });
+            }
             const juce::StringArray grainIds {
                 prefix + "_grain_size", prefix + "_grain_density",
                 prefix + "_grain_position", prefix + "_grain_pitch"

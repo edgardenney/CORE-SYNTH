@@ -2069,7 +2069,8 @@ void testMacroParametersAndState()
         auto* legacyDestination = dynamic_cast<juce::AudioParameterChoice*>(source.getAPVTS().getParameter("mod_route1_destination"));
         auto* auxiliary = dynamic_cast<juce::AudioParameterChoice*>(source.getAPVTS().getParameter("mod_route1_aux_destination"));
         auto* macroSource = dynamic_cast<juce::AudioParameterChoice*>(source.getAPVTS().getParameter("mod_route1_macro_source"));
-        require(legacySource != nullptr && legacySource->choices.size() == 4
+        require(legacySource != nullptr && legacySource->choices.size() == 8
+                && legacySource->choices[3] == "Velocity"
                 && legacyDestination != nullptr && legacyDestination->choices.size() == 30
                 && auxiliary != nullptr && auxiliary->choices.size() == 3
                 && macroSource != nullptr && macroSource->choices.size() == 9 && macroSource->getIndex() == 0,
