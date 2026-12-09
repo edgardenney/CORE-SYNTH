@@ -146,6 +146,28 @@ void drawHardwareKnob(juce::Graphics& g, float cx, float cy, float radius, float
     g.setColour(juce::Colours::black.withAlpha(0.6f * alpha));
     g.fillEllipse(bodyRect.translated(0.0f, 3.0f).expanded(1.0f));
 
+    if (style == 12)
+    {
+        juce::Path scale;
+        scale.addCentredArc(cx, cy, body + 4.5f, body + 4.5f, 0.0f, startAngle, endAngle, true);
+        g.setColour(juce::Colours::white.withAlpha(0.85f * alpha));
+        g.strokePath(scale, juce::PathStrokeType(1.6f));
+        g.setColour(juce::Colours::black.withAlpha(0.5f * alpha));
+        g.fillEllipse(bodyRect.translated(0.0f, 3.0f));
+        g.setGradientFill(juce::ColourGradient(juce::Colour::fromRGB(70, 72, 78).withMultipliedAlpha(alpha),
+                                               cx - body * 0.4f, cy - body * 0.8f,
+                                               juce::Colour::fromRGB(4, 4, 5).withMultipliedAlpha(alpha),
+                                               cx + body * 0.5f, cy + body, false));
+        g.fillEllipse(bodyRect);
+        g.setColour(juce::Colours::white.withAlpha(0.18f * alpha));
+        g.drawEllipse(bodyRect.reduced(body * 0.18f), 1.0f);
+        g.setColour(juce::Colours::white.withAlpha(0.22f * alpha));
+        g.fillEllipse(cx - body * 0.45f, cy - body * 0.75f, body * 0.6f, body * 0.3f);
+        g.setColour(juce::Colours::white.withAlpha(0.95f * alpha));
+        g.drawLine(juce::Line<float>(onCircle(angle, body * 0.35f), onCircle(angle, body * 0.95f)), 2.6f);
+        return;
+    }
+
     if (style == 11)
     {
         g.setColour(juce::Colours::black.withAlpha(0.45f * alpha));
@@ -516,6 +538,55 @@ void drawKnobOrnament(juce::Graphics& g, juce::Point<float> centre, float radius
             break;
         }
     }
+}
+
+// 4ms Quad Pingable LFO-style strip: black plate, white swoosh bands, jacks and a coloured LED.
+void drawQuadLfoStrip(juce::Graphics& g, juce::Rectangle<float> strip, juce::Colour led)
+{
+    juce::Graphics::ScopedSaveState state(g);
+    juce::Path shape;
+    shape.addRoundedRectangle(strip, 7.0f);
+    g.setColour(juce::Colour::fromRGB(6, 6, 7).withAlpha(0.94f));
+    g.fillPath(shape);
+    g.reduceClipRegion(shape);
+
+    const auto x0 = strip.getX();
+    const auto y0 = strip.getY();
+    const auto h = strip.getHeight();
+    const auto white = juce::Colour::fromRGB(236, 236, 232);
+    juce::Path upper;
+    upper.startNewSubPath(x0 - 4.0f, y0 + 12.0f);
+    upper.lineTo(x0 + 96.0f, y0 + 12.0f);
+    upper.cubicTo(x0 + 128.0f, y0 + 12.0f, x0 + 118.0f, y0 + h, x0 + 152.0f, y0 + h + 8.0f);
+    juce::Path lower;
+    lower.startNewSubPath(x0 - 4.0f, y0 + h - 13.0f);
+    lower.lineTo(x0 + 74.0f, y0 + h - 13.0f);
+    lower.cubicTo(x0 + 94.0f, y0 + h - 13.0f, x0 + 98.0f, y0 + h - 26.0f, x0 + 104.0f, y0 + h - 40.0f);
+    g.setColour(white);
+    g.strokePath(upper, juce::PathStrokeType(11.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.strokePath(lower, juce::PathStrokeType(8.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+    const auto midY = y0 + h * 0.5f - 2.0f;
+    for (const auto jackX : { x0 + 28.0f, x0 + 128.0f })
+    {
+        const auto jackY = jackX < x0 + 100.0f ? midY : y0 + h - 22.0f;
+        g.setGradientFill(juce::ColourGradient(juce::Colour::fromRGB(210, 212, 214), jackX, jackY - 10.0f,
+                                               juce::Colour::fromRGB(110, 112, 116), jackX, jackY + 10.0f, false));
+        g.fillEllipse(jackX - 10.0f, jackY - 10.0f, 20.0f, 20.0f);
+        g.setColour(juce::Colour::fromRGB(60, 62, 66));
+        g.drawEllipse(jackX - 7.0f, jackY - 7.0f, 14.0f, 14.0f, 1.2f);
+        g.setColour(juce::Colours::black);
+        g.fillEllipse(jackX - 4.0f, jackY - 4.0f, 8.0f, 8.0f);
+    }
+
+    const juce::Point<float> ledCentre { x0 + 66.0f, midY };
+    g.setGradientFill(juce::ColourGradient(led.withAlpha(0.55f), ledCentre.x, ledCentre.y,
+                                           led.withAlpha(0.0f), ledCentre.x + 16.0f, ledCentre.y, true));
+    g.fillEllipse(ledCentre.x - 16.0f, ledCentre.y - 16.0f, 32.0f, 32.0f);
+    g.setColour(led);
+    g.fillEllipse(ledCentre.x - 5.5f, ledCentre.y - 5.5f, 11.0f, 11.0f);
+    g.setColour(juce::Colours::white.withAlpha(0.7f));
+    g.fillEllipse(ledCentre.x - 2.5f, ledCentre.y - 3.5f, 3.5f, 3.0f);
 }
 
 // Black panel with gold signal-flow traces and white silkscreen accents.
@@ -2456,6 +2527,7 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
                     coresynth::modulation::lfoSyncIds[index])->load() >= 0.5f;
                 drawPanel(g, { x, 112.0f, 370.0f, 298.0f }, "LFO  /  0" + juce::String(i + 1),
                           synced ? "TEMPO SYNC" : "FREE RUN", lfoColours[index]);
+                drawQuadLfoStrip(g, { x + 8.0f, 318.0f, 354.0f, 86.0f }, lfoColours[index]);
                 if (i == 0)
                 {
                     caption(g, "SHAPE  /  SYNC  /  DIVISION", 36, 274, 300);
@@ -2530,7 +2602,7 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
     for (auto* knob : knobs)
     {
         if (!knob->isVisible() || static_cast<int>(knob->getProperties().getWithDefault("knobStyle", 0)) <= 0
-            || static_cast<int>(knob->getProperties().getWithDefault("knobStyle", 0)) == 11)
+            || static_cast<int>(knob->getProperties().getWithDefault("knobStyle", 0)) >= 11)
             continue;
         const auto bounds = knob->getBounds().toFloat();
         const auto rotaryHeight = bounds.getHeight() - 18.0f;
@@ -2692,7 +2764,7 @@ void CORESynthAudioProcessorEditor::resized()
             lfoSyncButtons[i]->setBounds(x + 172, 286, 60, 26);
         setChoice(coresynth::modulation::lfoDivisionIds[index], { x + 238, 286, 116, 26 });
         if (i > 0)
-            setKnob(coresynth::modulation::lfoRateIds[index], { x + 50, 324, 64, 64 });
+            setKnob(coresynth::modulation::lfoRateIds[index], { x + 176, 322, 64, 64 });
     }
     for (int i = 0; i < coresynth::modulation::modEnvelopeCount; ++i)
     {
@@ -2898,7 +2970,9 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
     for (auto* knob : knobs)
     {
         const auto id = knob->getComponentID();
-        if (id == "attack" || id == "decay" || id == "sustain" || id == "release"
+        if (page == Page::modulation && id.startsWith("lfo"))
+            knob->getProperties().set("knobStyle", 12);
+        else if (id == "attack" || id == "decay" || id == "sustain" || id == "release"
             || id == "lfo_depth" || id.startsWith("menv") || (id.startsWith("lfo") && id.endsWith("_rate")))
             knob->getProperties().set("knobStyle", 5);
         else if (id == "sub_level" || id == "noise_level" || id.startsWith("sampler_")
@@ -3020,8 +3094,8 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
     }
     else if (page == Page::modulation)
     {
-        moveKnob("lfo_rate", { 70, 324, 64, 64 });
-        moveKnob("lfo_depth", { 256, 324, 64, 64 });
+        moveKnob("lfo_rate", { 196, 322, 64, 64 });
+        moveKnob("lfo_depth", { 288, 322, 64, 64 });
     }
     else
     {
