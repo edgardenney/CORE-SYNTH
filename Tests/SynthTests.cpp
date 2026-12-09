@@ -42,6 +42,10 @@ void init(CORESynthAudioProcessor& synth, double rate)
     set(synth, "mx_vel_cutoff", 0.0f);
     set(synth, "mx_vel_level", 0.0f);
     set(synth, "master", 1.0f);
+    set(synth, "sub_level", 0.0f);
+    set(synth, "sub_wave", 0.0f);
+    set(synth, "sub_octave", 0.0f);
+    set(synth, "noise_level", 0.0f);
 }
 
 float rms(const juce::AudioBuffer<float>& buffer, int start, int end)
@@ -253,6 +257,215 @@ void testAssignableModulationRoute()
             "Velocity modulation route must control the global drive effect");
 }
 
+int positiveZeroCrossings(const juce::AudioBuffer<float>& buffer, int start, int end)
+{
+    int crossings = 0;
+    for (int i = start + 1; i < end; ++i)
+        if (buffer.getSample(0, i - 1) <= 0.0f && buffer.getSample(0, i) > 0.0f)
+            ++crossings;
+    return crossings;
+}
+
+double spectralMagnitude(const juce::AudioBuffer<float>& buffer, double frequency,
+                         double sampleRate, int start, int end)
+{
+    double real = 0.0;
+    double imag = 0.0;
+    for (int i = start; i < end; ++i)
+    {
+        const auto angle = juce::MathConstants<double>::twoPi * frequency * i / sampleRate;
+        const auto sample = static_cast<double>(buffer.getSample(0, i));
+        real += sample * std::cos(angle);
+        imag += sample * std::sin(angle);
+    }
+    return std::hypot(real, imag);
+}
+
+void silenceOscillators(CORESynthAudioProcessor& synth)
+{
+    for (int i = 1; i <= 4; ++i)
+        set(synth, ("osc" + juce::String(i) + "_level").toRawUTF8(), 0.0f);
+    set(synth, "sustain", 1.0f);
+    set(synth, "filter1_type", 3.0f);
+    set(synth, "filter2_type", 3.0f);
+}
+
+void testSubAndNoiseGenerators()
+{
+    CORESynthAudioProcessor legacySound, zeroedSound;
+    init(legacySound, 48000.0);
+    init(zeroedSound, 48000.0);
+    const auto legacy = render(legacySound, 8000, 69, 1.0f);
+    set(zeroedSound, "sub_level", 0.0f);
+    set(zeroedSound, "noise_level", 0.0f);
+    const auto unchanged = render(zeroedSound, 8000, 69, 1.0f);
+    for (int i = 0; i < legacy.getNumSamples(); ++i)
+        require(std::abs(legacy.getSample(0, i) - unchanged.getSample(0, i)) < 0.0000001f
+                && std::abs(legacy.getSample(1, i) - unchanged.getSample(1, i)) < 0.0000001f,
+                "Zero sub and noise levels must preserve the previous sound exactly");
+
+    CORESynthAudioProcessor subOneOctave, subTwoOctaves, sine, square, quietSub;
+    for (auto* synth : { &subOneOctave, &subTwoOctaves, &sine, &square, &quietSub })
+    {
+        init(*synth, 48000.0);
+        silenceOscillators(*synth);
+        set(*synth, "sub_level", 1.0f);
+    }
+    set(subTwoOctaves, "sub_octave", 1.0f);
+    set(square, "sub_wave", 1.0f);
+    set(quietSub, "sub_level", 0.25f);
+    const auto oneOctaveAudio = render(subOneOctave, 24000, 69, 1.0f);
+    const auto twoOctaveAudio = render(subTwoOctaves, 24000, 69, 1.0f);
+    const auto sineAudio = render(sine, 24000, 69, 1.0f);
+    const auto squareAudio = render(square, 24000, 69, 1.0f);
+    const auto quietAudio = render(quietSub, 24000, 69, 1.0f);
+    const auto oneOctaveCrossings = positiveZeroCrossings(oneOctaveAudio, 7000, 22000);
+    const auto twoOctaveCrossings = positiveZeroCrossings(twoOctaveAudio, 7000, 22000);
+    require(oneOctaveCrossings > twoOctaveCrossings * 1.8
+            && oneOctaveCrossings < twoOctaveCrossings * 2.2,
+            "Sub octave choices must track the played pitch at -1 and -2 octaves");
+    const auto sineFundamental = spectralMagnitude(sineAudio, 220.0, 48000.0, 7200, 21600);
+    const auto sineThirdHarmonic = spectralMagnitude(sineAudio, 660.0, 48000.0, 7200, 21600);
+    const auto squareFundamental = spectralMagnitude(squareAudio, 220.0, 48000.0, 7200, 21600);
+    const auto squareThirdHarmonic = spectralMagnitude(squareAudio, 660.0, 48000.0, 7200, 21600);
+    require(sineThirdHarmonic < sineFundamental * 0.1
+            && squareThirdHarmonic > squareFundamental * 0.2,
+            "Sub sine and square selections must have distinct harmonic spectra");
+    CORESynthAudioProcessor highSquare;
+    init(highSquare, 48000.0);
+    silenceOscillators(highSquare);
+    set(highSquare, "sub_level", 1.0f);
+    set(highSquare, "sub_wave", 1.0f);
+    const auto highSquareAudio = render(highSquare, 24000, 127, 1.0f);
+    const double highSubFrequency = juce::MidiMessage::getMidiNoteInHertz(127) * 0.5;
+    const double aliasFrequency = std::abs(48000.0 - 5.0 * highSubFrequency);
+    double naiveAliasReal = 0.0;
+    double naiveAliasImag = 0.0;
+    double naiveFundamentalReal = 0.0;
+    double naiveFundamentalImag = 0.0;
+    for (int i = 7200; i < 21600; ++i)
+    {
+        const auto phase = std::fmod(highSubFrequency * (i + 1) / 48000.0, 1.0);
+        const auto naive = phase < 0.5 ? 1.0 : -1.0;
+        const auto aliasAngle = juce::MathConstants<double>::twoPi * aliasFrequency * i / 48000.0;
+        const auto fundamentalAngle = juce::MathConstants<double>::twoPi * highSubFrequency * i / 48000.0;
+        naiveAliasReal += naive * std::cos(aliasAngle);
+        naiveAliasImag += naive * std::sin(aliasAngle);
+        naiveFundamentalReal += naive * std::cos(fundamentalAngle);
+        naiveFundamentalImag += naive * std::sin(fundamentalAngle);
+    }
+    const auto aliasRatio = spectralMagnitude(highSquareAudio, aliasFrequency, 48000.0, 7200, 21600)
+                          / spectralMagnitude(highSquareAudio, highSubFrequency, 48000.0, 7200, 21600);
+    const auto naiveAliasRatio = std::hypot(naiveAliasReal, naiveAliasImag)
+                               / std::hypot(naiveFundamentalReal, naiveFundamentalImag);
+    require(aliasRatio < naiveAliasRatio * 0.6,
+            "Sub square antialiasing must reduce high-note alias energy");
+    require(std::abs(rms(quietAudio, 7000, 22000) * 4.0f
+                     - rms(oneOctaveAudio, 7000, 22000)) < 0.001f,
+            "Sub level must scale the per-voice generator");
+
+    CORESynthAudioProcessor noise;
+    init(noise, 48000.0);
+    silenceOscillators(noise);
+    set(noise, "noise_level", 1.0f);
+    const auto noiseAudio = render(noise, 24000, 127, 1.0f);
+    require(channelRms(noiseAudio, 0, 7000, 22000) > 0.005f
+            && channelRms(noiseAudio, 1, 7000, 22000) > 0.005f,
+            "Noise generator must produce audible stereo output");
+    float noisePeak = 0.0f;
+    for (int channel = 0; channel < noiseAudio.getNumChannels(); ++channel)
+        for (int i = 0; i < noiseAudio.getNumSamples(); ++i)
+        {
+            require(std::isfinite(noiseAudio.getSample(channel, i)),
+                    "Sub and noise generators must produce finite output");
+            noisePeak = juce::jmax(noisePeak, std::abs(noiseAudio.getSample(channel, i)));
+        }
+    require(noisePeak <= 0.18f,
+            "Per-voice noise output must remain bounded");
+}
+
+void testSubAndNoiseModulation()
+{
+    require(static_cast<int>(coresynth::modulation::Destination::reverbMix) == 29
+            && coresynth::modulation::destinationNames().size() == 30
+            && coresynth::modulation::destinationParameterIds.size() == 30,
+            "Legacy modulation destination indices, names and IDs must remain unchanged");
+    CORESynthAudioProcessor compatibility;
+    auto* legacyChoice = dynamic_cast<juce::AudioParameterChoice*>(
+        compatibility.getAPVTS().getParameter("mod_route1_destination"));
+    require(legacyChoice != nullptr && legacyChoice->choices.size() == 30,
+            "Legacy destination choice must retain its original 30-item range");
+    constexpr float oldNormalizedChoice15 = 15.0f / 29.0f;
+    legacyChoice->setValueNotifyingHost(oldNormalizedChoice15);
+    require(std::abs(compatibility.getAPVTS().getRawParameterValue("mod_route1_destination")->load()
+                     - 15.0f) < 0.0001f,
+            "Existing normalized host automation must still select its original choice index");
+
+    auto* auxiliaryChoice = dynamic_cast<juce::AudioParameterChoice*>(
+        compatibility.getAPVTS().getParameter("mod_route1_aux_destination"));
+    require(auxiliaryChoice != nullptr && auxiliaryChoice->choices.size() == 3
+            && auxiliaryChoice->getIndex() == 0,
+            "Auxiliary destination must have a separate default-off three-choice parameter");
+
+    for (const auto auxiliaryDestination : { 1.0f, 2.0f })
+    {
+        CORESynthAudioProcessor direct, routed;
+        init(direct, 48000.0);
+        init(routed, 48000.0);
+        silenceOscillators(direct);
+        silenceOscillators(routed);
+        set(routed, "mod_route1_source", static_cast<float>(coresynth::modulation::Source::velocity));
+        set(routed, "mod_route1_aux_destination", auxiliaryDestination);
+        set(routed, "mod_route1_depth", 1.0f);
+        const auto directAudio = render(direct, 8000, 69, 1.0f);
+        const auto routedAudio = render(routed, 8000, 69, 1.0f);
+        require(rms(directAudio, 3000, 7000) < 0.000001f
+                && rms(routedAudio, 3000, 7000) > 0.005f,
+                "Auxiliary modulation destination must control its dedicated generator");
+    }
+
+    CORESynthAudioProcessor legacyOnly, auxiliaryOnly, simultaneous;
+    for (auto* synth : { &legacyOnly, &auxiliaryOnly, &simultaneous })
+    {
+        init(*synth, 48000.0);
+        silenceOscillators(*synth);
+        set(*synth, "mod_route1_source", static_cast<float>(coresynth::modulation::Source::velocity));
+        set(*synth, "mod_route1_depth", 1.0f);
+    }
+    set(legacyOnly, "mod_route1_destination",
+        static_cast<float>(coresynth::modulation::Destination::osc1Level));
+    set(simultaneous, "mod_route1_destination",
+        static_cast<float>(coresynth::modulation::Destination::osc1Level));
+    set(auxiliaryOnly, "mod_route1_aux_destination", 1.0f);
+    set(simultaneous, "mod_route1_aux_destination", 1.0f);
+    const auto legacyAudio = render(legacyOnly, 8000, 69, 1.0f);
+    const auto auxiliaryAudio = render(auxiliaryOnly, 8000, 69, 1.0f);
+    const auto bothAudio = render(simultaneous, 8000, 69, 1.0f);
+    for (int i = 0; i < bothAudio.getNumSamples(); ++i)
+        require(std::abs(bothAudio.getSample(0, i)
+                         - legacyAudio.getSample(0, i) - auxiliaryAudio.getSample(0, i)) < 0.00001f
+                && std::abs(bothAudio.getSample(1, i)
+                            - legacyAudio.getSample(1, i) - auxiliaryAudio.getSample(1, i)) < 0.00001f,
+                "Legacy and auxiliary destinations on one route must both remain active");
+}
+
+void testMasterOutputMeter()
+{
+    CORESynthAudioProcessor synth;
+    init(synth, 48000.0);
+    set(synth, "sustain", 1.0f);
+    const auto rendered = render(synth, 4800, 69, 1.0f);
+    const auto measuredLeft = synth.consumeOutputPeak(0);
+    const auto measuredRight = synth.consumeOutputPeak(1);
+    require(measuredLeft > 0.01f && measuredRight > 0.01f,
+            "Master meter must report post-master stereo output");
+    require(std::abs(measuredLeft - channelRms(rendered, 0, 0, 4800)) > 0.0f,
+            "Master meter must report peak level rather than RMS level");
+    require(std::abs(synth.consumeOutputPeak(0)) < 0.000001f
+            && std::abs(synth.consumeOutputPeak(1)) < 0.000001f,
+            "Master meter peak must clear after the UI consumes it");
+}
+
 void testSampleRatesAndState()
 {
     for (double rate : { 8000.0, 11025.0, 44100.0, 48000.0, 96000.0 })
@@ -286,14 +499,47 @@ void testSampleRatesAndState()
 
     CORESynthAudioProcessor oldVersion, loadingOldState;
     set(loadingOldState, "osc1_pulse_width", 0.8f);
+    set(loadingOldState, "sub_level", 0.7f);
+    set(loadingOldState, "sub_wave", 1.0f);
+    set(loadingOldState, "sub_octave", 1.0f);
+    set(loadingOldState, "noise_level", 0.6f);
+    for (const auto* id : coresynth::modulation::auxiliaryDestinationParameterIdsByRoute)
+        set(loadingOldState, id, 2.0f);
     auto oldState = oldVersion.getAPVTS().copyState();
     oldState.removeChild(oldState.getChildWithProperty("id", "osc1_pulse_width"), nullptr);
+    for (const auto* id : { "sub_level", "sub_wave", "sub_octave", "noise_level" })
+        oldState.removeChild(oldState.getChildWithProperty("id", id), nullptr);
+    for (const auto* id : coresynth::modulation::auxiliaryDestinationParameterIdsByRoute)
+        oldState.removeChild(oldState.getChildWithProperty("id", id), nullptr);
     juce::MemoryBlock oldStateData;
     if (auto oldStateXml = oldState.createXml())
         juce::AudioProcessor::copyXmlToBinary(*oldStateXml, oldStateData);
     loadingOldState.setStateInformation(oldStateData.getData(), static_cast<int>(oldStateData.getSize()));
     require(std::abs(loadingOldState.getAPVTS().getRawParameterValue("osc1_pulse_width")->load() - 0.5f) < 0.0001f,
             "Pulse width must default safely when loading an older state");
+    require(std::abs(loadingOldState.getAPVTS().getRawParameterValue("sub_level")->load()) < 0.000001f
+            && std::abs(loadingOldState.getAPVTS().getRawParameterValue("sub_wave")->load()) < 0.000001f
+            && std::abs(loadingOldState.getAPVTS().getRawParameterValue("sub_octave")->load()) < 0.000001f
+            && std::abs(loadingOldState.getAPVTS().getRawParameterValue("noise_level")->load()) < 0.000001f,
+            "Missing Sub and Noise parameters must reset to defaults when old state is loaded");
+    for (const auto* id : coresynth::modulation::auxiliaryDestinationParameterIdsByRoute)
+        require(std::abs(loadingOldState.getAPVTS().getRawParameterValue(id)->load()) < 0.000001f,
+                "Missing auxiliary destinations must reset to Off when old state is loaded");
+
+    set(source, "sub_level", 0.65f);
+    set(source, "sub_wave", 1.0f);
+    set(source, "sub_octave", 1.0f);
+    set(source, "noise_level", 0.4f);
+    set(source, "mod_route2_aux_destination", 2.0f);
+    juce::MemoryBlock generatorState;
+    source.getStateInformation(generatorState);
+    restored.setStateInformation(generatorState.getData(), static_cast<int>(generatorState.getSize()));
+    require(std::abs(restored.getAPVTS().getRawParameterValue("sub_level")->load() - 0.65f) < 0.001f
+            && std::abs(restored.getAPVTS().getRawParameterValue("sub_wave")->load() - 1.0f) < 0.000001f
+            && std::abs(restored.getAPVTS().getRawParameterValue("sub_octave")->load() - 1.0f) < 0.000001f
+            && std::abs(restored.getAPVTS().getRawParameterValue("noise_level")->load() - 0.4f) < 0.001f
+            && std::abs(restored.getAPVTS().getRawParameterValue("mod_route2_aux_destination")->load() - 2.0f) < 0.000001f,
+            "Sub and Noise settings and auxiliary routes must survive state roundtrip");
 }
 
 void testMixAndEffects()
@@ -358,7 +604,21 @@ void testFactoryPresets()
     require(genres.size() == 20, "Factory bank must cover 20 electronic genres");
 
     CORESynthAudioProcessor synth;
+    set(synth, "sub_level", 0.8f);
+    set(synth, "sub_wave", 1.0f);
+    set(synth, "sub_octave", 1.0f);
+    set(synth, "noise_level", 0.7f);
+    for (const auto* id : coresynth::modulation::auxiliaryDestinationParameterIdsByRoute)
+        set(synth, id, 2.0f);
     synth.loadFactoryPreset(0);
+    require(std::abs(synth.getAPVTS().getRawParameterValue("sub_level")->load()) < 0.000001f
+            && std::abs(synth.getAPVTS().getRawParameterValue("sub_wave")->load()) < 0.000001f
+            && std::abs(synth.getAPVTS().getRawParameterValue("sub_octave")->load()) < 0.000001f
+            && std::abs(synth.getAPVTS().getRawParameterValue("noise_level")->load()) < 0.000001f,
+            "Factory preset selection must reset Sub, Noise, and auxiliary destination parameters");
+    for (const auto* id : coresynth::modulation::auxiliaryDestinationParameterIdsByRoute)
+        require(std::abs(synth.getAPVTS().getRawParameterValue(id)->load()) < 0.000001f,
+                "Factory preset selection must reset every auxiliary destination");
     const auto firstCutoff = synth.getAPVTS().getRawParameterValue("cutoff1")->load();
     const auto firstEngine = synth.getAPVTS().getRawParameterValue("osc1_engine")->load();
     synth.loadFactoryPreset(199);
@@ -397,11 +657,21 @@ void testEditor()
     require(editor->getWidth() <= 1200 && editor->getHeight() <= 720,
             "Editor must fit on a 1280x800 screen with host window chrome");
     editor->setVisible(true);
+    auto* master = dynamic_cast<juce::Slider*>(findComponent(*editor, "master"));
+    auto* masterMeter = findComponent(*editor, "master_output_meter");
+    require(master != nullptr && master->isVisible() && masterMeter != nullptr
+            && masterMeter->isVisible(),
+            "Master volume and stereo meter must be visible on the OSC page");
+    auto* envelopeAttack = findComponent(*editor, "attack");
+    auto* lfoRate = findComponent(*editor, "lfo_rate");
+    require(envelopeAttack != nullptr && envelopeAttack->isVisible()
+            && lfoRate != nullptr && lfoRate->isVisible(),
+            "The OSC page must include working envelope and LFO controls");
 
     juce::StringArray sliders {
         "cutoff1", "resonance1", "cutoff2", "resonance2",
         "attack", "decay", "sustain", "release", "lfo_rate", "lfo_depth", "master",
-        "glide", "transpose", "bend_range",
+        "glide", "transpose", "bend_range", "sub_level", "noise_level",
         "fx_drive", "fx_drive_mix", "fx_delay_time", "fx_delay_feedback",
         "fx_delay_mix", "fx_reverb_room", "fx_reverb_damping", "fx_reverb_mix",
         "mod_route1_depth", "mod_route2_depth", "mod_route3_depth", "mod_route4_depth",
@@ -423,6 +693,7 @@ void testEditor()
         const auto prefix = "mod_route" + juce::String(i);
         combos.add(prefix + "_source");
         combos.add(prefix + "_destination");
+        combos.add(prefix + "_aux_destination");
     }
 
     std::vector<std::pair<juce::String, juce::Rectangle<int>>> visibleControls;
@@ -471,6 +742,17 @@ void testEditor()
         set(synth, id.toRawUTF8(), 0.0f);
         require(combo->getSelectedItemIndex() == 0,
                 "Selector must reflect host parameter changes");
+    }
+    for (const auto* id : { "sub_wave", "sub_octave" })
+    {
+        auto* combo = dynamic_cast<juce::ComboBox*>(findComponent(*editor, id));
+        require(combo != nullptr && combo->isVisible(), "Sub selectors must be visible");
+        checkLayout(*combo, id);
+        combo->setSelectedItemIndex(1, juce::sendNotificationSync);
+        require(std::abs(synth.getAPVTS().getRawParameterValue(id)->load() - 1.0f) < 0.001f,
+                "Sub selectors must update their host parameters");
+        set(synth, id, 0.0f);
+        require(combo->getSelectedItemIndex() == 0, "Sub selectors must reflect host changes");
     }
 
     juce::Component* displays[4] {};
@@ -533,6 +815,18 @@ void testEditor()
     require(logo != nullptr && logo->isEnabled(), "Logo must be an enabled button");
     checkLayout(*logo, "about");
 
+    auto* mixTab = dynamic_cast<juce::Button*>(findComponent(*editor, "tab_mix"));
+    require(mixTab != nullptr && !displays[3]->isVisible(),
+            "The legacy oscillator must not occupy the OSC page");
+    mixTab->onClick();
+    require(displays[3]->isVisible() && findComponent(*editor, "osc4_engine")->isVisible()
+            && findComponent(*editor, "osc4_type")->isVisible()
+            && findComponent(*editor, "osc4_detune")->isVisible()
+            && findComponent(*editor, "osc4_level")->isVisible()
+            && findComponent(*editor, "osc4_pan")->isVisible()
+            && findComponent(*editor, "osc4_pulse_width")->isVisible(),
+            "The legacy oscillator controls must remain editable on MIX");
+
     auto* fxTab = dynamic_cast<juce::Button*>(findComponent(*editor, "tab_fx"));
     auto* fxMix = dynamic_cast<juce::Slider*>(findComponent(*editor, "fx_delay_mix"));
     auto* presetTab = dynamic_cast<juce::Button*>(findComponent(*editor, "tab_presets"));
@@ -544,25 +838,51 @@ void testEditor()
             "Functional FX and factory browser controls must exist");
     fxTab->onClick();
     require(fxMix->isVisible(), "FX tab must reveal its controls");
+    require(master->isVisible() && masterMeter->isVisible(),
+            "Master volume and meter must remain visible on the FX page");
     auto* matrixTab = dynamic_cast<juce::Button*>(findComponent(*editor, "tab_matrix"));
     require(matrixTab != nullptr, "Modulation page must exist");
     matrixTab->onClick();
+    require(master->isVisible() && masterMeter->isVisible(),
+            "Master volume and meter must remain visible on the modulation page");
     auto* routeSource = dynamic_cast<juce::ComboBox*>(findComponent(*editor, "mod_route1_source"));
     auto* routeDestination = dynamic_cast<juce::ComboBox*>(findComponent(*editor, "mod_route1_destination"));
     auto* routeDepth = dynamic_cast<juce::Slider*>(findComponent(*editor, "mod_route1_depth"));
-    require(routeSource != nullptr && routeDestination != nullptr && routeDepth != nullptr
-            && routeSource->isVisible() && routeDestination->isVisible() && routeDepth->isVisible(),
+    auto* routeAux = dynamic_cast<juce::ComboBox*>(findComponent(*editor, "mod_route1_aux_destination"));
+    require(routeSource != nullptr && routeDestination != nullptr && routeDepth != nullptr && routeAux != nullptr
+            && routeSource->isVisible() && routeDestination->isVisible()
+            && routeDepth->isVisible() && routeAux->isVisible(),
             "Modulation route source, destination and depth controls must be visible");
+    visibleControls.clear();
+    for (int i = 1; i <= coresynth::modulation::routeCount; ++i)
+        for (const auto* suffix : { "_source", "_destination", "_aux_destination", "_depth" })
+        {
+            const auto id = "mod_route" + juce::String(i) + suffix;
+            auto* control = findComponent(*editor, id);
+            require(control != nullptr && control->isVisible(), "Modulation controls must be visible");
+            checkLayout(*control, id);
+        }
+    require(lfoRate->isVisible() && lfoRate->getX() == 438,
+            "LFO controls must return to the modulation page layout");
     routeSource->setSelectedItemIndex(3, juce::sendNotificationSync);
     routeDestination->setSelectedItemIndex(1, juce::sendNotificationSync);
+    routeAux->setSelectedItemIndex(2, juce::sendNotificationSync);
     routeDepth->setValue(-0.5, juce::sendNotificationSync);
     require(synth.getAPVTS().getRawParameterValue("mod_route1_source")->load() == 3.0f
             && synth.getAPVTS().getRawParameterValue("mod_route1_destination")->load() == 1.0f
+            && std::abs(synth.getAPVTS().getRawParameterValue("mod_route1_aux_destination")->load() - 2.0f) < 0.001f
             && std::abs(synth.getAPVTS().getRawParameterValue("mod_route1_depth")->load() + 0.5f) < 0.001f,
             "Modulation route UI must update its host parameters");
+    auto* globalTab = dynamic_cast<juce::Button*>(findComponent(*editor, "tab_global"));
+    require(globalTab != nullptr, "Global page must exist");
+    globalTab->onClick();
+    require(envelopeAttack->isVisible() && envelopeAttack->getX() == 125,
+            "Envelope controls must return to the global page layout");
     presetTab->onClick();
     require(presetFilter->isVisible() && presetSearch->isVisible() && presetList->isVisible(),
             "Preset tab must reveal its browser and filters");
+    require(master->isVisible() && masterMeter->isVisible(),
+            "Master volume and meter must remain visible on the preset page");
     presetFilter->setSelectedId(2, juce::sendNotificationSync);
     require(presetList->getNumItems() > 0 && presetList->getNumItems() < 200,
             "Preset family filter must narrow the factory list");
@@ -574,6 +894,8 @@ void testEditor()
             "Choosing a preset must load values into the processor");
 
     init(synth, 48000.0);
+    set(synth, "sub_level", 0.0f);
+    set(synth, "noise_level", 0.0f);
     auto* oscTab = dynamic_cast<juce::Button*>(findComponent(*editor, "tab_osc"));
     auto* level = dynamic_cast<juce::Slider*>(findComponent(*editor, "osc1_level"));
     auto* pulseWidth = dynamic_cast<juce::Slider*>(findComponent(*editor, "osc1_pulse_width"));
@@ -607,6 +929,9 @@ int main(int argc, char* argv[])
         testSawAntialiasing();
         testPulseWidth();
         testAssignableModulationRoute();
+        testSubAndNoiseGenerators();
+        testSubAndNoiseModulation();
+        testMasterOutputMeter();
         testSampleRatesAndState();
         testMixAndEffects();
         testFactoryPresets();

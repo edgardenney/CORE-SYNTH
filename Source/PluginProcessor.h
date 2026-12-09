@@ -3,11 +3,14 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_dsp/juce_dsp.h>
 #include "Modulation/ModulationRoutes.h"
+#include <atomic>
+#include <cstdint>
 #include <vector>
 
 class SynthVoice : public juce::SynthesiserVoice
 {
 public:
+    SynthVoice();
     void prepareToPlay(double sampleRate);
     bool canPlaySound(juce::SynthesiserSound* sound) override;
     void startNote(int midiNoteNumber, float velocity,
@@ -33,12 +36,14 @@ private:
 
     struct ModulationRoute
     {
-        int source, destination;
+        int source, destination, auxiliaryDestination;
         float depth;
     };
 
     enum class EnvelopeStage { idle, attack, decay, sustain, release };
     float oscPhase[4] {};
+    float subPhase = 0.0f;
+    std::uint32_t noiseState = 0xA341316Cu;
     float lfoPhase = 0.0f;
     float envelope = 0.0f;
     float noteVelocity = 0.0f;
@@ -92,6 +97,7 @@ public:
 
     juce::AudioProcessorValueTreeState& getAPVTS() { return apvts; }
     void loadFactoryPreset(int index);
+    float consumeOutputPeak(int channel);
 
 private:
     juce::AudioProcessorValueTreeState apvts;
@@ -102,6 +108,8 @@ private:
     std::size_t delayWriteIndex = 0;
     double currentSampleRate = 44100.0;
     float globalLfoPhase = 0.0f;
+    std::atomic<float> outputPeakLeft { 0.0f };
+    std::atomic<float> outputPeakRight { 0.0f };
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameters();
 

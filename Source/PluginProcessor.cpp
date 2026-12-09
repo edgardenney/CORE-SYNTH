@@ -10,6 +10,17 @@ float parameterValue(juce::AudioProcessorValueTreeState& p, const char* id)
     return p.getRawParameterValue(id)->load();
 }
 
+void publishPeak(std::atomic<float>& destination, float peak)
+{
+    auto current = destination.load(std::memory_order_relaxed);
+    while (peak > current
+           && !destination.compare_exchange_weak(current, peak,
+                                                  std::memory_order_relaxed,
+                                                  std::memory_order_relaxed))
+    {
+    }
+}
+
 juce::dsp::StateVariableTPTFilterType filterType(int type)
 {
     switch (type)
@@ -46,6 +57,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout CORESynthAudioProcessor::cre
         parameters.push_back(std::make_unique<juce::AudioParameterInt>(prefix + "_engine",
             "OSC " + juce::String(i) + " Engine", 0, 3, i == 1 ? 0 : 1));
     }
+
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+        "sub_level", "Sub Level", 0.0f, 1.0f, 0.0f));
+    parameters.push_back(std::make_unique<juce::AudioParameterChoice>(
+        "sub_wave", "Sub Wave", juce::StringArray { "Sine", "Square" }, 0));
+    parameters.push_back(std::make_unique<juce::AudioParameterChoice>(
+        "sub_octave", "Sub Octave", juce::StringArray { "-1 Octave", "-2 Octaves" }, 0));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+        "noise_level", "Noise Level", 0.0f, 1.0f, 0.0f));
 
     parameters.push_back(std::make_unique<juce::AudioParameterFloat>("cutoff1", "Filter 1 Cutoff", 30.0f, 20000.0f, 1600.0f));
     parameters.push_back(std::make_unique<juce::AudioParameterFloat>("resonance1", "Filter 1 Resonance", 0.1f, 18.0f, 1.0f));
@@ -90,6 +110,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout CORESynthAudioProcessor::cre
     parameters.push_back(std::make_unique<juce::AudioParameterFloat>("fx_reverb_room", "Reverb Room", 0.1f, 1.0f, 0.5f));
     parameters.push_back(std::make_unique<juce::AudioParameterFloat>("fx_reverb_damping", "Reverb Damping", 0.0f, 1.0f, 0.5f));
     parameters.push_back(std::make_unique<juce::AudioParameterFloat>("fx_reverb_mix", "Reverb Mix", 0.0f, 1.0f, 0.0f));
+
+    for (std::size_t i = 0; i < coresynth::modulation::auxiliaryDestinationParameterIdsByRoute.size(); ++i)
+        parameters.push_back(std::make_unique<juce::AudioParameterChoice>(
+            coresynth::modulation::auxiliaryDestinationParameterIdsByRoute[i],
+            "Mod Route " + juce::String(static_cast<int>(i + 1)) + " Additional Destination",
+            coresynth::modulation::auxiliaryDestinationNames(), 0));
 
     return { parameters.begin(), parameters.end() };
 }
@@ -136,6 +162,15 @@ bool CORESynthAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts)
     return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
 }
 
+float CORESynthAudioProcessor::consumeOutputPeak(int channel)
+{
+    if (channel == 0)
+        return outputPeakLeft.exchange(0.0f, std::memory_order_relaxed);
+    if (channel == 1)
+        return outputPeakRight.exchange(0.0f, std::memory_order_relaxed);
+    return 0.0f;
+}
+
 void CORESynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
@@ -156,7 +191,7 @@ void CORESynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
 
     struct Route
     {
-        int source, destination;
+        int source, destination, auxiliaryDestination;
         float depth;
     };
     Route routes[coresynth::modulation::routeCount];
@@ -165,6 +200,7 @@ void CORESynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         routes[i] = {
             static_cast<int>(parameterValue(apvts, coresynth::modulation::sourceParameterIds[i])),
             static_cast<int>(parameterValue(apvts, coresynth::modulation::destinationParameterIdsByRoute[i])),
+            static_cast<int>(parameterValue(apvts, coresynth::modulation::auxiliaryDestinationParameterIdsByRoute[i])),
             parameterValue(apvts, coresynth::modulation::depthParameterIds[i])
         };
     }
@@ -285,12 +321,20 @@ void CORESynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
 
     masterGain.setTargetValue(juce::jlimit(0.0f, 1.0f,
         modulated(coresynth::modulation::Destination::master, baseMaster)));
+    float blockPeakLeft = 0.0f;
+    float blockPeakRight = 0.0f;
     for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
     {
         const float gain = masterGain.getNextValue();
-        for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
-            buffer.getWritePointer(channel)[sample] *= gain;
+        const auto outputLeft = buffer.getWritePointer(0)[sample] * gain;
+        const auto outputRight = buffer.getWritePointer(1)[sample] * gain;
+        buffer.getWritePointer(0)[sample] = outputLeft;
+        buffer.getWritePointer(1)[sample] = outputRight;
+        blockPeakLeft = juce::jmax(blockPeakLeft, std::abs(outputLeft));
+        blockPeakRight = juce::jmax(blockPeakRight, std::abs(outputRight));
     }
+    publishPeak(outputPeakLeft, blockPeakLeft);
+    publishPeak(outputPeakRight, blockPeakRight);
 }
 
 void CORESynthAudioProcessor::loadFactoryPreset(int index)
@@ -371,6 +415,12 @@ void CORESynthAudioProcessor::loadFactoryPreset(int index)
     set("transpose", role == coresynth::PresetRole::subBass ? -12.0f : 0.0f);
     set("bend_range", role == coresynth::PresetRole::lead ? 12.0f : 2.0f);
     set("master", 0.72f);
+    set("sub_level", 0.0f);
+    set("sub_wave", 0.0f);
+    set("sub_octave", 0.0f);
+    set("noise_level", 0.0f);
+    for (const auto* id : coresynth::modulation::auxiliaryDestinationParameterIdsByRoute)
+        set(id, 0.0f);
     set("fx_drive", bass ? 0.25f + brightness * 0.4f : brightness * 0.45f);
     set("fx_drive_mix", bass ? 0.2f + brightness * 0.35f : brightness * 0.2f);
     set("fx_delay_time", role == coresynth::PresetRole::sequence
@@ -400,15 +450,33 @@ void CORESynthAudioProcessor::setStateInformation(const void* data, int size)
     if (xml != nullptr && xml->hasTagName(apvts.state.getType()))
     {
         auto state = juce::ValueTree::fromXml(*xml);
+        juce::StringArray missingParameters;
         for (int i = 1; i <= 4; ++i)
         {
             const auto id = "osc" + juce::String(i) + "_pulse_width";
             if (!state.getChildWithProperty("id", id).isValid())
-                if (auto* parameter = apvts.getParameter(id))
-                    parameter->setValue(parameter->getDefaultValue());
+                missingParameters.add(id);
         }
+        for (const auto* id : { "sub_level", "sub_wave", "sub_octave", "noise_level" })
+            if (!state.getChildWithProperty("id", id).isValid())
+                missingParameters.add(id);
+        for (const auto* id : coresynth::modulation::auxiliaryDestinationParameterIdsByRoute)
+            if (!state.getChildWithProperty("id", id).isValid())
+                missingParameters.add(id);
+
         apvts.replaceState(state);
+        for (const auto& id : missingParameters)
+            if (auto* parameter = apvts.getParameter(id))
+                parameter->setValueNotifyingHost(parameter->getDefaultValue());
     }
+}
+
+SynthVoice::SynthVoice()
+{
+    static std::atomic<std::uint32_t> nextNoiseSeed { 0xA341316Cu };
+    noiseState = nextNoiseSeed.fetch_add(0x9E3779B9u, std::memory_order_relaxed);
+    if (noiseState == 0)
+        noiseState = 0xA341316Cu;
 }
 
 float SynthVoice::oscValue(int index, float baseFrequency, const OscillatorSettings& settings)
@@ -459,6 +527,7 @@ void SynthVoice::startNote(int midiNoteNumber, float velocity,
 {
     for (float& phase : oscPhase)
         phase = 0.0f;
+    subPhase = 0.0f;
     envelope = 0.0f;
     noteVelocity = velocity;
     lfoPhase = 0.0f;
@@ -530,6 +599,10 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
     const float baseResonance2 = parameterValue(*parameters, "resonance2");
     const int type1 = static_cast<int>(parameterValue(*parameters, "filter1_type"));
     const int type2 = static_cast<int>(parameterValue(*parameters, "filter2_type"));
+    const float baseSubLevel = parameterValue(*parameters, "sub_level");
+    const int subWave = static_cast<int>(parameterValue(*parameters, "sub_wave"));
+    const int subOctave = static_cast<int>(parameterValue(*parameters, "sub_octave"));
+    const float baseNoiseLevel = parameterValue(*parameters, "noise_level");
     filter1.setType(filterType(type1));
     filter2.setType(filterType(type2));
     filter1.setResonance(baseResonance1);
@@ -549,6 +622,7 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
         routes[i] = {
             static_cast<int>(parameterValue(*parameters, coresynth::modulation::sourceParameterIds[i])),
             static_cast<int>(parameterValue(*parameters, coresynth::modulation::destinationParameterIdsByRoute[i])),
+            static_cast<int>(parameterValue(*parameters, coresynth::modulation::auxiliaryDestinationParameterIdsByRoute[i])),
             parameterValue(*parameters, coresynth::modulation::depthParameterIds[i])
         };
     }
@@ -609,11 +683,11 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
         const float lfo = std::sin(juce::MathConstants<float>::twoPi * lfoPhase);
 
         float routeModulation[static_cast<int>(coresynth::modulation::Destination::count)] {};
+        float subLevelModulation = 0.0f;
+        float noiseLevelModulation = 0.0f;
         for (const auto& route : routes)
         {
-            if (route.source == static_cast<int>(coresynth::modulation::Source::none)
-                || route.destination <= static_cast<int>(coresynth::modulation::Destination::none)
-                || route.destination >= static_cast<int>(coresynth::modulation::Destination::count))
+            if (route.source == static_cast<int>(coresynth::modulation::Source::none))
                 continue;
 
             float source = 0.0f;
@@ -624,7 +698,13 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
                 case coresynth::modulation::Source::velocity: source = noteVelocity; break;
                 case coresynth::modulation::Source::none: break;
             }
-            routeModulation[route.destination] += source * route.depth;
+            if (route.destination > static_cast<int>(coresynth::modulation::Destination::none)
+                && route.destination < static_cast<int>(coresynth::modulation::Destination::count))
+                routeModulation[route.destination] += source * route.depth;
+            if (route.auxiliaryDestination == 1)
+                subLevelModulation += source * route.depth;
+            else if (route.auxiliaryDestination == 2)
+                noiseLevelModulation += source * route.depth;
         }
 
         const float pitchMod = pitchWheelSemitones + lfo * lfoDepth * lfoPitch
@@ -654,6 +734,37 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
                 oscillator.pan + lfo * lfoDepth * lfoPan);
             mixedLeft += value * std::sqrt(0.5f * (1.0f - pan));
             mixedRight += value * std::sqrt(0.5f * (1.0f + pan));
+        }
+        const auto subLevel = juce::jlimit(0.0f, 1.0f,
+            baseSubLevel + subLevelModulation);
+        if (subLevel > 0.0f)
+        {
+            const float subFrequency = frequency * (subOctave == 0 ? 0.5f : 0.25f);
+            const float phaseIncrement = juce::jlimit(
+                0.0f, 0.5f, subFrequency / static_cast<float>(sampleRate));
+            subPhase += phaseIncrement;
+            if (subPhase >= 1.0f)
+                subPhase -= 1.0f;
+            float sub = std::sin(juce::MathConstants<float>::twoPi * subPhase);
+            if (subWave == 1)
+                sub = coresynth::analog::renderWaveform(2, subPhase, phaseIncrement, 0.5f);
+            const auto centeredSub = sub * subLevel * std::sqrt(0.5f);
+            mixedLeft += centeredSub;
+            mixedRight += centeredSub;
+        }
+
+        const auto noiseLevel = juce::jlimit(0.0f, 1.0f,
+            baseNoiseLevel + noiseLevelModulation);
+        if (noiseLevel > 0.0f)
+        {
+            noiseState ^= noiseState << 13;
+            noiseState ^= noiseState >> 17;
+            noiseState ^= noiseState << 5;
+            const auto noise = static_cast<float>(noiseState >> 8)
+                             * (2.0f / 16777215.0f) - 1.0f;
+            const auto centeredNoise = noise * noiseLevel * std::sqrt(0.5f);
+            mixedLeft += centeredNoise;
+            mixedRight += centeredNoise;
         }
         const auto voiceGain = envelope * velocityLevel * 0.25f;
         mixedLeft *= voiceGain;

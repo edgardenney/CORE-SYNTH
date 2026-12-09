@@ -14,6 +14,12 @@ inline constexpr std::array<const char*, routeCount> destinationParameterIdsByRo
     "mod_route1_destination", "mod_route2_destination", "mod_route3_destination", "mod_route4_destination",
     "mod_route5_destination", "mod_route6_destination", "mod_route7_destination", "mod_route8_destination"
 };
+inline constexpr std::array<const char*, routeCount> auxiliaryDestinationParameterIdsByRoute {
+    "mod_route1_aux_destination", "mod_route2_aux_destination",
+    "mod_route3_aux_destination", "mod_route4_aux_destination",
+    "mod_route5_aux_destination", "mod_route6_aux_destination",
+    "mod_route7_aux_destination", "mod_route8_aux_destination"
+};
 inline constexpr std::array<const char*, routeCount> depthParameterIds {
     "mod_route1_depth", "mod_route2_depth", "mod_route3_depth", "mod_route4_depth",
     "mod_route5_depth", "mod_route6_depth", "mod_route7_depth", "mod_route8_depth"
@@ -67,5 +73,10 @@ inline juce::StringArray destinationNames()
         "Master", "Drive", "Drive Mix", "Delay Time", "Delay Feedback", "Delay Mix",
         "Reverb Room", "Reverb Damping", "Reverb Mix"
     };
+}
+
+inline juce::StringArray auxiliaryDestinationNames()
+{
+    return { "None", "Sub Level", "Noise Level" };
 }
 }

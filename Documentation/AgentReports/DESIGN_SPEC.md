@@ -15,10 +15,13 @@ sound or visualization truthfully. The reference is conceptual only; create
 original panel geometry, typography, control art and signal graphics rather
 than copying its exact interface.
 
-The reference differs from the currently approved four selectable generator
-lanes. Reconcile this product layout with the DSP/resource model before
-implementing additional engines. Do not claim dedicated sub/noise or
-wavetable/granular modules are implemented yet.
+The user confirmed three main oscillator modules plus separate sub and noise.
+Keep the existing fourth oscillator and its parameter semantics for older
+projects; expose its controls in MIX as a legacy oscillator. Wavetable and
+granular engines remain future work until implemented and tested.
+The user also requested filter panels the same size as the OSC panels, freeing
+room for useful functions. The current compact layout places the existing
+ADSR and LFO controls beside the filters.
 
 ## User-provided modulation reference
 
@@ -34,6 +37,10 @@ reference's exact graphics or arrangement.
 The current build only has one LFO, one ADSR envelope, velocity, and eight
 assignable routes. Multiple LFOs/envelopes, custom MSEG, and an assignable
 macro bank remain future work; do not imply they are already present.
+The user's later references also depict an on-screen keyboard, clip/arp,
+transpose, scale, swing, and portamento controls. These are references for
+future functional design, not claims that a sequencer, arpeggiator, scale
+quantizer or on-screen keyboard has been implemented.
 
 ## User-provided effects rack reference
 
@@ -66,6 +73,8 @@ delay and reverb.
 - Make the current 1160x720 presentation the initial density reference. Add
   responsive resizing in a separate UI architecture milestone, not by stretching
   this absolute-coordinate layout without tests.
+- Deliver a screenshot after each discrete visual change so the user can review
+  the result and request edits before the next visual change.
 
 ## Control families
 

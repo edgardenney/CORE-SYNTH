@@ -18,7 +18,34 @@ jobs:
       - name: Build VST3 and tests
         run: cmake --build build --config Release --target CORESynth_VST3 CORESynthTests --parallel 2
       - name: Run audio tests
-        run: ctest --test-dir build -C Release --output-on-failure
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
+      - name: Verify Windows x64 VST3 bundle
+        shell: pwsh
+        run: |
+          $binary = "build/CORESynth_artefacts/Release/VST3/CORE_SYNTH.vst3/Contents/x86_64-win/CORE_SYNTH.vst3"
+          if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) {
+            throw "Expected VST3 module was not built: $binary"
+          }
+
+          $stream = [System.IO.File]::OpenRead($binary)
+          try {
+            $reader = [System.IO.BinaryReader]::new($stream)
+            if ($reader.ReadUInt16() -ne 0x5A4D) {
+              throw "VST3 module is not a Windows PE binary."
+            }
+            $stream.Position = 0x3C
+            $peOffset = $reader.ReadInt32()
+            if ($peOffset -lt 0 -or $peOffset + 6 -gt $stream.Length) {
+              throw "VST3 module has an invalid PE header offset."
+            }
+            $stream.Position = $peOffset
+            if ($reader.ReadUInt32() -ne 0x00004550 -or $reader.ReadUInt16() -ne 0x8664) {
+              throw "VST3 module is not a valid x64 Windows PE binary."
+            }
+          }
+          finally {
+            $stream.Dispose()
+          }
       - name: Upload Windows VST3
         uses: actions/upload-artifact@v4
         with:

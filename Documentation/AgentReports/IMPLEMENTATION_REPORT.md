@@ -5,6 +5,10 @@ Inventory of code actually present in the inspected working project:
 - JUCE/C++ polyphonic instrument with 16 voices and four oscillator slots.
 - Oscillator choices currently include Analog, Harmonic, Texture A and
   Texture B. Analog has sine, saw, square and triangle; saw/square use PolyBLEP.
+- Three oscillator modules are presented on OSC, with dedicated SUB and white
+  NOISE generators. SUB supports sine/square and one or two octaves below the
+  played note; both levels are modulation destinations. OSC 4 remains active
+  and editable on MIX for compatibility with existing projects.
 - Harmonic is a fixed small additive sum. Texture A/B are experimental formulas,
   not general spectral, wavetable, sample or granular engines.
 - Two serial state-variable filters; ADSR and one LFO.
@@ -19,6 +23,9 @@ Inventory of code actually present in the inspected working project:
   sources. Continuous targets cover all oscillator level/tune/pan/pulse-width
   parameters, filter cutoff/resonance, master and drive/delay/reverb controls.
   The original fixed modulation parameters remain for state/preset compatibility.
+  Each route can additionally target SUB or NOISE level with the same source
+  and depth. Its separate selector preserves the legacy destination choices
+  and their normalized host automation.
 - The user clarified that mapping means internal modulation assignment. The
   reference additionally requests an assignable macro bank, multiple
   LFO/envelope sources, custom path/MSEG shapes and performance sources. The
@@ -28,9 +35,6 @@ Inventory of code actually present in the inspected working project:
 - OSC, MIX, FX, MATRIX, GLOBAL and PRESETS UI pages; the factory catalog
   defines 200 named/genre-tagged presets and generates parameters
   algorithmically from metadata.
-- A user-provided product reference requests a future three-oscillator
-  presentation with dedicated sub/noise and two filters. This is recorded as a
-  design requirement, not an implemented feature.
 - The 50-effect rack, rack ordering/bypass controls and rack presets are future
   work; none of the 50-effect catalog is implemented yet.
 - APVTS state save/restore and a Windows x64 VST3 build workflow.

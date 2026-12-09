@@ -32,6 +32,18 @@ private:
         void paintButton(juce::Graphics&, bool isMouseOver, bool isButtonDown) override;
     };
 
+    class MasterMeter : public juce::Component, private juce::Timer
+    {
+    public:
+        explicit MasterMeter(CORESynthAudioProcessor&);
+        void paint(juce::Graphics&) override;
+
+    private:
+        void timerCallback() override;
+        CORESynthAudioProcessor& processor;
+        float peaks[2] {};
+    };
+
     class WaveDisplay : public juce::Component, private juce::ComboBox::Listener,
                         private juce::Slider::Listener
     {
@@ -52,6 +64,7 @@ private:
     CORESynthAudioProcessor& processor;
     SynthLookAndFeel lookAndFeel;
     LogoButton logo;
+    MasterMeter masterMeter;
     juce::OwnedArray<juce::Slider> knobs;
     juce::OwnedArray<juce::Label> labels;
     juce::OwnedArray<juce::ComboBox> choices;

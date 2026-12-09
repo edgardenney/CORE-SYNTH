@@ -27,13 +27,10 @@ across the instrument, rather than five independent always-running engines per
 voice. Parallel engines can be combined by using more lanes. Measure CPU and
 memory before raising voice/lane/grain/table caps.
 
-The user has since supplied a product reference with three main oscillator
-modules, dedicated sub/noise and two filters. Treat that as a UI/product
-requirement for the next design reconciliation, not as implemented behavior.
-Before building the next engine, decide whether the three main modules replace
-the four-lane proposal, while keeping sub/noise as separate bounded generators
-or lanes. Dedicated sample/wavetable assets and controls must remain truthful
-and realtime-safe.
+The user selected three main oscillator modules with separate sub and noise.
+The fourth existing lane remains active and editable for backwards
+compatibility. Dedicated sample/wavetable assets and controls must remain
+truthful and realtime-safe.
 
 ## Module boundaries
 
@@ -75,7 +72,9 @@ feature with measured and host-reported latency.
   Add versioned IDs/aliases and a state migration if engine selection expands.
 - Keep host parameter lists static after plugin initialization. Current
   modulation uses eight fixed APVTS slots with automatable source, destination
-  and depth. Continuous oscillator/filter/master/FX parameters are available as
+  and depth. A separate additional destination selector per slot targets SUB
+  or NOISE level without changing the existing choice's normalized automation.
+  Continuous oscillator/filter/master/FX parameters are also available as
   destinations; discrete selections and envelope times are not yet targets.
 - The planned effects rack has eight fixed slots selecting from 50 effect types.
   Keep slot identities and state migration stable when a different type is
