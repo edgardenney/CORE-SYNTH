@@ -57,39 +57,78 @@ DecodeResult decodeWav(const void* bytes, std::size_t size)
     if (!tag(p, "RIFF") || !tag(p + 8, "WAVE"))
         return fail("Not a little-endian RIFF/WAVE file.");
     const auto end64 = static_cast<std::uint64_t>(u32(p + 4)) + 8;
-    if (end64 < 12 || end64 > size)
+    if (end64 < 12)
         return fail("Truncated or invalid RIFF container.");
-    const auto end = static_cast<std::size_t>(end64);
 
     const Byte* format = nullptr;
     const Byte* audio = nullptr;
     std::size_t formatSize = 0, audioSize = 0;
-    for (std::size_t pos = 12; pos < end;)
+    bool retryable = false;
+    const auto scanChunks = [&](std::size_t end) -> const char*
     {
-        if (end - pos < 8)
-            return fail("Incomplete WAV chunk header.");
-        const auto chunkSize = static_cast<std::size_t>(u32(p + pos + 4));
-        const auto payload = pos + 8;
-        if (chunkSize > end - payload || (chunkSize & 1u) > end - payload - chunkSize)
-            return fail("Truncated WAV chunk.");
-        if (tag(p + pos, "fmt "))
+        format = nullptr;
+        audio = nullptr;
+        formatSize = audioSize = 0;
+        retryable = false;
+        for (std::size_t pos = 12; pos < end;)
         {
-            if (format != nullptr)
-                return fail("Multiple WAV format chunks are not supported.");
-            format = p + payload;
-            formatSize = chunkSize;
+            if (end - pos < 8)
+            {
+                retryable = true;
+                return "Incomplete WAV chunk header.";
+            }
+            const auto chunkSize = static_cast<std::size_t>(u32(p + pos + 4));
+            const auto payload = pos + 8;
+            if (chunkSize > end - payload)
+            {
+                retryable = true;
+                return "Truncated WAV chunk.";
+            }
+            auto padding = chunkSize & 1u;
+            if (padding > end - payload - chunkSize)
+            {
+                // Python's wave writer, among others, can omit the final pad
+                // byte. The complete audio payload must end at physical EOF.
+                if (end == size && tag(p + pos, "data"))
+                    padding = 0;
+                else
+                {
+                    retryable = true;
+                    return "Truncated WAV chunk.";
+                }
+            }
+            if (tag(p + pos, "fmt "))
+            {
+                if (format != nullptr)
+                    return "Multiple WAV format chunks are not supported.";
+                format = p + payload;
+                formatSize = chunkSize;
+            }
+            else if (tag(p + pos, "data"))
+            {
+                if (audio != nullptr)
+                    return "Multiple WAV data chunks are not supported.";
+                audio = p + payload;
+                audioSize = chunkSize;
+            }
+            pos = payload + chunkSize + padding;
         }
-        else if (tag(p + pos, "data"))
+        if (format == nullptr || formatSize < 16 || audio == nullptr)
         {
-            if (audio != nullptr)
-                return fail("Multiple WAV data chunks are not supported.");
-            audio = p + payload;
-            audioSize = chunkSize;
+            retryable = format == nullptr || audio == nullptr;
+            return "WAV requires format and data chunks.";
         }
-        pos = payload + chunkSize + (chunkSize & 1u);
-    }
-    if (format == nullptr || formatSize < 16 || audio == nullptr)
-        return fail("WAV requires format and data chunks.");
+        return nullptr;
+    };
+
+    // Some writers leave the outer RIFF length inaccurate. Never use it to
+    // extend past the actual buffer, and still require complete chunks.
+    const auto declaredEnd = static_cast<std::size_t>(std::min<std::uint64_t>(end64, size));
+    auto* scanError = scanChunks(declaredEnd);
+    if (scanError != nullptr && retryable && declaredEnd < size)
+        scanError = scanChunks(size);
+    if (scanError != nullptr)
+        return fail(scanError);
 
     auto encoding = u16(format);
     const auto channels = u16(format + 2);

@@ -31,6 +31,11 @@ void put32(Bytes& b, std::uint32_t v)
     put16(b, static_cast<std::uint16_t>(v));
     put16(b, static_cast<std::uint16_t>(v >> 16));
 }
+void set32(Bytes& b, std::size_t offset, std::uint32_t v)
+{
+    for (unsigned i = 0; i < 4; ++i)
+        b[offset + i] = static_cast<unsigned char>(v >> (8 * i));
+}
 void text(Bytes& b, const char* s) { b.insert(b.end(), s, s + 4); }
 
 Bytes wav(unsigned channels, unsigned bits, unsigned encoding, const Bytes& data, unsigned rate = 48000)
@@ -110,6 +115,92 @@ void testFailures()
     require(!decodeWav(b.data(), maxFileBytes + 1).sample, "oversized file must fail before reading");
     require(!decodeWav(nullptr, 0).sample, "null data must fail");
     require(!decodeWavFile("this-file-does-not-exist.wav").sample, "missing file must fail");
+}
+
+void testRiffSizeMismatches()
+{
+    auto bytes = wav(1, 16, 1, {0, 0, 0, 64, 0, 192});
+    for (const auto extra : {1u, 8u, 60u, 8192u})
+    {
+        auto oversized = bytes;
+        set32(oversized, 4, static_cast<std::uint32_t>(bytes.size() - 8 + extra));
+        const auto result = decode(oversized);
+        require(result.sample && result.sample->numFrames() == 3
+                && near(result.sample->channelData(0)[1], 0.5)
+                && near(result.sample->channelData(0)[2], -0.5), "oversized RIFF with complete audio");
+    }
+
+    // Include a padded metadata chunk before stereo audio and one after it.
+    auto metadata = wav(2, 8, 1, {128, 192, 0, 64});
+    metadata.insert(metadata.begin() + 36, {'J', 'U', 'N', 'K', 1, 0, 0, 0, 42, 0});
+    metadata.insert(metadata.end(), {'L', 'I', 'S', 'T', 2, 0, 0, 0, 12, 34});
+    set32(metadata, 4, static_cast<std::uint32_t>(metadata.size() - 8 + 37));
+    auto result = decode(metadata);
+    require(result.sample && result.sample->numFrames() == 2
+            && near(result.sample->channelData(1)[0], 0.5), "oversized RIFF with metadata");
+    auto incomplete = metadata;
+    incomplete.pop_back();
+    require(!decode(incomplete).sample, "truncated metadata chunk must fail");
+
+    for (const auto declaredEnd : {20u, 36u, 47u})
+    {
+        auto undersized = bytes;
+        set32(undersized, 4, declaredEnd - 8);
+        require(decode(undersized).sample != nullptr, "undersized RIFF with complete chunks");
+    }
+
+    auto truncated = wav(1, 16, 1, Bytes(100, 0));
+    truncated.resize(truncated.size() - 60);
+    require(!decode(truncated).sample, "truncated audio must fail even with oversized RIFF");
+    auto partialHeader = bytes;
+    partialHeader.insert(partialHeader.end(), {'J', 'U', 'N', 'K'});
+    set32(partialHeader, 4, static_cast<std::uint32_t>(partialHeader.size() + 100));
+    require(!decode(partialHeader).sample, "partial trailing chunk header must fail");
+    auto missingPad = wav(1, 8, 1, {0, 128, 255});
+    missingPad.pop_back();
+    set32(missingPad, 4, static_cast<std::uint32_t>(missingPad.size() - 8));
+    result = decode(missingPad);
+    require(result.sample && result.sample->numFrames() == 3
+            && near(result.sample->channelData(0)[2], 127.0 / 128), "Python wave unpadded final data");
+    missingPad.pop_back();
+    require(!decode(missingPad).sample, "missing final audio byte must fail");
+    auto missingMetadataPad = metadata;
+    missingMetadataPad.insert(missingMetadataPad.end(), {'J', 'U', 'N', 'K', 1, 0, 0, 0, 42});
+    set32(missingMetadataPad, 4, static_cast<std::uint32_t>(missingMetadataPad.size() - 8));
+    require(!decode(missingMetadataPad).sample, "missing metadata pad must fail");
+    auto tooShort = bytes;
+    set32(tooShort, 4, 3);
+    require(!decode(tooShort).sample, "invalid RIFF size must fail");
+}
+
+void testReportedLibraryLayout()
+{
+    Bytes audio(1'344'000, 0);
+    audio[2] = 0; audio[3] = 64;
+    auto file = wav(2, 16, 1, audio, 44100);
+    require(file.size() == 1'344'044, "reported audio layout");
+
+    text(file, "LIST"); put32(file, 272); text(file, "INFO");
+    text(file, "INAM"); put32(file, 260);
+    file.insert(file.end(), 260, 0);
+    require(file.size() == 1'344'324, "reported file length");
+    set32(file, 4, static_cast<std::uint32_t>(file.size() - 8 + 4));
+    const auto original = file;
+    const auto result = decode(file);
+    require(result.sample && result.sample->numFrames() == 336'000
+            && result.sample->sampleRate() == 44100
+            && near(result.sample->channelData(1)[0], 0.5), "reported RIFF size mismatch");
+    require(file == original, "decoding must not change original WAV bytes");
+
+    auto truncatedAudio = file;
+    truncatedAudio.resize(1'344'042);
+    require(!decode(truncatedAudio).sample, "reported layout with incomplete audio must fail");
+    auto truncatedMetadata = file;
+    truncatedMetadata.pop_back();
+    require(!decode(truncatedMetadata).sample, "reported layout with incomplete metadata must fail");
+    auto corruptMetadata = file;
+    set32(corruptMetadata, 1'344'048, 281);
+    require(!decode(corruptMetadata).sample, "reported layout with invalid metadata size must fail");
 }
 
 void testUnicodeFilePath()
@@ -197,6 +288,8 @@ int main()
     {
         testDecoding();
         testFailures();
+        testRiffSizeMismatches();
+        testReportedLibraryLayout();
         testUnicodeFilePath();
         testPlayback();
         std::cout << "Sample core tests passed\n";
