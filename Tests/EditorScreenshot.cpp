@@ -31,7 +31,6 @@ int main(int argc, char** argv)
     {
         if (auto* button = dynamic_cast<juce::Button*>(findComponent(*editor, juce::String("tab_") + tab)))
             button->onClick();
-        juce::MessageManager::getInstance()->runDispatchLoopUntil(300);
 
         const auto image = editor->createComponentSnapshot(editor->getLocalBounds());
         const auto file = outDir.getChildFile(juce::String(tab) + ".png");
