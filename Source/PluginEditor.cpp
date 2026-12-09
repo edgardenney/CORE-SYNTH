@@ -120,26 +120,28 @@ void drawHardwareKnob(juce::Graphics& g, float cx, float cy, float radius, float
         return juce::Point<float>(cx + std::sin(a) * r, cy - std::cos(a) * r);
     };
 
+    const bool compact = radius < 22.0f;
     g.setColour(juce::Colours::white.withAlpha(0.34f * alpha));
     for (int tick = 0; tick <= 10; ++tick)
     {
         const auto a = startAngle + (endAngle - startAngle) * static_cast<float>(tick) / 10.0f;
         const bool major = tick == 0 || tick == 5 || tick == 10;
-        g.drawLine(juce::Line<float>(onCircle(a, radius - (major ? 4.5f : 3.0f)), onCircle(a, radius)),
+        const auto tickLength = compact ? (major ? 2.5f : 1.5f) : (major ? 4.5f : 3.0f);
+        g.drawLine(juce::Line<float>(onCircle(a, radius - tickLength), onCircle(a, radius)),
                    major ? 1.4f : 0.9f);
     }
 
-    const auto arcRadius = radius - 6.5f;
+    const auto arcRadius = radius - (compact ? 3.8f : 6.5f);
     const auto arcStart = bipolar ? (startAngle + endAngle) * 0.5f : startAngle;
     if (std::abs(angle - arcStart) > 0.001f)
     {
         juce::Path value;
         value.addCentredArc(cx, cy, arcRadius, arcRadius, 0.0f,
                             juce::jmin(arcStart, angle), juce::jmax(arcStart, angle), true);
-        glowStroke(g, value, accent, 1.6f);
+        glowStroke(g, value, accent, compact ? 1.3f : 1.6f);
     }
 
-    const auto body = radius - 9.0f;
+    const auto body = radius - (compact ? 5.5f : 9.0f);
     if (body < 4.0f)
         return;
     const auto bodyRect = juce::Rectangle<float>(body * 2.0f, body * 2.0f).withCentre({ cx, cy });
@@ -587,6 +589,44 @@ void drawQuadLfoStrip(juce::Graphics& g, juce::Rectangle<float> strip, juce::Col
     g.fillEllipse(ledCentre.x - 5.5f, ledCentre.y - 5.5f, 11.0f, 11.0f);
     g.setColour(juce::Colours::white.withAlpha(0.7f));
     g.fillEllipse(ledCentre.x - 2.5f, ledCentre.y - 3.5f, 3.5f, 3.0f);
+}
+
+// Tiny scope showing the sub oscillator shape; fewer cycles for the lower octave.
+void drawSubScreen(juce::Graphics& g, juce::Rectangle<float> area, bool square, bool twoOctaves, juce::Colour colour)
+{
+    g.setColour(juce::Colour::fromRGB(3, 9, 9));
+    g.fillRoundedRectangle(area, 4.0f);
+    g.setColour(colour.withAlpha(0.12f));
+    for (int i = 1; i < 4; ++i)
+    {
+        const auto x = area.getX() + area.getWidth() * static_cast<float>(i) / 4.0f;
+        g.drawVerticalLine(juce::roundToInt(x), area.getY() + 12.0f, area.getBottom() - 2.0f);
+    }
+    g.setColour(colour.withAlpha(0.8f));
+    g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
+    g.drawText(twoOctaves ? "OCT -2" : "OCT -1", area.withHeight(13.0f), juce::Justification::centred);
+
+    const auto wave = area.withTrimmedTop(14.0f).reduced(4.0f, 4.0f);
+    const auto cycles = twoOctaves ? 1.0f : 2.0f;
+    juce::Path path;
+    constexpr int points = 64;
+    for (int i = 0; i <= points; ++i)
+    {
+        const auto t = static_cast<float>(i) / points;
+        const auto phase = juce::MathConstants<float>::twoPi * cycles * t;
+        const auto value = square ? (std::sin(phase) >= 0.0f ? 1.0f : -1.0f) : std::sin(phase);
+        const juce::Point<float> p { wave.getX() + wave.getWidth() * t, wave.getCentreY() - value * wave.getHeight() * 0.42f };
+        if (i == 0)
+            path.startNewSubPath(p);
+        else
+            path.lineTo(p);
+    }
+    g.setColour(colour.withAlpha(0.25f));
+    g.strokePath(path, juce::PathStrokeType(3.5f));
+    g.setColour(colour);
+    g.strokePath(path, juce::PathStrokeType(1.4f));
+    g.setColour(juce::Colours::black.withAlpha(0.6f));
+    g.drawRoundedRectangle(area.reduced(0.5f), 4.0f, 1.0f);
 }
 
 // Black panel with gold signal-flow traces and white silkscreen accents.
@@ -1576,23 +1616,38 @@ void CORESynthAudioProcessorEditor::SamplerDisplay::paint(juce::Graphics& g)
     g.drawRoundedRectangle(area.reduced(0.5f), 5.0f, 1.0f);
 
     const auto wave = area.reduced(6.0f, 4.0f);
+    g.setColour(amber.withAlpha(0.07f));
+    for (int i = 1; i < 8; ++i)
+        g.drawVerticalLine(juce::roundToInt(wave.getX() + wave.getWidth() * static_cast<float>(i) / 8.0f),
+                           area.getY() + 2.0f, area.getBottom() - 2.0f);
+    g.setColour(amber.withAlpha(0.16f));
+    g.drawHorizontalLine(juce::roundToInt(wave.getCentreY()), wave.getX(), wave.getRight());
     if (!previewPeaks.empty())
     {
         const auto centre = wave.getCentreY();
         const auto halfHeight = wave.getHeight() * 0.5f;
         const auto step = wave.getWidth() / static_cast<float>(previewPeaks.size());
-        g.setColour(amber.withAlpha(0.85f));
+        const auto start = processor.getAPVTS().getRawParameterValue("sampler_start")->load();
+        const auto startX = wave.getX() + wave.getWidth() * start;
         for (std::size_t i = 0; i < previewPeaks.size(); ++i)
         {
             const auto x = wave.getX() + step * static_cast<float>(i);
+            g.setColour(x < startX ? muted.withAlpha(0.45f) : amber.withAlpha(0.9f));
             const auto top = centre - juce::jlimit(0.0f, 1.0f, previewPeaks[i].second) * halfHeight;
             const auto bottom = centre - juce::jlimit(-1.0f, 0.0f, previewPeaks[i].first) * halfHeight;
             g.fillRect(x, top, juce::jmax(1.0f, step - 0.4f), juce::jmax(1.0f, bottom - top));
         }
-        const auto start = processor.getAPVTS().getRawParameterValue("sampler_start")->load();
+        g.setColour(juce::Colours::black.withAlpha(0.35f));
+        g.fillRect(area.getX() + 1.0f, area.getY() + 1.0f, startX - area.getX() - 1.0f, area.getHeight() - 2.0f);
         g.setColour(foreground.withAlpha(0.9f));
-        g.fillRect(wave.getX() + wave.getWidth() * start, area.getY() + 2.0f, 1.5f, area.getHeight() - 4.0f);
+        g.fillRect(startX, area.getY() + 2.0f, 1.5f, area.getHeight() - 4.0f);
+        juce::Path flag;
+        flag.addTriangle(startX, area.getY() + 2.0f, startX + 6.0f, area.getY() + 2.0f, startX, area.getY() + 8.0f);
+        g.fillPath(flag);
     }
+    g.setColour(amber.withAlpha(0.7f));
+    g.setFont(juce::Font(juce::FontOptions(8.5f, juce::Font::bold)));
+    g.drawText("SAMPLE", area.reduced(6.0f, 3.0f), juce::Justification::topRight);
     g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
     if (error.isNotEmpty())
     {
@@ -1977,35 +2032,35 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
         addKnob(prefix + "_detune", "TUNE", { x + 184, 244, 64, 45 }, mint);
     }
 
-    addChoice("sub_wave", "Sub waveform", { "Sine", "Square" }, { 882, 166, 112, 24 });
-    addChoice("sub_octave", "Sub octave", { "-1 octave", "-2 octaves" }, { 882, 196, 112, 24 });
-    addKnob("sub_level", "SUB LEVEL", { 1036, 160, 64, 56 }, mint);
+    addChoice("sub_wave", "Sub waveform", { "Sine", "Square" }, { 882, 156, 100, 24 });
+    addChoice("sub_octave", "Sub octave", { "-1 octave", "-2 octaves" }, { 882, 186, 100, 24 });
+    addKnob("sub_level", "SUB LEVEL", { 1052, 142, 72, 66 }, mint);
 
     samplerDisplay = std::make_unique<SamplerDisplay>(processor);
-    samplerDisplay->setBounds(880, 280, 246, 34);
+    samplerDisplay->setBounds(880, 278, 246, 58);
     addAndMakeVisible(*samplerDisplay);
     samplerLoopButton.setComponentID("sampler_loop");
     samplerLoopButton.setTooltip("Loop the sampler sample while the note is held");
     samplerLoopButton.setClickingTogglesState(true);
     samplerLoopButton.setColour(juce::TextButton::buttonOnColourId, amber.withAlpha(0.55f));
-    samplerLoopButton.setBounds(1070, 246, 56, 22);
+    samplerLoopButton.setBounds(1070, 241, 56, 22);
     addAndMakeVisible(samplerLoopButton);
     samplerLoopAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         processor.getAPVTS(), "sampler_loop", samplerLoopButton);
-    addKnob("noise_level", "LEVEL", { 878, 316, 48, 46 }, amber);
-    addKnob("sampler_root", "ROOT", { 928, 316, 48, 46 }, amber);
+    addKnob("noise_level", "LEVEL", { 878, 348, 50, 72 }, amber);
+    addKnob("sampler_root", "ROOT", { 928, 348, 50, 72 }, amber);
     knobs.getLast()->textFromValueFunction = [](double value)
     {
         return juce::MidiMessage::getMidiNoteName(juce::roundToInt(value), true, true, 3);
     };
     knobs.getLast()->updateText();
-    addKnob("sampler_tune", "TUNE", { 978, 316, 48, 46 }, amber);
+    addKnob("sampler_tune", "TUNE", { 978, 348, 50, 72 }, amber);
     knobs.getLast()->textFromValueFunction = [](double value)
     {
         return (value > 0.0 ? "+" : "") + juce::String(value, 1) + " st";
     };
     knobs.getLast()->updateText();
-    addKnob("sampler_start", "START", { 1028, 316, 48, 46 }, amber);
+    addKnob("sampler_start", "START", { 1028, 348, 50, 72 }, amber);
     knobs.getLast()->textFromValueFunction = [](double value)
     {
         return juce::String(juce::roundToInt(value * 100.0)) + "%";
@@ -2015,7 +2070,7 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
         return text.getDoubleValue() / 100.0;
     };
     knobs.getLast()->updateText();
-    addKnob("sampler_pan", "PAN", { 1078, 316, 48, 46 }, blue);
+    addKnob("sampler_pan", "PAN", { 1078, 348, 50, 72 }, blue);
 
     for (int i = 0; i < 2; ++i)
     {
@@ -2403,10 +2458,13 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
                         caption(g, "FIXED WAVE", x + 140, 234, 116);
                 }
             }
-            drawPanel(g, { 866.0f, 112.0f, 274.0f, 124.0f }, "SUB", "WAVEFORM  /  OCTAVE", mint);
-            drawTraceFaceplate(g, { 866.0f, 112.0f, 274.0f, 124.0f });
-            drawPanel(g, { 866.0f, 240.0f, 274.0f, 134.0f }, "SAMPLER", {}, amber);
-            drawTraceFaceplate(g, { 866.0f, 240.0f, 274.0f, 134.0f });
+            drawPanel(g, { 866.0f, 112.0f, 274.0f, 116.0f }, "SUB", {}, mint);
+            drawTraceFaceplate(g, { 866.0f, 112.0f, 274.0f, 116.0f });
+            drawSubScreen(g, { 990.0f, 156.0f, 54.0f, 54.0f },
+                          processor.getAPVTS().getRawParameterValue("sub_wave")->load() >= 0.5f,
+                          processor.getAPVTS().getRawParameterValue("sub_octave")->load() >= 0.5f, mint);
+            drawPanel(g, { 866.0f, 234.0f, 274.0f, 218.0f }, "SAMPLER", {}, amber);
+            drawTraceFaceplate(g, { 866.0f, 234.0f, 274.0f, 218.0f });
             for (int f = 0; f < 2; ++f)
             {
                 const auto n = juce::String(f + 1);
@@ -2420,8 +2478,8 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
             }
             drawPanel(g, { 584.0f, 388.0f, 272.0f, 262.0f }, "AMPLITUDE ENVELOPE", "ADSR  /  PER VOICE", violet);
             drawFunctionGeneratorFaceplate(g, { 584.0f, 388.0f, 272.0f, 262.0f });
-            drawPanel(g, { 866.0f, 388.0f, 274.0f, 262.0f }, "LFO", "RATE  /  DEPTH", amber);
-            drawFunctionGeneratorFaceplate(g, { 866.0f, 388.0f, 274.0f, 262.0f });
+            drawPanel(g, { 866.0f, 458.0f, 274.0f, 192.0f }, "LFO", "RATE  /  DEPTH", amber);
+            drawFunctionGeneratorFaceplate(g, { 866.0f, 458.0f, 274.0f, 192.0f });
             break;
         case Page::mix:
             for (int i = 0; i < 4; ++i)
@@ -2945,6 +3003,13 @@ void CORESynthAudioProcessorEditor::timerCallback()
             lastFilterState = filterState;
             repaint(20, 388, 554, 262);
         }
+        const auto subState = (state.getRawParameterValue("sub_wave")->load() >= 0.5f ? 1 : 0)
+                            + (state.getRawParameterValue("sub_octave")->load() >= 0.5f ? 2 : 0);
+        if (subState != lastSubState)
+        {
+            lastSubState = subState;
+            repaint(990, 156, 54, 54);
+        }
     }
 }
 
@@ -3089,8 +3154,8 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
         moveKnob("decay", { 740, 462, 72, 72 });
         moveKnob("sustain", { 604, 556, 72, 72 });
         moveKnob("release", { 740, 556, 72, 72 });
-        moveKnob("lfo_rate", { 886, 510, 72, 72 });
-        moveKnob("lfo_depth", { 1038, 510, 72, 72 });
+        moveKnob("lfo_rate", { 886, 520, 72, 72 });
+        moveKnob("lfo_depth", { 1038, 520, 72, 72 });
     }
     else if (page == Page::modulation)
     {
