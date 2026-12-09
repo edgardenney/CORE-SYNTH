@@ -2482,6 +2482,28 @@ void testEditor()
                 && synth.getAPVTS().getRawParameterValue((prefix + "_granular_enabled").toRawUTF8())->load() > 0.5f,
                 "Granular mode must expose the four independent controls and hide legacy scan");
         checkOscillatorLayout(true);
+        for (const auto* suffix : { "_grain_size", "_grain_density", "_grain_position", "_grain_pitch" })
+        {
+            const auto id = prefix + suffix;
+            auto* control = dynamic_cast<juce::Slider*>(findComponent(*editor, id));
+            auto* parameter = synth.getAPVTS().getParameter(id);
+            require(control != nullptr && parameter != nullptr
+                    && control->getSliderStyle() == juce::Slider::LinearBar
+                    && control->getWidth() >= 70 && control->getHeight() >= 20,
+                    "Granular controls must provide readable editable bars");
+            const auto value = parameter->convertFrom0to1(0.65f);
+            control->setValue(value, juce::sendNotificationSync);
+            require(std::abs(synth.getAPVTS().getRawParameterValue(id)->load() - value) < 0.01f,
+                    "Granular bars must update their existing parameters");
+            const auto automated = parameter->convertFrom0to1(0.25f);
+            parameter->setValueNotifyingHost(parameter->convertTo0to1(automated));
+            require(std::abs(control->getValue() - automated) < 0.01,
+                    "Granular bars must reflect host automation");
+        }
+        editor->setSize(1200, 740);
+        checkOscillatorLayout(true);
+        editor->setSize(1160, 720);
+        checkOscillatorLayout(true);
         require(editor->getLocalArea(grainSize, grainSize->getLocalBounds()).getY() < 280,
                 "Granular controls must fit above the oscillator-level controls");
         juce::Component* grainComponents[] { grainSize, grainDensity, grainPosition, grainPitch };

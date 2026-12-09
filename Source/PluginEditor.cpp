@@ -819,9 +819,19 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
                 addKnob(grainIds[control], grainNames[control], {}, violet);
                 grainControls[static_cast<std::size_t>(control)] = knobs.getLast();
                 grainLabels[static_cast<std::size_t>(control)] = labels.getLast();
-                grainControls[static_cast<std::size_t>(control)]->setSliderStyle(juce::Slider::LinearHorizontal);
+                grainControls[static_cast<std::size_t>(control)]->setSliderStyle(juce::Slider::LinearBar);
                 grainControls[static_cast<std::size_t>(control)]->setTextBoxStyle(
-                    juce::Slider::TextBoxBelow, false, 52, 14);
+                    juce::Slider::TextBoxBelow, false, 70, 20);
+                grainControls[static_cast<std::size_t>(control)]->setColour(
+                    juce::Slider::backgroundColourId, juce::Colour::fromRGB(31, 42, 54));
+                grainControls[static_cast<std::size_t>(control)]->setColour(
+                    juce::Slider::thumbColourId, violet.withAlpha(0.3f));
+                grainControls[static_cast<std::size_t>(control)]->setColour(
+                    juce::Slider::textBoxBackgroundColourId, juce::Colour::fromRGB(20, 29, 38));
+                grainLabels[static_cast<std::size_t>(control)]->setFont(
+                    juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+                grainLabels[static_cast<std::size_t>(control)]->setJustificationType(
+                    juce::Justification::centredLeft);
                 grainControls[static_cast<std::size_t>(control)]->setTooltip(grainNames[control]);
             }
             grainControls[0]->textFromValueFunction = [](double value)
@@ -1194,7 +1204,15 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
                 const auto prefix = "osc" + juce::String(i + 1);
                 const bool sampleOn = processor.getAPVTS().getRawParameterValue(prefix + "_sample_enabled")->load() >= 0.5f;
                 const bool wavetableOn = processor.getAPVTS().getRawParameterValue(prefix + "_wavetable")->load() >= 0.5f;
-                if (!sampleOn && wavetableOn)
+                const bool granularOn = processor.getAPVTS().getRawParameterValue(prefix + "_granular_enabled")->load() >= 0.5f;
+                if (sampleOn && granularOn)
+                {
+                    g.setColour(juce::Colour::fromRGB(13, 22, 30).withAlpha(0.7f));
+                    g.fillRoundedRectangle(static_cast<float>(x + 12), 231.0f, 248.0f, 47.0f, 4.0f);
+                    g.setColour(violet.withAlpha(0.18f));
+                    g.drawRoundedRectangle(static_cast<float>(x + 12), 231.0f, 248.0f, 47.0f, 4.0f, 1.0f);
+                }
+                else if (!sampleOn && wavetableOn)
                 {
                     caption(g, "WAVETABLE MODE", x + 16, 212, 170);
                     caption(g, "TURN WT OFF FOR ENGINE SELECT", x + 16, 234, 240);
@@ -1621,7 +1639,14 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
                 prefix + "_grain_position", prefix + "_grain_pitch"
             };
             for (int control = 0; control < grainIds.size(); ++control)
-                moveKnob(grainIds[control], { x + 8 + control * 58, 231, 54, 31 });
+            {
+                const int columnX = x + 16 + (control % 2) * 122;
+                const int rowY = 233 + (control / 2) * 22;
+                moveKnob(grainIds[control], { columnX + 48, rowY, 70, 20 });
+                for (auto* label : labels)
+                    if (label->getComponentID() == grainIds[control] + "_label")
+                        label->setBounds(columnX, rowY, 48, 20);
+            }
             moveChoice(prefix + "_engine", { x + 16, mix ? 280 : 229, 116, 27 });
             moveChoice(prefix + "_type", { x + 140, mix ? 280 : 229, 116, 27 });
             for (auto* display : waveDisplays)

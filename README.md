@@ -47,7 +47,9 @@ Eksperimentāls 16 balsu polifonisks sintezators. Idejas autors un veidotājs:
 Granular vadīklas: DUR ir jaunā grauda ilgums milisekundēs; RATE ir jaunu
 graudu palaišanas biežums sekundē; START ir normalizēta avota sākuma pozīcija
 jaunajiem graudiem; PITCH vada lasīšanas ātrumu kā pustonu nobīdi no MIDI nots
-augstuma attiecībā pret WAV saknes noti C4. Katra nots palaiž sākuma graudu,
+augstuma attiecībā pret WAV saknes noti C4. OSC 1–3 granular vadīklas ir
+grupētas divās rindās; vērtības var vilkt vai ievadīt skaitliski.
+Katra nots palaiž sākuma graudu,
 un Hann logs nogludina grauda sākumu/beigas. Dzinējam ir fiksēts 32 graudu limits; ja tas sasniegts,
 jaunu graudu palaišana tiek atmesta. DUR diapazons ir 2–500 ms, RATE 0–200 Hz.
 Terminoloģijā START apzīmē grauda sākuma punktu, bet DUR — tā ilgumu; tas ir
