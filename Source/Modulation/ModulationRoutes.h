@@ -50,7 +50,13 @@ enum class Source
     none,
     lfo,
     envelope,
-    velocity
+    velocity,
+    // Appended so saved route choices keep their meaning.
+    lfo2,
+    lfo3,
+    modEnvelope1,
+    modEnvelope2,
+    count
 };
 
 enum class Destination
@@ -78,7 +84,7 @@ inline constexpr std::array<const char*, static_cast<int>(Destination::count)> d
 
 inline juce::StringArray sourceNames()
 {
-    return { "Off", "LFO", "Envelope", "Velocity" };
+    return { "Off", "LFO", "Envelope", "Velocity", "LFO 2", "LFO 3", "Mod Env 1", "Mod Env 2" };
 }
 
 inline juce::StringArray macroSourceNames()

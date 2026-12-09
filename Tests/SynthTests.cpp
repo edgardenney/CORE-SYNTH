@@ -1686,6 +1686,60 @@ void testAssignableModulationRoute()
             "Velocity modulation route must control the global drive effect");
 }
 
+void testModulationSources()
+{
+    using namespace coresynth::modulation;
+    require(std::abs(lfoRateHz(3.0f, false, 0, 140.0) - 3.0f) < 1.0e-6f, "Free LFO must use its rate");
+    require(std::abs(lfoRateHz(3.0f, true, defaultLfoSyncIndex, 120.0) - 2.0f) < 1.0e-4f,
+            "A synced 1/4 LFO at 120 BPM must run at 2 Hz");
+
+    Lfo lfo;
+    lfo.reset(1);
+    require(std::abs(lfo.value(LfoShape::sawUp) + 1.0f) < 1.0e-6f
+            && std::abs(lfo.value(LfoShape::square) - 1.0f) < 1.0e-6f
+            && std::abs(lfo.value(LfoShape::triangle) + 1.0f) < 1.0e-6f,
+            "LFO shapes must start at their cycle origin");
+    for (int i = 0; i < 25; ++i)
+        lfo.advance(1.0f, 100.0);
+    require(std::abs(lfo.value(LfoShape::sine) - 1.0f) < 1.0e-4f
+            && std::abs(lfo.value(LfoShape::triangle)) < 1.0e-4f,
+            "LFO shapes must follow their phase");
+    const auto held = lfo.value(LfoShape::sampleHold);
+    for (int i = 0; i < 100; ++i)
+        lfo.advance(1.0f, 100.0);
+    require(std::abs(lfo.value(LfoShape::sampleHold) - held) > 1.0e-6f
+            && std::abs(lfo.value(LfoShape::sampleHold)) <= 1.0f,
+            "Sample and hold must change value on each cycle");
+
+    ModEnvelope envelope;
+    const ModEnvelope::Settings settings { 0.01f, 0.01f, 0.4f, 0.01f };
+    envelope.noteOn();
+    float peak = 0.0f;
+    for (int i = 0; i < 1000; ++i)
+        peak = juce::jmax(peak, envelope.process(settings, 10000.0));
+    require(peak > 0.999f && std::abs(envelope.getValue() - 0.4f) < 1.0e-4f,
+            "Mod envelope must reach peak then hold sustain");
+    envelope.noteOff();
+    for (int i = 0; i < 200; ++i)
+        envelope.process(settings, 10000.0);
+    require(envelope.getValue() == 0.0f, "Mod envelope must release to zero");
+
+    CORESynthAudioProcessor dry, modulated;
+    init(dry, 48000.0);
+    init(modulated, 48000.0);
+    for (auto* synth : { &dry, &modulated })
+        set(*synth, "sustain", 1.0f);
+    set(modulated, "menv1_attack", 0.001f);
+    set(modulated, "menv1_sustain", 1.0f);
+    set(modulated, "mod_route1_source", static_cast<float>(Source::modEnvelope1));
+    set(modulated, "mod_route1_destination", 1.0f);
+    set(modulated, "mod_route1_depth", -1.0f);
+    const auto dryAudio = render(dry, 8000, 69, 1.0f);
+    const auto modulatedAudio = render(modulated, 8000, 69, 1.0f);
+    require(rms(modulatedAudio, 3000, 7000) < rms(dryAudio, 3000, 7000) * 0.01f,
+            "Mod envelope route must control oscillator level");
+}
+
 int positiveZeroCrossings(const juce::AudioBuffer<float>& buffer, int start, int end)
 {
     int crossings = 0;
@@ -2685,6 +2739,32 @@ void testEditor()
             && std::abs(synth.getAPVTS().getRawParameterValue("mod_route1_aux_destination")->load() - 2.0f) < 0.001f
             && std::abs(synth.getAPVTS().getRawParameterValue("mod_route1_depth")->load() + 0.5f) < 0.001f,
             "Modulation route UI must update its host parameters");
+    auto* modTab = dynamic_cast<juce::Button*>(findComponent(*editor, "tab_mod"));
+    require(modTab != nullptr, "MOD page must exist");
+    modTab->onClick();
+    require(!routeSource->isVisible(), "Matrix controls must hide on the MOD page");
+    visibleControls.clear();
+    for (const auto* id : { "lfo_rate", "lfo_depth", "lfo_shape", "lfo_sync", "lfo_division", "lfo1_display",
+                            "lfo2_rate", "lfo2_shape", "lfo2_sync", "lfo2_division", "lfo2_display",
+                            "lfo3_rate", "lfo3_shape", "lfo3_sync", "lfo3_division", "lfo3_display",
+                            "menv1_attack", "menv1_decay", "menv1_sustain", "menv1_release", "menv1_display",
+                            "menv2_attack", "menv2_decay", "menv2_sustain", "menv2_release", "menv2_display" })
+    {
+        auto* control = findComponent(*editor, id);
+        require(control != nullptr && control->isVisible(),
+                ("MOD control must be visible: " + juce::String(id)).toStdString().c_str());
+        checkLayout(*control, id);
+    }
+    auto* lfo2Sync = dynamic_cast<juce::Button*>(findComponent(*editor, "lfo2_sync"));
+    require(lfo2Sync != nullptr, "LFO 2 sync must be a button");
+    lfo2Sync->setToggleState(true, juce::sendNotificationSync);
+    require(synth.getAPVTS().getRawParameterValue("lfo2_sync")->load() >= 0.5f,
+            "LFO sync button must update its host parameter");
+    lfo2Sync->setToggleState(false, juce::sendNotificationSync);
+    matrixTab->onClick();
+    require(findComponent(*editor, "lfo_shape")->isVisible() == false
+            && findComponent(*editor, "lfo2_rate")->isVisible() == false,
+            "MOD-only LFO controls must not appear on the matrix page");
     auto* globalTab = dynamic_cast<juce::Button*>(findComponent(*editor, "tab_global"));
     require(globalTab != nullptr, "Global page must exist");
     globalTab->onClick();
@@ -3093,6 +3173,7 @@ int main(int argc, char* argv[])
         testSawAntialiasing();
         testPulseWidth();
         testAssignableModulationRoute();
+        testModulationSources();
         testSubAndNoiseGenerators();
         testSubAndNoiseModulation();
         testSubAndNoiseSimultaneousModulation();

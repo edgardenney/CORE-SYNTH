@@ -19,7 +19,24 @@ private:
 #if defined(CORE_SYNTH_TESTING)
     friend struct CORESynthEditorTestAccess;
 #endif
-    enum class Page { oscillator, mix, effects, matrix, global, presets, rack };
+    enum class Page { oscillator, mix, effects, matrix, global, presets, rack, modulation };
+
+    class ModulationDisplay : public juce::Component, private juce::Timer
+    {
+    public:
+        // index 0-2 = LFO 1-3, 3-4 = Mod Env 1-2.
+        ModulationDisplay(CORESynthAudioProcessor&, int index, juce::Colour accent);
+        void paint(juce::Graphics&) override;
+        void visibilityChanged() override;
+
+    private:
+        void timerCallback() override;
+        float parameter(const char* id) const;
+        CORESynthAudioProcessor& processor;
+        int index;
+        juce::Colour accent;
+        float phase = 0.0f;
+    };
 
     class SynthLookAndFeel : public juce::LookAndFeel_V4
     {
@@ -116,11 +133,15 @@ private:
     juce::OwnedArray<juce::TextButton> rackButtons;
     juce::OwnedArray<juce::TextButton> rackMoveButtons;
     juce::OwnedArray<juce::TextButton> rackEqEditButtons;
+    juce::OwnedArray<juce::TextButton> lfoSyncButtons;
+    juce::OwnedArray<ModulationDisplay> modulationDisplays;
+    std::vector<Page> tabPages;
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>> attachments;
     juce::OwnedArray<juce::AudioProcessorValueTreeState::ComboBoxAttachment> choiceAttachments;
     juce::OwnedArray<juce::AudioProcessorValueTreeState::ButtonAttachment> wavetableAttachments;
     juce::OwnedArray<juce::AudioProcessorValueTreeState::ButtonAttachment> sampleAttachments;
     juce::OwnedArray<juce::AudioProcessorValueTreeState::ButtonAttachment> rackButtonAttachments;
+    juce::OwnedArray<juce::AudioProcessorValueTreeState::ButtonAttachment> lfoSyncAttachments;
     std::vector<std::unique_ptr<juce::ParameterAttachment>> rackTypeAttachments;
     std::array<std::function<void()>, 3> oscillatorModeUpdates;
     juce::ComboBox presetChoice;

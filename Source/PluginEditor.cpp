@@ -2,6 +2,7 @@
 #include "FactoryPresets.h"
 #include "Engines/Analog/AnalogOscillator.h"
 #include "Modulation/ModulationRoutes.h"
+#include "Modulation/ModulationSources.h"
 
 namespace
 {
@@ -690,6 +691,145 @@ void CORESynthAudioProcessorEditor::WaveDisplay::paint(juce::Graphics& g)
     glowStroke(g, wave, mint, 1.5f);
 }
 
+CORESynthAudioProcessorEditor::ModulationDisplay::ModulationDisplay(CORESynthAudioProcessor& p, int displayIndex,
+                                                                   juce::Colour displayAccent)
+    : processor(p), index(displayIndex), accent(displayAccent)
+{
+    setComponentID(displayIndex < coresynth::modulation::lfoCount
+                       ? "lfo" + juce::String(displayIndex + 1) + "_display"
+                       : "menv" + juce::String(displayIndex - coresynth::modulation::lfoCount + 1) + "_display");
+    setInterceptsMouseClicks(false, false);
+}
+
+float CORESynthAudioProcessorEditor::ModulationDisplay::parameter(const char* id) const
+{
+    const auto* value = processor.getAPVTS().getRawParameterValue(id);
+    return value != nullptr ? value->load(std::memory_order_relaxed) : 0.0f;
+}
+
+void CORESynthAudioProcessorEditor::ModulationDisplay::visibilityChanged()
+{
+    if (isShowing())
+        startTimerHz(30);
+    else
+        stopTimer();
+}
+
+void CORESynthAudioProcessorEditor::ModulationDisplay::timerCallback()
+{
+    if (index < coresynth::modulation::lfoCount)
+    {
+        const auto i = static_cast<std::size_t>(index);
+        const auto rate = coresynth::modulation::lfoRateHz(
+            parameter(coresynth::modulation::lfoRateIds[i]),
+            parameter(coresynth::modulation::lfoSyncIds[i]) >= 0.5f,
+            static_cast<int>(parameter(coresynth::modulation::lfoDivisionIds[i])),
+            processor.getHostBpm());
+        phase += rate / 30.0f;
+        phase -= std::floor(phase);
+    }
+    repaint();
+}
+
+void CORESynthAudioProcessorEditor::ModulationDisplay::paint(juce::Graphics& g)
+{
+    const auto area = getLocalBounds().toFloat();
+    g.setGradientFill(juce::ColourGradient(juce::Colour::fromRGB(4, 8, 13), 0.0f, area.getY(),
+                                            juce::Colour::fromRGB(10, 18, 26), 0.0f, area.getBottom(), false));
+    g.fillRoundedRectangle(area, 6.0f);
+    g.setGradientFill(juce::ColourGradient(accent.withAlpha(0.08f), area.getCentreX(), area.getCentreY(),
+                                            accent.withAlpha(0.0f), area.getX(), area.getY(), true));
+    g.fillRoundedRectangle(area, 6.0f);
+    g.setColour(juce::Colours::black.withAlpha(0.6f));
+    g.drawRoundedRectangle(area.reduced(0.5f), 6.0f, 1.0f);
+    g.setColour(juce::Colours::white.withAlpha(0.06f));
+    g.drawRoundedRectangle(area.reduced(1.5f), 5.0f, 1.0f);
+
+    const auto plot = area.reduced(10.0f, 10.0f);
+    g.setColour(accent.withAlpha(0.07f));
+    for (int i = 0; i <= 8; ++i)
+        g.drawVerticalLine(juce::roundToInt(plot.getX() + plot.getWidth() * static_cast<float>(i) / 8.0f),
+                           plot.getY(), plot.getBottom());
+    for (int i = 0; i <= 4; ++i)
+        g.drawHorizontalLine(juce::roundToInt(plot.getY() + plot.getHeight() * static_cast<float>(i) / 4.0f),
+                             plot.getX(), plot.getRight());
+
+    juce::Path curve;
+    juce::Point<float> marker;
+    float baseline = plot.getBottom();
+    if (index < coresynth::modulation::lfoCount)
+    {
+        const auto i = static_cast<std::size_t>(index);
+        const auto shape = static_cast<coresynth::modulation::LfoShape>(juce::jlimit(
+            0, static_cast<int>(coresynth::modulation::LfoShape::count) - 1,
+            static_cast<int>(parameter(coresynth::modulation::lfoShapeIds[i]))));
+        baseline = plot.getCentreY();
+        g.setColour(accent.withAlpha(0.18f));
+        g.drawHorizontalLine(juce::roundToInt(baseline), plot.getX(), plot.getRight());
+        constexpr int cycles = 2;
+        const int points = juce::jmax(2, juce::roundToInt(plot.getWidth()));
+        coresynth::modulation::Lfo preview;
+        preview.reset(0xC0DE5u + static_cast<std::uint32_t>(index) * 7919u);
+        const double previewRate = static_cast<double>(points) / cycles;
+        for (int x = 0; x < points; ++x)
+        {
+            const auto value = preview.value(shape);
+            const auto px = plot.getX() + static_cast<float>(x);
+            const auto py = baseline - value * plot.getHeight() * 0.46f;
+            if (x == 0)
+                curve.startNewSubPath(px, py);
+            else
+                curve.lineTo(px, py);
+            preview.advance(1.0f, previewRate);
+        }
+        coresynth::modulation::Lfo markerLfo;
+        markerLfo.reset(0xC0DE5u + static_cast<std::uint32_t>(index) * 7919u);
+        const auto markerSteps = juce::roundToInt(phase * static_cast<float>(points) / cycles);
+        for (int s = 0; s < markerSteps; ++s)
+            markerLfo.advance(1.0f, previewRate);
+        marker = { plot.getX() + phase * plot.getWidth() / cycles,
+                   baseline - markerLfo.value(shape) * plot.getHeight() * 0.46f };
+    }
+    else
+    {
+        const auto e = static_cast<std::size_t>(index - coresynth::modulation::lfoCount);
+        const auto timeWidth = [](float seconds) { return std::sqrt(juce::jmax(0.001f, seconds)); };
+        const auto attack = timeWidth(parameter(coresynth::modulation::modEnvelopeAttackIds[e]));
+        const auto decay = timeWidth(parameter(coresynth::modulation::modEnvelopeDecayIds[e]));
+        const auto release = timeWidth(parameter(coresynth::modulation::modEnvelopeReleaseIds[e]));
+        const auto sustain = parameter(coresynth::modulation::modEnvelopeSustainIds[e]);
+        const auto hold = (attack + decay + release) * 0.35f + 0.1f;
+        const auto scale = plot.getWidth() / (attack + decay + hold + release);
+        const auto top = plot.getY() + 4.0f;
+        const auto height = plot.getBottom() - top;
+        const auto sustainY = plot.getBottom() - sustain * height;
+        auto x = plot.getX();
+        curve.startNewSubPath(x, plot.getBottom());
+        x += attack * scale;
+        curve.lineTo(x, top);
+        x += decay * scale;
+        curve.lineTo(x, sustainY);
+        x += hold * scale;
+        curve.lineTo(x, sustainY);
+        marker = { x, sustainY };
+        x += release * scale;
+        curve.lineTo(x, plot.getBottom());
+    }
+
+    juce::Path fill(curve);
+    fill.lineTo(plot.getRight(), baseline);
+    fill.lineTo(plot.getX(), baseline);
+    fill.closeSubPath();
+    g.setGradientFill(juce::ColourGradient(accent.withAlpha(0.28f), 0.0f, plot.getY(),
+                                            accent.withAlpha(0.02f), 0.0f, plot.getBottom(), false));
+    g.fillPath(fill);
+    glowStroke(g, curve, accent, 1.7f);
+    g.setColour(accent.withAlpha(0.25f));
+    g.fillEllipse(juce::Rectangle<float>(14.0f, 14.0f).withCentre(marker));
+    g.setColour(juce::Colours::white);
+    g.fillEllipse(juce::Rectangle<float>(6.0f, 6.0f).withCentre(marker));
+}
+
 void CORESynthAudioProcessorEditor::addKnob(const juce::String& id, const juce::String& name,
                                              juce::Rectangle<int> bounds, juce::Colour colour)
 {
@@ -798,7 +938,9 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
     addAndMakeVisible(presetChoice);
     presetChoice.setBounds(286, 15, 390, 30);
 
-    const juce::StringArray tabNames { "OSC", "MIX", "FX", "MATRIX", "GLOBAL", "PRESETS", "RACK" };
+    const juce::StringArray tabNames { "OSC", "MOD", "MIX", "FX", "MATRIX", "GLOBAL", "PRESETS", "RACK" };
+    tabPages = { Page::oscillator, Page::modulation, Page::mix, Page::effects,
+                 Page::matrix, Page::global, Page::presets, Page::rack };
     for (int i = 0; i < tabNames.size(); ++i)
     {
         auto* tab = tabs.add(new juce::TextButton(tabNames[i]));
@@ -807,7 +949,7 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
         tab->setColour(juce::TextButton::buttonOnColourId, juce::Colour::fromRGB(37, 76, 78));
         tab->setColour(juce::TextButton::textColourOffId, muted);
         tab->setColour(juce::TextButton::textColourOnId, mint);
-        tab->onClick = [this, i] { showPage(static_cast<Page>(i)); };
+        tab->onClick = [this, i] { showPage(tabPages[static_cast<std::size_t>(i)]); };
         addAndMakeVisible(tab);
     }
 
@@ -1303,6 +1445,40 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
         addKnob(prefix + "_depth", "DEPTH", { 0, 0, 68, 55 }, violet);
     }
 
+    const std::array<juce::Colour, coresynth::modulation::lfoCount> lfoColours { amber, mint, magenta };
+    for (int i = 0; i < coresynth::modulation::lfoCount; ++i)
+    {
+        const auto index = static_cast<std::size_t>(i);
+        const auto number = juce::String(i + 1);
+        addAndMakeVisible(modulationDisplays.add(new ModulationDisplay(processor, i, lfoColours[index])));
+        addChoice(coresynth::modulation::lfoShapeIds[index], "LFO " + number + " shape",
+                  coresynth::modulation::lfoShapeNames(), {});
+        addChoice(coresynth::modulation::lfoDivisionIds[index], "LFO " + number + " sync division",
+                  coresynth::modulation::lfoSyncNames(), {});
+        auto* sync = lfoSyncButtons.add(new juce::TextButton("SYNC"));
+        sync->setComponentID(coresynth::modulation::lfoSyncIds[index]);
+        sync->setClickingTogglesState(true);
+        sync->setTooltip("Sync LFO " + number + " to host tempo");
+        sync->setColour(juce::TextButton::buttonOnColourId, lfoColours[index].withAlpha(0.45f));
+        sync->setColour(juce::TextButton::textColourOnId, foreground);
+        addAndMakeVisible(sync);
+        lfoSyncAttachments.add(new juce::AudioProcessorValueTreeState::ButtonAttachment(
+            processor.getAPVTS(), coresynth::modulation::lfoSyncIds[index], *sync));
+        if (i > 0)
+            addKnob(coresynth::modulation::lfoRateIds[index], "RATE", {}, lfoColours[index]);
+    }
+    const std::array<juce::Colour, coresynth::modulation::modEnvelopeCount> envelopeColours { blue, violet };
+    for (int i = 0; i < coresynth::modulation::modEnvelopeCount; ++i)
+    {
+        const auto index = static_cast<std::size_t>(i);
+        addAndMakeVisible(modulationDisplays.add(new ModulationDisplay(
+            processor, coresynth::modulation::lfoCount + i, envelopeColours[index])));
+        addKnob(coresynth::modulation::modEnvelopeAttackIds[index], "ATTACK", {}, envelopeColours[index]);
+        addKnob(coresynth::modulation::modEnvelopeDecayIds[index], "DECAY", {}, envelopeColours[index]);
+        addKnob(coresynth::modulation::modEnvelopeSustainIds[index], "SUSTAIN", {}, envelopeColours[index]);
+        addKnob(coresynth::modulation::modEnvelopeReleaseIds[index], "RELEASE", {}, envelopeColours[index]);
+    }
+
     resized();
     refreshPresetList();
     startTimerHz(5);
@@ -1505,6 +1681,29 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
             }
             break;
         }
+        case Page::modulation:
+        {
+            const std::array<juce::Colour, 3> lfoColours { amber, mint, magenta };
+            for (int i = 0; i < coresynth::modulation::lfoCount; ++i)
+            {
+                const auto x = static_cast<float>(20 + i * 375);
+                const auto index = static_cast<std::size_t>(i);
+                const bool synced = processor.getAPVTS().getRawParameterValue(
+                    coresynth::modulation::lfoSyncIds[index])->load() >= 0.5f;
+                drawPanel(g, { x, 112.0f, 370.0f, 298.0f }, "LFO  /  0" + juce::String(i + 1),
+                          synced ? "TEMPO SYNC" : "FREE RUN", lfoColours[index]);
+                if (i == 0)
+                {
+                    caption(g, "SHAPE  /  SYNC  /  DIVISION", 36, 274, 300);
+                }
+            }
+            const std::array<juce::Colour, 2> envelopeColours { blue, violet };
+            for (int i = 0; i < coresynth::modulation::modEnvelopeCount; ++i)
+                drawPanel(g, { static_cast<float>(20 + i * 570), 424.0f, 550.0f, 262.0f },
+                          "MOD ENVELOPE  /  0" + juce::String(i + 1), "ADSR  /  PER VOICE",
+                          envelopeColours[static_cast<std::size_t>(i)]);
+            break;
+        }
         case Page::matrix:
             drawPanel(g, { 20.0f, 130.0f, 1120.0f, 180.0f }, "MODULATION SOURCES",
                       "LFO  /  MACRO SELECTION OVERRIDES ROUTE SOURCE", amber);
@@ -1565,7 +1764,7 @@ void CORESynthAudioProcessorEditor::resized()
     };
 
     for (int i = 0; i < tabs.size(); ++i)
-        tabs[i]->setBounds(20 + i * 160, 66, 150, 30);
+        tabs[i]->setBounds(20 + i * 140, 66, 132, 30);
     presetChoice.setBounds(286, 15, 390, 30);
     rackStatus.setBounds(700, 20, 312, 18);
     masterMeter.setBounds(1093, 5, 23, 48);
@@ -1677,6 +1876,31 @@ void CORESynthAudioProcessorEditor::resized()
     for (int i = 0; i < matrixIds.size(); ++i)
         setKnob(matrixIds[i], { 52 + i * 155, 465, 82, 82 });
 
+    for (int i = 0; i < coresynth::modulation::lfoCount; ++i)
+    {
+        const auto index = static_cast<std::size_t>(i);
+        const int x = 20 + i * 375;
+        if (i < modulationDisplays.size())
+            modulationDisplays[i]->setBounds(x + 16, 154, 338, 118);
+        setChoice(coresynth::modulation::lfoShapeIds[index], { x + 16, 286, 150, 26 });
+        if (i < lfoSyncButtons.size())
+            lfoSyncButtons[i]->setBounds(x + 172, 286, 60, 26);
+        setChoice(coresynth::modulation::lfoDivisionIds[index], { x + 238, 286, 116, 26 });
+        if (i > 0)
+            setKnob(coresynth::modulation::lfoRateIds[index], { x + 50, 324, 64, 64 });
+    }
+    for (int i = 0; i < coresynth::modulation::modEnvelopeCount; ++i)
+    {
+        const auto index = static_cast<std::size_t>(i);
+        const int x = 20 + i * 570;
+        if (coresynth::modulation::lfoCount + i < modulationDisplays.size())
+            modulationDisplays[coresynth::modulation::lfoCount + i]->setBounds(x + 16, 466, 518, 104);
+        setKnob(coresynth::modulation::modEnvelopeAttackIds[index], { x + 50, 586, 64, 64 });
+        setKnob(coresynth::modulation::modEnvelopeDecayIds[index], { x + 175, 586, 64, 64 });
+        setKnob(coresynth::modulation::modEnvelopeSustainIds[index], { x + 300, 586, 64, 64 });
+        setKnob(coresynth::modulation::modEnvelopeReleaseIds[index], { x + 425, 586, 64, 64 });
+    }
+
     presetFamilyFilter.setBounds(82, 215, 250, 32);
     presetGenreFilter.setBounds(368, 215, 250, 32);
     presetSearch.setBounds(654, 215, 425, 32);
@@ -1701,8 +1925,10 @@ bool CORESynthAudioProcessorEditor::isVisibleOnPage(const juce::String& id, Page
         case Page::effects:
             return id.startsWith("fx_");
         case Page::matrix:
-            return id.startsWith("mx_") || id.startsWith("lfo_")
+            return id.startsWith("mx_") || id == "lfo_rate" || id == "lfo_depth"
                 || id.startsWith("macro") || id.startsWith("mod_route");
+        case Page::modulation:
+            return id.startsWith("lfo") || id.startsWith("menv");
         case Page::global:
             return id == "attack" || id == "decay" || id == "sustain" || id == "release"
                 || id == "glide" || id == "transpose" || id == "bend_range" || id == "master";
@@ -1834,6 +2060,10 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
         button->setVisible(page == Page::rack);
     for (auto* button : rackMoveButtons)
         button->setVisible(page == Page::rack);
+    for (auto* button : lfoSyncButtons)
+        button->setVisible(page == Page::modulation);
+    for (auto* display : modulationDisplays)
+        display->setVisible(page == Page::modulation);
     for (std::size_t i = 0; i < coresynth::effects::EffectsRackCore::slotCount; ++i)
         updateRackSlotVisibility(i);
     for (auto* display : waveDisplays)
@@ -1889,6 +2119,11 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
         moveKnob("lfo_rate", { 886, 510, 72, 72 });
         moveKnob("lfo_depth", { 1038, 510, 72, 72 });
     }
+    else if (page == Page::modulation)
+    {
+        moveKnob("lfo_rate", { 70, 324, 64, 64 });
+        moveKnob("lfo_depth", { 256, 324, 64, 64 });
+    }
     else
     {
         const juce::StringArray envIds { "attack", "decay", "sustain", "release" };
@@ -1907,7 +2142,7 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
     presetBrowser.setVisible(page == Page::presets);
     presetDescription.setVisible(page == Page::presets);
     for (int i = 0; i < tabs.size(); ++i)
-        tabs[i]->setToggleState(i == static_cast<int>(page), juce::dontSendNotification);
+        tabs[i]->setToggleState(tabPages[static_cast<std::size_t>(i)] == page, juce::dontSendNotification);
     repaint();
 }
 

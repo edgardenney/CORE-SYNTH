@@ -6,6 +6,7 @@
 #include "Engines/Sample/SampleCore.h"
 #include "Engines/Granular/GranularCore.h"
 #include "Modulation/ModulationRoutes.h"
+#include "Modulation/ModulationSources.h"
 #include "Effects/Rack/EffectsRackIntegration.h"
 #include <atomic>
 #include <cstdint>
@@ -30,11 +31,16 @@ public:
                          int startSample, int numSamples) override;
     float getEnvelopeForModulation() const { return envelope; }
     float getVelocityForModulation() const { return noteVelocity; }
+    float getModEnvelopeForModulation(int index) const
+    {
+        return modEnvelopes[static_cast<std::size_t>(index)].getValue();
+    }
 
     juce::AudioProcessorValueTreeState* parameters = nullptr;
     const coresynth::modulation::MacroSnapshot* macros = nullptr;
     const std::array<const core::sample::SampleData*, 3>* sampleBlock = nullptr;
     const std::array<std::uint64_t, 3>* sampleBlockGenerations = nullptr;
+    const double* hostBpm = nullptr;
 
 private:
     struct OscillatorSettings
@@ -63,7 +69,9 @@ private:
     bool noteGate = false;
     float subPhase = 0.0f;
     std::uint32_t noiseState = 0xA341316Cu;
-    float lfoPhase = 0.0f;
+    std::array<coresynth::modulation::Lfo, coresynth::modulation::lfoCount> lfos;
+    std::array<coresynth::modulation::ModEnvelope, coresynth::modulation::modEnvelopeCount> modEnvelopes;
+    std::uint32_t lfoSeed = 0x1234567u;
     float envelope = 0.0f;
     float noteVelocity = 0.0f;
     float releaseLevel = 0.0f;
@@ -118,6 +126,7 @@ public:
     const core::wavetable::Bank& getWavetableBank() const { return *wavetableBank; }
     void loadFactoryPreset(int index);
     float consumeOutputPeak(int channel);
+    double getHostBpm() const noexcept { return publishedBpm.load(std::memory_order_relaxed); }
     bool hasRackPreparationError() const noexcept { return effectsRack.hasPreparationError(); }
     bool hasGranularPreparationError() const noexcept { return granularPreparationError.load(); }
     juce::Result loadSample(int oscillatorIndex, const juce::File& file);
@@ -190,7 +199,9 @@ private:
     std::vector<float> delayBuffer[2];
     std::size_t delayWriteIndex = 0;
     double currentSampleRate = 44100.0;
-    float globalLfoPhase = 0.0f;
+    std::array<coresynth::modulation::Lfo, coresynth::modulation::lfoCount> globalLfos;
+    double hostBpm = 120.0;
+    std::atomic<double> publishedBpm { 120.0 };
     std::atomic<float> outputPeakLeft { 0.0f };
     std::atomic<float> outputPeakRight { 0.0f };
 

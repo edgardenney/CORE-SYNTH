@@ -44,6 +44,16 @@ void restoreParameterState(juce::AudioProcessorValueTreeState& parameters, juce:
     for (const auto* id : { "sub_level", "sub_wave", "sub_octave", "noise_level" })
         if (!state.getChildWithProperty("id", id).isValid())
             missing.add(id);
+    for (const auto& ids : { coresynth::modulation::lfoShapeIds, coresynth::modulation::lfoSyncIds,
+                             coresynth::modulation::lfoDivisionIds, coresynth::modulation::lfoRateIds })
+        for (const auto* id : ids)
+            if (!state.getChildWithProperty("id", id).isValid())
+                missing.add(id);
+    for (const auto& ids : { coresynth::modulation::modEnvelopeAttackIds, coresynth::modulation::modEnvelopeDecayIds,
+                             coresynth::modulation::modEnvelopeSustainIds, coresynth::modulation::modEnvelopeReleaseIds })
+        for (const auto* id : ids)
+            if (!state.getChildWithProperty("id", id).isValid())
+                missing.add(id);
     for (const auto* id : coresynth::modulation::auxiliaryDestinationParameterIdsByRoute)
         if (!state.getChildWithProperty("id", id).isValid())
             missing.add(id);
@@ -96,19 +106,37 @@ void restoreParameterState(juce::AudioProcessorValueTreeState& parameters, juce:
             parameter->setValueNotifyingHost(parameter->getDefaultValue());
 }
 
-float routeSourceValue(int source, int macroSource, float macroValue,
-                       float lfo, float envelope, float velocity)
+using SourceValues = std::array<float, static_cast<std::size_t>(coresynth::modulation::Source::count)>;
+
+float routeSourceValue(int source, int macroSource, float macroValue, const SourceValues& values)
 {
     if (macroSource != 0)
         return macroValue;
-    switch (static_cast<coresynth::modulation::Source>(source))
+    return source > 0 && source < static_cast<int>(values.size())
+        ? values[static_cast<std::size_t>(source)] : 0.0f;
+}
+
+struct LfoSettings
+{
+    std::array<float, coresynth::modulation::lfoCount> rates {};
+    std::array<coresynth::modulation::LfoShape, coresynth::modulation::lfoCount> shapes {};
+};
+
+LfoSettings readLfoSettings(juce::AudioProcessorValueTreeState& parameters, double bpm)
+{
+    LfoSettings settings;
+    for (std::size_t i = 0; i < coresynth::modulation::lfoCount; ++i)
     {
-        case coresynth::modulation::Source::lfo: return lfo;
-        case coresynth::modulation::Source::envelope: return envelope;
-        case coresynth::modulation::Source::velocity: return velocity;
-        case coresynth::modulation::Source::none: break;
+        settings.rates[i] = coresynth::modulation::lfoRateHz(
+            parameterValue(parameters, coresynth::modulation::lfoRateIds[i]),
+            parameterValue(parameters, coresynth::modulation::lfoSyncIds[i]) >= 0.5f,
+            static_cast<int>(parameterValue(parameters, coresynth::modulation::lfoDivisionIds[i])),
+            bpm);
+        settings.shapes[i] = static_cast<coresynth::modulation::LfoShape>(juce::jlimit(
+            0, static_cast<int>(coresynth::modulation::LfoShape::count) - 1,
+            static_cast<int>(parameterValue(parameters, coresynth::modulation::lfoShapeIds[i]))));
     }
-    return 0.0f;
+    return settings;
 }
 
 float selectedMacroValue(const coresynth::modulation::MacroSnapshot& macros, int source)
@@ -331,6 +359,39 @@ juce::AudioProcessorValueTreeState::ParameterLayout CORESynthAudioProcessor::cre
                 coresynth::effects::eqParameterId(i, b, "gain", true),
                 name + "Graphic Band " + juce::String(b + 1) + " Gain dB", -24.0f, 24.0f, 0.0f));
     }
+
+    // Appended so existing host parameter indices remain unchanged.
+    for (int i = 0; i < coresynth::modulation::lfoCount; ++i)
+    {
+        const auto index = static_cast<std::size_t>(i);
+        const auto name = i == 0 ? juce::String("LFO ") : "LFO " + juce::String(i + 1) + " ";
+        if (i > 0)
+            parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+                coresynth::modulation::lfoRateIds[index], name + "Rate",
+                juce::NormalisableRange<float>(0.05f, 20.0f, 0.0f, 0.5f), i == 1 ? 0.5f : 4.0f));
+        parameters.push_back(std::make_unique<juce::AudioParameterChoice>(
+            coresynth::modulation::lfoShapeIds[index], name + "Shape",
+            coresynth::modulation::lfoShapeNames(), i == 2 ? 5 : (i == 1 ? 1 : 0)));
+        parameters.push_back(std::make_unique<juce::AudioParameterBool>(
+            coresynth::modulation::lfoSyncIds[index], name + "Tempo Sync", false));
+        parameters.push_back(std::make_unique<juce::AudioParameterChoice>(
+            coresynth::modulation::lfoDivisionIds[index], name + "Sync Division",
+            coresynth::modulation::lfoSyncNames(), coresynth::modulation::defaultLfoSyncIndex));
+    }
+    for (int i = 0; i < coresynth::modulation::modEnvelopeCount; ++i)
+    {
+        const auto index = static_cast<std::size_t>(i);
+        const auto name = "Mod Env " + juce::String(i + 1) + " ";
+        const auto time = [](float maximum) { return juce::NormalisableRange<float>(0.001f, maximum, 0.0f, 0.35f); };
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+            coresynth::modulation::modEnvelopeAttackIds[index], name + "Attack", time(10.0f), i == 0 ? 0.005f : 0.8f));
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+            coresynth::modulation::modEnvelopeDecayIds[index], name + "Decay", time(10.0f), i == 0 ? 0.35f : 1.5f));
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+            coresynth::modulation::modEnvelopeSustainIds[index], name + "Sustain", 0.0f, 1.0f, i == 0 ? 0.0f : 0.6f));
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+            coresynth::modulation::modEnvelopeReleaseIds[index], name + "Release", time(15.0f), i == 0 ? 0.3f : 2.0f));
+    }
     return { parameters.begin(), parameters.end() };
 }
 
@@ -360,6 +421,7 @@ CORESynthAudioProcessor::CORESynthAudioProcessor()
         voice->macros = &macroSnapshot;
         voice->sampleBlock = &sampleBlock;
         voice->sampleBlockGenerations = &sampleBlockGenerations;
+        voice->hostBpm = &hostBpm;
         synthesiser.addVoice(voice);
     }
     synthesiser.addSound(new SynthSound());
@@ -377,7 +439,8 @@ CORESynthAudioProcessor::~CORESynthAudioProcessor()
 void CORESynthAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     currentSampleRate = sampleRate;
-    globalLfoPhase = 0.0f;
+    for (std::size_t l = 0; l < globalLfos.size(); ++l)
+        globalLfos[l].reset(0xC0DE5u + static_cast<std::uint32_t>(l) * 7919u);
     synthesiser.setCurrentPlaybackSampleRate(sampleRate);
     masterGain.reset(sampleRate, 0.02);
     masterGain.setCurrentAndTargetValue(parameterValue(apvts, "master"));
@@ -435,12 +498,18 @@ void CORESynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         macroSnapshot.values[i] = macroParameters[i]->load(std::memory_order_relaxed);
     for (std::size_t i = 0; i < macroSourceParameters.size(); ++i)
         macroSnapshot.sources[i] = static_cast<int>(macroSourceParameters[i]->load(std::memory_order_relaxed));
+    if (auto* playHead = getPlayHead())
+        if (const auto position = playHead->getPosition())
+            if (const auto bpm = position->getBpm(); bpm.hasValue() && *bpm > 1.0)
+                hostBpm = *bpm;
+    publishedBpm.store(hostBpm, std::memory_order_relaxed);
     synthesiser.renderNextBlock(buffer, midi, 0, buffer.getNumSamples());
     for (auto& hazard : sampleHazards)
         hazard.store(nullptr);
 
     float globalEnvelope = 0.0f;
     float globalVelocity = 0.0f;
+    std::array<float, coresynth::modulation::modEnvelopeCount> globalModEnvelopes {};
     for (int i = 0; i < synthesiser.getNumVoices(); ++i)
         if (auto* voice = dynamic_cast<SynthVoice*>(synthesiser.getVoice(i)))
         {
@@ -448,6 +517,8 @@ void CORESynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
             {
                 globalEnvelope = voice->getEnvelopeForModulation();
                 globalVelocity = voice->getVelocityForModulation();
+                for (int e = 0; e < coresynth::modulation::modEnvelopeCount; ++e)
+                    globalModEnvelopes[static_cast<std::size_t>(e)] = voice->getModEnvelopeForModulation(e);
             }
         }
 
@@ -469,8 +540,19 @@ void CORESynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         };
     }
 
-    const auto modulationValues = [&routes, globalEnvelope, globalVelocity](float lfo)
+    const auto lfoSettings = readLfoSettings(apvts, hostBpm);
+    const auto modulationValues = [this, &routes, &lfoSettings, globalEnvelope, globalVelocity,
+                                   &globalModEnvelopes]()
     {
+        SourceValues sources {};
+        using coresynth::modulation::Source;
+        for (std::size_t l = 0; l < globalLfos.size(); ++l)
+            sources[static_cast<std::size_t>(l == 0 ? Source::lfo : (l == 1 ? Source::lfo2 : Source::lfo3))]
+                = globalLfos[l].value(lfoSettings.shapes[l]);
+        sources[static_cast<std::size_t>(Source::envelope)] = globalEnvelope;
+        sources[static_cast<std::size_t>(Source::velocity)] = globalVelocity;
+        sources[static_cast<std::size_t>(Source::modEnvelope1)] = globalModEnvelopes[0];
+        sources[static_cast<std::size_t>(Source::modEnvelope2)] = globalModEnvelopes[1];
         std::array<float, static_cast<int>(coresynth::modulation::Destination::count)> result {};
         for (const auto& route : routes)
         {
@@ -478,8 +560,7 @@ void CORESynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                 || route.destination >= static_cast<int>(coresynth::modulation::Destination::count))
                 continue;
 
-            const auto source = routeSourceValue(route.source, route.macroSource, route.macroValue,
-                                                 lfo, globalEnvelope, globalVelocity);
+            const auto source = routeSourceValue(route.source, route.macroSource, route.macroValue, sources);
             result[static_cast<std::size_t>(route.destination)] += source * route.depth;
         }
         for (auto& value : result)
@@ -487,7 +568,6 @@ void CORESynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         return result;
     };
 
-    const auto lfoRate = parameterValue(apvts, "lfo_rate");
     const auto baseMaster = parameterValue(apvts, "master");
     const auto baseDrive = parameterValue(apvts, "fx_drive");
     const auto baseDriveMix = parameterValue(apvts, "fx_drive_mix");
@@ -497,8 +577,7 @@ void CORESynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     const auto baseReverbRoom = parameterValue(apvts, "fx_reverb_room");
     const auto baseReverbDamping = parameterValue(apvts, "fx_reverb_damping");
     const auto baseReverbMix = parameterValue(apvts, "fx_reverb_mix");
-    const auto initialLfo = std::sin(juce::MathConstants<float>::twoPi * globalLfoPhase);
-    const auto initialModulation = modulationValues(initialLfo);
+    const auto initialModulation = modulationValues();
     const auto destination = [](coresynth::modulation::Destination id)
     {
         return static_cast<std::size_t>(id);
@@ -526,8 +605,7 @@ void CORESynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     auto* right = buffer.getWritePointer(1);
     for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
     {
-        const auto lfo = std::sin(juce::MathConstants<float>::twoPi * globalLfoPhase);
-        const auto modulation = modulationValues(lfo);
+        const auto modulation = modulationValues();
         const auto valueFor = [&modulation, &destination](coresynth::modulation::Destination id,
                                                            float base, float depth = 1.0f)
         {
@@ -564,9 +642,8 @@ void CORESynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
             channels[channel][sample] = value;
         }
         delayWriteIndex = (delayWriteIndex + 1) % delayBuffer[0].size();
-        globalLfoPhase += lfoRate / static_cast<float>(currentSampleRate);
-        if (globalLfoPhase >= 1.0f)
-            globalLfoPhase -= 1.0f;
+        for (std::size_t l = 0; l < globalLfos.size(); ++l)
+            globalLfos[l].advance(lfoSettings.rates[l], currentSampleRate);
     }
 
     if (reverbParameters.wetLevel > 0.0f)
@@ -614,6 +691,19 @@ void CORESynthAudioProcessor::loadFactoryPreset(int index)
     for (const auto* id : { "rack_enabled", "rack_input", "rack_output", "rack_mix" })
         if (auto* parameter = apvts.getParameter(id))
             parameter->setValueNotifyingHost(parameter->getDefaultValue());
+    for (const auto& ids : { coresynth::modulation::lfoShapeIds, coresynth::modulation::lfoSyncIds,
+                             coresynth::modulation::lfoDivisionIds })
+        for (const auto* id : ids)
+            if (auto* parameter = apvts.getParameter(id))
+                parameter->setValueNotifyingHost(parameter->getDefaultValue());
+    for (const auto* id : { coresynth::modulation::lfoRateIds[1], coresynth::modulation::lfoRateIds[2] })
+        if (auto* parameter = apvts.getParameter(id))
+            parameter->setValueNotifyingHost(parameter->getDefaultValue());
+    for (const auto& ids : { coresynth::modulation::modEnvelopeAttackIds, coresynth::modulation::modEnvelopeDecayIds,
+                             coresynth::modulation::modEnvelopeSustainIds, coresynth::modulation::modEnvelopeReleaseIds })
+        for (const auto* id : ids)
+            if (auto* parameter = apvts.getParameter(id))
+                parameter->setValueNotifyingHost(parameter->getDefaultValue());
     for (std::size_t i = 0; i < coresynth::effects::EffectsRackCore::slotCount; ++i)
         for (const auto* suffix : { "type", "enabled", "mix", "drive", "bias", "time",
                                     "feedback", "position", "gain_db", "dc_cutoff",
@@ -1113,7 +1203,14 @@ void SynthVoice::startNote(int midiNoteNumber, float velocity,
     subPhase = 0.0f;
     envelope = 0.0f;
     noteVelocity = velocity;
-    lfoPhase = 0.0f;
+    lfoSeed = lfoSeed * 1664525u + 1013904223u;
+    for (std::size_t l = 0; l < lfos.size(); ++l)
+        lfos[l].reset(lfoSeed + static_cast<std::uint32_t>(l) * 2654435761u);
+    for (auto& modEnvelope : modEnvelopes)
+    {
+        modEnvelope.reset();
+        modEnvelope.noteOn();
+    }
     envelopeStage = EnvelopeStage::attack;
     const auto transpose = parameters != nullptr ? parameterValue(*parameters, "transpose") : 0.0f;
     const auto targetFrequency = static_cast<float>(
@@ -1132,6 +1229,8 @@ void SynthVoice::stopNote(float, bool allowTailOff)
     noteGate = false;
     for (auto& player : granularPlayers)
         player.noteOff();
+    for (auto& modEnvelope : modEnvelopes)
+        modEnvelope.noteOff();
     if (allowTailOff && envelope > 0.0f)
     {
         releaseLevel = envelope;
@@ -1146,6 +1245,8 @@ void SynthVoice::stopNote(float, bool allowTailOff)
         clearCurrentNote();
         envelope = 0.0f;
         envelopeStage = EnvelopeStage::idle;
+        for (auto& modEnvelope : modEnvelopes)
+            modEnvelope.reset();
     }
 }
 
@@ -1168,7 +1269,15 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
     const float targetFrequency = static_cast<float>(juce::MidiMessage::getMidiNoteInHertz(
         getCurrentlyPlayingNote() + static_cast<int>(transpose)));
     const float lfoDepth = parameterValue(*parameters, "lfo_depth");
-    const float lfoRate = parameterValue(*parameters, "lfo_rate");
+    const auto lfoSettings = readLfoSettings(*parameters, hostBpm != nullptr ? *hostBpm : 120.0);
+    std::array<coresynth::modulation::ModEnvelope::Settings, coresynth::modulation::modEnvelopeCount> modEnvelopeSettings {};
+    for (std::size_t e = 0; e < modEnvelopeSettings.size(); ++e)
+        modEnvelopeSettings[e] = {
+            parameterValue(*parameters, coresynth::modulation::modEnvelopeAttackIds[e]),
+            parameterValue(*parameters, coresynth::modulation::modEnvelopeDecayIds[e]),
+            parameterValue(*parameters, coresynth::modulation::modEnvelopeSustainIds[e]),
+            parameterValue(*parameters, coresynth::modulation::modEnvelopeReleaseIds[e])
+        };
     const float attack = parameterValue(*parameters, "attack");
     const float decay = parameterValue(*parameters, "decay");
     const float sustain = parameterValue(*parameters, "sustain");
@@ -1290,10 +1399,22 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
         if (envelopeStage == EnvelopeStage::idle)
             break;
 
-        lfoPhase += lfoRate / static_cast<float>(sampleRate);
-        if (lfoPhase >= 1.0f)
-            lfoPhase -= 1.0f;
-        const float lfo = std::sin(juce::MathConstants<float>::twoPi * lfoPhase);
+        for (std::size_t l = 0; l < lfos.size(); ++l)
+            lfos[l].advance(lfoSettings.rates[l], sampleRate);
+        for (std::size_t e = 0; e < modEnvelopes.size(); ++e)
+            modEnvelopes[e].process(modEnvelopeSettings[e], sampleRate);
+        const float lfo = lfos[0].value(lfoSettings.shapes[0]);
+        SourceValues sourceValues {};
+        {
+            using coresynth::modulation::Source;
+            sourceValues[static_cast<std::size_t>(Source::lfo)] = lfo;
+            sourceValues[static_cast<std::size_t>(Source::lfo2)] = lfos[1].value(lfoSettings.shapes[1]);
+            sourceValues[static_cast<std::size_t>(Source::lfo3)] = lfos[2].value(lfoSettings.shapes[2]);
+            sourceValues[static_cast<std::size_t>(Source::envelope)] = envelope;
+            sourceValues[static_cast<std::size_t>(Source::velocity)] = noteVelocity;
+            sourceValues[static_cast<std::size_t>(Source::modEnvelope1)] = modEnvelopes[0].getValue();
+            sourceValues[static_cast<std::size_t>(Source::modEnvelope2)] = modEnvelopes[1].getValue();
+        }
 
         float routeModulation[static_cast<int>(coresynth::modulation::Destination::count)] {};
         float subLevelModulation = 0.0f;
@@ -1302,7 +1423,7 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
         for (const auto& route : routes)
         {
             const auto source = routeSourceValue(route.source, route.macroSource, route.macroValue,
-                                                 lfo, envelope, noteVelocity);
+                                                 sourceValues);
             if (route.destination > static_cast<int>(coresynth::modulation::Destination::none)
                 && route.destination < static_cast<int>(coresynth::modulation::Destination::count))
                 routeModulation[route.destination] += source * route.depth;
