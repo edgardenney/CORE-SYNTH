@@ -71,6 +71,12 @@ must be a separate feature with measured and host-reported latency.
   modulation uses eight fixed APVTS slots with automatable source, destination
   and depth. Continuous oscillator/filter/master/FX parameters are available as
   destinations; discrete selections and envelope times are not yet targets.
+- The internal route sources include the existing LFO and ADSR envelope, plus
+  velocity. External MIDI Learn/controller mapping is a separate planned input
+  layer; it should target supported continuous parameters while preserving host
+  automation semantics. Expose replace/clear operations and validate incoming
+  CC/channel data. Mapping persistence (per instance/project vs. global user
+  preference) and duplicate-CC behavior need a product decision.
 - Factory presets need persistent stable IDs; array position must not be the
   serialized identity. The current algorithmic generator must be frozen or
   converted to static data before it becomes a released library contract.

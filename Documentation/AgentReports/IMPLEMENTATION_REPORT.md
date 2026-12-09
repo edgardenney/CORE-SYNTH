@@ -16,6 +16,9 @@ Inventory of code actually present in the inspected working project:
   sources. Continuous targets cover all oscillator level/tune/pan/pulse-width
   parameters, filter cutoff/resonance, master and drive/delay/reverb controls.
   The original fixed modulation parameters remain for state/preset compatibility.
+- The user confirmed external MIDI Learn/controller mapping as a separate
+  requirement in addition to internal LFO/ADSR modulation; MIDI Learn is not
+  implemented yet.
 - OSC, MIX, FX, MATRIX, GLOBAL and PRESETS UI pages; the factory catalog
   defines 200 named/genre-tagged presets and generates parameters
   algorithmically from metadata.
@@ -33,9 +36,8 @@ resizable responsive GUI and complete VST3 validation.
 
 Known validation: Linux core tests and GUI tests passed in the inspected
 working project, including PWM state compatibility and assignable modulation
-tests. Windows x64 VST3 and configured audio tests passed for the prior commit
-in GitHub Actions run 48263163019; this latest modulation change still needs
-its Windows CI build. The host was not launched in Bitwig, and no
+tests. Windows x64 VST3 and configured audio tests passed for the modulation
+commit in GitHub Actions run 48275388041. The host was not launched in Bitwig, and no
 performance/CPU profiling claim is made here. Public `main` contains a
 different, older starter project; development work is isolated on
 `copilot/windows-test-20261208`.

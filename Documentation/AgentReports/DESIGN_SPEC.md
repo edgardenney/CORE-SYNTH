@@ -57,8 +57,15 @@ Interaction should be shared; appearance can vary by family:
 - Double-click resets to parameter default; typed numeric entry is available.
 - Host automation remains attached to the same stable parameter IDs and reports
   user gestures to the host.
+- Keep two distinct workflows: internal modulation assignment (LFO and ADSR
+  envelope to a synth destination) and external MIDI Learn (a hardware CC
+  controlling a parameter). The current modulation matrix already offers LFO,
+  envelope and velocity sources; MIDI Learn is still to be implemented.
+- MIDI Learn should show the assigned CC and support replacing or clearing a
+  binding. Decide whether mappings are stored per project/preset or globally,
+  and how duplicate CC assignments behave, before implementation.
 - Right-click offers only actions that exist (reset, typed entry, copy/paste,
-  modulation assignment once implemented).
+  MIDI Learn or modulation assignment).
 - Do not add decorative controls or claim modulation where a destination is not
   implemented.
 - Contrast values and Windows DPI behavior must be measured before calling the
@@ -72,6 +79,7 @@ Interaction should be shared; appearance can vary by family:
   four selectable generator lanes; document the final mapping before coding.
 - Wavetable/granular visualizer behavior and asset-selection interaction.
 - Harmonic editor and spectrum update policy.
+- MIDI Learn mapping persistence and behavior when a CC is already assigned.
 - Preset browser list/table, favorites, tags and current-preset modified state.
 - Modulation drag/drop and live-ring interaction.
 
