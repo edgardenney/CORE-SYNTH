@@ -1,29 +1,13 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "FactoryPresets.h"
+#include "Engines/Analog/AnalogOscillator.h"
 
 namespace
 {
 float parameterValue(juce::AudioProcessorValueTreeState& p, const char* id)
 {
     return p.getRawParameterValue(id)->load();
-}
-
-float polyBlep(float phase, float increment)
-{
-    if (increment <= 0.0f)
-        return 0.0f;
-    if (phase < increment)
-    {
-        const auto t = phase / increment;
-        return t + t - t * t - 1.0f;
-    }
-    if (phase > 1.0f - increment)
-    {
-        const auto t = (phase - 1.0f) / increment;
-        return t * t + t + t + 1.0f;
-    }
-    return 0.0f;
 }
 
 juce::dsp::StateVariableTPTFilterType filterType(int type)
@@ -55,6 +39,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout CORESynthAudioProcessor::cre
             "OSC " + juce::String(i) + " Detune", -24.0f, 24.0f, 0.0f));
         parameters.push_back(std::make_unique<juce::AudioParameterFloat>(prefix + "_pan",
             "OSC " + juce::String(i) + " Pan", -1.0f, 1.0f, 0.0f));
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(prefix + "_pulse_width",
+            "OSC " + juce::String(i) + " Pulse Width", 0.05f, 0.95f, 0.5f));
         parameters.push_back(std::make_unique<juce::AudioParameterInt>(prefix + "_type",
             "OSC " + juce::String(i) + " Type", 0, 3, 1));
         parameters.push_back(std::make_unique<juce::AudioParameterInt>(prefix + "_engine",
@@ -303,7 +289,17 @@ void CORESynthAudioProcessor::setStateInformation(const void* data, int size)
 {
     std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, size));
     if (xml != nullptr && xml->hasTagName(apvts.state.getType()))
-        apvts.replaceState(juce::ValueTree::fromXml(*xml));
+    {
+        auto state = juce::ValueTree::fromXml(*xml);
+        for (int i = 1; i <= 4; ++i)
+        {
+            const auto id = "osc" + juce::String(i) + "_pulse_width";
+            if (!state.getChildWithProperty("id", id).isValid())
+                if (auto* parameter = apvts.getParameter(id))
+                    parameter->setValue(parameter->getDefaultValue());
+        }
+        apvts.replaceState(state);
+    }
 }
 
 float SynthVoice::oscValue(int index, float baseFrequency, const OscillatorSettings& settings)
@@ -314,22 +310,8 @@ float SynthVoice::oscValue(int index, float baseFrequency, const OscillatorSetti
     if (oscPhase[index] >= 1.0f)
         oscPhase[index] -= 1.0f;
 
-    float analogValue = 0.0f;
-    switch (settings.type)
-    {
-        case 0: analogValue = std::sin(juce::MathConstants<float>::twoPi * oscPhase[index]); break;
-        case 1: analogValue = 2.0f * oscPhase[index] - 1.0f
-                            - polyBlep(oscPhase[index], phaseIncrement); break;
-        case 2:
-        {
-            const float secondEdge = std::fmod(oscPhase[index] + 0.5f, 1.0f);
-            analogValue = (oscPhase[index] < 0.5f ? 1.0f : -1.0f)
-                        + polyBlep(oscPhase[index], phaseIncrement)
-                        - polyBlep(secondEdge, phaseIncrement);
-            break;
-        }
-        default: analogValue = 2.0f * std::abs(2.0f * oscPhase[index] - 1.0f) - 1.0f;
-    }
+    const float analogValue = coresynth::analog::renderWaveform(
+        settings.type, oscPhase[index], phaseIncrement, settings.pulseWidth);
 
     const float theta = juce::MathConstants<float>::twoPi * oscPhase[index];
     switch (settings.engine)
@@ -447,6 +429,9 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
     static constexpr const char* panIds[] { "osc1_pan", "osc2_pan", "osc3_pan", "osc4_pan" };
     static constexpr const char* typeIds[] { "osc1_type", "osc2_type", "osc3_type", "osc4_type" };
     static constexpr const char* engineIds[] { "osc1_engine", "osc2_engine", "osc3_engine", "osc4_engine" };
+    static constexpr const char* pulseWidthIds[] {
+        "osc1_pulse_width", "osc2_pulse_width", "osc3_pulse_width", "osc4_pulse_width"
+    };
     OscillatorSettings oscillators[4];
     for (int i = 0; i < 4; ++i)
     {
@@ -454,6 +439,7 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
             parameterValue(*parameters, levelIds[i]),
             std::pow(2.0f, parameterValue(*parameters, detuneIds[i]) / 12.0f),
             parameterValue(*parameters, panIds[i]),
+            parameterValue(*parameters, pulseWidthIds[i]),
             static_cast<int>(parameterValue(*parameters, typeIds[i])),
             static_cast<int>(parameterValue(*parameters, engineIds[i]))
         };

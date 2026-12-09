@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "FactoryPresets.h"
+#include "Engines/Analog/AnalogOscillator.h"
 
 namespace
 {
@@ -13,38 +14,13 @@ const auto blue = juce::Colour::fromRGB(107, 177, 235);
 const auto violet = juce::Colour::fromRGB(182, 161, 235);
 const auto amber = juce::Colour::fromRGB(235, 184, 116);
 
-// A fixed reference pitch makes the PolyBLEP shape reproducible; this is not a scope.
+// A fixed reference pitch makes the waveform model reproducible; this is not a scope.
 constexpr float previewIncrement = 440.0f / 44100.0f;
 
-float previewPolyBlep(float phase)
-{
-    if (phase < previewIncrement)
-    {
-        const auto t = phase / previewIncrement;
-        return t + t - t * t - 1.0f;
-    }
-    if (phase > 1.0f - previewIncrement)
-    {
-        const auto t = (phase - 1.0f) / previewIncrement;
-        return t * t + t + t + 1.0f;
-    }
-    return 0.0f;
-}
-
-float previewSample(int engine, int type, float phase)
+float previewSample(int engine, int type, float phase, float pulseWidth)
 {
     const auto theta = juce::MathConstants<float>::twoPi * phase;
-    float analog = 0.0f;
-    switch (type)
-    {
-        case 0: analog = std::sin(theta); break;
-        case 1: analog = 2.0f * phase - 1.0f - previewPolyBlep(phase); break;
-        case 2:
-            analog = (phase < 0.5f ? 1.0f : -1.0f) + previewPolyBlep(phase)
-                   - previewPolyBlep(std::fmod(phase + 0.5f, 1.0f));
-            break;
-        default: analog = 2.0f * std::abs(2.0f * phase - 1.0f) - 1.0f; break;
-    }
+    const auto analog = coresynth::analog::renderWaveform(type, phase, previewIncrement, pulseWidth);
     switch (engine)
     {
         case 1: return 0.55f * std::sin(theta) + 0.28f * std::sin(2.0f * theta)
@@ -173,11 +149,13 @@ void CORESynthAudioProcessorEditor::LogoButton::paintButton(juce::Graphics& g,
 }
 
 CORESynthAudioProcessorEditor::WaveDisplay::WaveDisplay(juce::ComboBox& engineChoice,
-                                                        juce::ComboBox& waveChoice)
-    : engine(engineChoice), waveform(waveChoice)
+                                                        juce::ComboBox& waveChoice,
+                                                        juce::Slider& pulseWidthControl)
+    : engine(engineChoice), waveform(waveChoice), pulseWidth(pulseWidthControl)
 {
     engine.addListener(this);
     waveform.addListener(this);
+    pulseWidth.addListener(this);
     setInterceptsMouseClicks(false, false);
     setName("Oscillator waveform model, 440 Hz at 44.1 kHz");
 }
@@ -186,9 +164,15 @@ CORESynthAudioProcessorEditor::WaveDisplay::~WaveDisplay()
 {
     engine.removeListener(this);
     waveform.removeListener(this);
+    pulseWidth.removeListener(this);
 }
 
 void CORESynthAudioProcessorEditor::WaveDisplay::comboBoxChanged(juce::ComboBox*)
+{
+    repaint();
+}
+
+void CORESynthAudioProcessorEditor::WaveDisplay::sliderValueChanged(juce::Slider*)
 {
     repaint();
 }
@@ -236,7 +220,8 @@ void CORESynthAudioProcessorEditor::WaveDisplay::paint(juce::Graphics& g)
         const auto t = static_cast<float>(i) / static_cast<float>(points);
         const auto phase = juce::jmin(t, 0.999999f);
         const auto x = plot.getX() + t * plot.getWidth();
-        const auto y = plot.getCentreY() - previewSample(engineIndex, typeIndex, phase)
+        const auto y = plot.getCentreY() - previewSample(
+            engineIndex, typeIndex, phase, static_cast<float>(pulseWidth.getValue()))
                                             * plot.getHeight() * 0.46f;
         if (i == 0) wave.startNewSubPath(x, y);
         else wave.lineTo(x, y);
@@ -262,6 +247,17 @@ void CORESynthAudioProcessorEditor::addKnob(const juce::String& id, const juce::
     knob->setColour(juce::Slider::textBoxTextColourId, foreground);
     knob->setColour(juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
     knob->setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+    if (id.endsWith("_pulse_width"))
+    {
+        knob->textFromValueFunction = [](double value)
+        {
+            return juce::String(juce::roundToInt(value * 100.0)) + "%";
+        };
+        knob->valueFromTextFunction = [](const juce::String& text)
+        {
+            return text.getFloatValue() / 100.0;
+        };
+    }
     knob->setBounds(bounds);
     addAndMakeVisible(knob);
 
@@ -271,7 +267,9 @@ void CORESynthAudioProcessorEditor::addKnob(const juce::String& id, const juce::
     label->setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
     label->setColour(juce::Label::textColourId, muted);
     label->setJustificationType(juce::Justification::centred);
-    label->setBounds(bounds.getX() - 27, bounds.getBottom(), bounds.getWidth() + 54, 17);
+    const bool oscillatorControl = id.startsWith("osc");
+    label->setBounds(bounds.getX() - (oscillatorControl ? 0 : 27), bounds.getBottom(),
+                     bounds.getWidth() + (oscillatorControl ? 0 : 54), 17);
     addAndMakeVisible(label);
     attachments.push_back(std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
         processor.getAPVTS(), id, *knob));
@@ -402,12 +400,22 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
         addChoice(prefix + "_type", "Analog and Texture A waveform",
                   { "Sine", "Saw", "Square", "Triangle" }, { x + 18, 254, 145, 27 });
         auto* waveform = choices.getLast();
-        engine->onChange = [engine, waveform]
+        addKnob(prefix + "_pulse_width", "PW", { x + 18, 300, 64, 58 }, amber);
+        auto* pulseWidth = knobs.getLast();
+        engine->onChange = [engine, waveform, pulseWidth]
         {
-            waveform->setEnabled(engine->getSelectedId() == 1 || engine->getSelectedId() == 3);
+            const auto supportsWaveform = engine->getSelectedId() == 1 || engine->getSelectedId() == 3;
+            waveform->setEnabled(supportsWaveform);
+            pulseWidth->setEnabled(supportsWaveform && waveform->getSelectedId() == 3);
+        };
+        waveform->onChange = [engine, waveform, pulseWidth]
+        {
+            pulseWidth->setEnabled((engine->getSelectedId() == 1 || engine->getSelectedId() == 3)
+                                   && waveform->getSelectedId() == 3);
         };
         engine->onChange();
-        auto* display = waveDisplays.add(new WaveDisplay(*engine, *waveform));
+        waveform->onChange();
+        auto* display = waveDisplays.add(new WaveDisplay(*engine, *waveform, *pulseWidth));
         display->setComponentID(prefix + "_display");
         display->setBounds(x + 18, 110, 238, 68);
         addAndMakeVisible(display);
@@ -533,10 +541,11 @@ void CORESynthAudioProcessorEditor::resized()
         for (auto* knob : knobs)
             if (knob->getComponentID() == id)
                 knob->setBounds(bounds);
+        const bool oscillatorControl = id.startsWith("osc");
         for (auto* label : labels)
             if (label->getComponentID() == id + "_label")
-                label->setBounds(bounds.getX() - 27, bounds.getBottom(),
-                                 bounds.getWidth() + 54, 17);
+                label->setBounds(bounds.getX() - (oscillatorControl ? 0 : 27), bounds.getBottom(),
+                                 bounds.getWidth() + (oscillatorControl ? 0 : 54), 17);
     };
     const auto setChoice = [this](const juce::String& id, juce::Rectangle<int> bounds)
     {
@@ -554,8 +563,9 @@ void CORESynthAudioProcessorEditor::resized()
         const int x = 20 + i * 282;
         setChoice(prefix + "_engine", { x + 16, 229, 116, 27 });
         setChoice(prefix + "_type", { x + 140, 229, 116, 27 });
-        setKnob(prefix + "_detune", { x + 152, 260, 90, 90 });
-        setKnob(prefix + "_level", { x + 30, 260, 90, 90 });
+        setKnob(prefix + "_detune", { x + 16, 280, 72, 72 });
+        setKnob(prefix + "_level", { x + 100, 280, 72, 72 });
+        setKnob(prefix + "_pulse_width", { x + 184, 280, 72, 72 });
         setKnob(prefix + "_pan", { x + 152, 260, 90, 90 });
         for (auto* display : waveDisplays)
             if (display->getComponentID() == prefix + "_display")

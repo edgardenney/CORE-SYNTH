@@ -187,6 +187,36 @@ void testSawAntialiasing()
     require(aliasRatio < naiveRatio * 0.6, "PolyBLEP saw must reduce the measured alias");
 }
 
+float positiveFraction(const juce::AudioBuffer<float>& buffer, int start, int end)
+{
+    int positiveSamples = 0;
+    for (int i = start; i < end; ++i)
+        positiveSamples += buffer.getSample(0, i) > 0.0f ? 1 : 0;
+    return static_cast<float>(positiveSamples) / static_cast<float>(end - start);
+}
+
+void testPulseWidth()
+{
+    CORESynthAudioProcessor narrow, wide;
+    init(narrow, 48000.0);
+    init(wide, 48000.0);
+    for (auto* synth : { &narrow, &wide })
+    {
+        set(*synth, "osc1_type", 2.0f);
+        set(*synth, "sustain", 1.0f);
+    }
+    set(narrow, "osc1_pulse_width", 0.25f);
+    set(wide, "osc1_pulse_width", 0.75f);
+    const auto narrowWave = render(narrow, 20000, 69, 1.0f);
+    const auto wideWave = render(wide, 20000, 69, 1.0f);
+    const auto narrowDuty = positiveFraction(narrowWave, 6000, 18000);
+    const auto wideDuty = positiveFraction(wideWave, 6000, 18000);
+    require(std::abs(narrowDuty - 0.25f) < 0.04f,
+            "Pulse width must set the square wave's positive duty cycle");
+    require(std::abs(wideDuty - 0.75f) < 0.04f,
+            "Pulse width must support asymmetric square waves");
+}
+
 void testSampleRatesAndState()
 {
     for (double rate : { 8000.0, 11025.0, 44100.0, 48000.0, 96000.0 })
@@ -205,6 +235,7 @@ void testSampleRatesAndState()
     set(source, "filter1_type", 2.0f);
     set(source, "osc1_type", 2.0f);
     set(source, "sustain", 0.4f);
+    set(source, "osc1_pulse_width", 0.25f);
     juce::MemoryBlock state;
     source.getStateInformation(state);
     restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
@@ -214,6 +245,19 @@ void testSampleRatesAndState()
             "Waveform must survive state restore");
     require(std::abs(restored.getAPVTS().getRawParameterValue("sustain")->load() - 0.4f) < 0.0001f,
             "Envelope must survive state restore");
+    require(std::abs(restored.getAPVTS().getRawParameterValue("osc1_pulse_width")->load() - 0.25f) < 0.0001f,
+            "Pulse width must survive state restore");
+
+    CORESynthAudioProcessor oldVersion, loadingOldState;
+    set(loadingOldState, "osc1_pulse_width", 0.8f);
+    auto oldState = oldVersion.getAPVTS().copyState();
+    oldState.removeChild(oldState.getChildWithProperty("id", "osc1_pulse_width"), nullptr);
+    juce::MemoryBlock oldStateData;
+    if (auto oldStateXml = oldState.createXml())
+        juce::AudioProcessor::copyXmlToBinary(*oldStateXml, oldStateData);
+    loadingOldState.setStateInformation(oldStateData.getData(), static_cast<int>(oldStateData.getSize()));
+    require(std::abs(loadingOldState.getAPVTS().getRawParameterValue("osc1_pulse_width")->load() - 0.5f) < 0.0001f,
+            "Pulse width must default safely when loading an older state");
 }
 
 void testMixAndEffects()
@@ -334,6 +378,7 @@ void testEditor()
         sliders.add(prefix + "_level");
         sliders.add(prefix + "_pan");
         sliders.add(prefix + "_detune");
+        sliders.add(prefix + "_pulse_width");
         combos.add(prefix + "_engine");
         combos.add(prefix + "_type");
     }
@@ -412,7 +457,10 @@ void testEditor()
 
     auto* engine = dynamic_cast<juce::ComboBox*>(findComponent(*editor, "osc1_engine"));
     auto* waveform = dynamic_cast<juce::ComboBox*>(findComponent(*editor, "osc1_type"));
-    require(engine != nullptr && waveform != nullptr, "Oscillator selectors must exist");
+    auto* pulseWidthControl = dynamic_cast<juce::Slider*>(findComponent(*editor, "osc1_pulse_width"));
+    require(engine != nullptr && waveform != nullptr && pulseWidthControl != nullptr,
+            "Oscillator selectors and pulse-width control must exist");
+    require(!pulseWidthControl->isEnabled(), "Pulse width must be inactive for nonsquare waves");
     const auto analogSine = displayImage(*displays[0]);
     waveform->setSelectedItemIndex(1, juce::sendNotificationSync);
     const auto analogSaw = displayImage(*displays[0]);
@@ -434,6 +482,10 @@ void testEditor()
             "Waveform display must show the experimental Texture B shape");
     engine->setSelectedItemIndex(0, juce::sendNotificationSync);
     require(waveform->isEnabled(), "Waveform must be enabled for Analog mode");
+    waveform->setSelectedItemIndex(2, juce::sendNotificationSync);
+    require(pulseWidthControl->isEnabled(), "Pulse width must be active for square waves");
+    engine->setSelectedItemIndex(1, juce::sendNotificationSync);
+    require(!pulseWidthControl->isEnabled(), "Pulse width must be inactive for non-analog engines");
 
     auto* logo = dynamic_cast<juce::Button*>(findComponent(*editor, "about"));
     require(logo != nullptr && logo->isEnabled(), "Logo must be an enabled button");
@@ -464,8 +516,14 @@ void testEditor()
             "Choosing a preset must load values into the processor");
 
     init(synth, 48000.0);
+    auto* oscTab = dynamic_cast<juce::Button*>(findComponent(*editor, "tab_osc"));
     auto* level = dynamic_cast<juce::Slider*>(findComponent(*editor, "osc1_level"));
-    require(level != nullptr, "Oscillator level control must exist");
+    auto* pulseWidth = dynamic_cast<juce::Slider*>(findComponent(*editor, "osc1_pulse_width"));
+    require(oscTab != nullptr && level != nullptr && pulseWidth != nullptr,
+            "OSC page and oscillator controls must exist");
+    oscTab->onClick();
+    require(level->isVisible() && pulseWidth->isVisible(),
+            "Oscillator level and pulse-width controls must exist on the OSC page");
     level->setValue(0.0, juce::sendNotificationSync);
     const auto silent = render(synth, 7200, 69, 1.0f, 500);
     require(rms(silent, 0, 7200) < 0.000001f, "Zero oscillator level must produce silence");
@@ -489,6 +547,7 @@ int main(int argc, char* argv[])
         testFilterAndVelocity();
         testPitchWheel();
         testSawAntialiasing();
+        testPulseWidth();
         testSampleRatesAndState();
         testMixAndEffects();
         testFactoryPresets();

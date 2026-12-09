@@ -37,6 +37,8 @@ juce_add_plugin(CORESynth
 target_sources(CORESynth PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginProcessor.h
+    Source/Engines/Analog/AnalogOscillator.cpp
+    Source/Engines/Analog/AnalogOscillator.h
     Source/FactoryPresets.cpp
     Source/FactoryPresets.h
     Source/PluginEditor.cpp

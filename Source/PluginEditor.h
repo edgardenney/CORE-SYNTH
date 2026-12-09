@@ -32,17 +32,21 @@ private:
         void paintButton(juce::Graphics&, bool isMouseOver, bool isButtonDown) override;
     };
 
-    class WaveDisplay : public juce::Component, private juce::ComboBox::Listener
+    class WaveDisplay : public juce::Component, private juce::ComboBox::Listener,
+                        private juce::Slider::Listener
     {
     public:
-        WaveDisplay(juce::ComboBox& engineChoice, juce::ComboBox& waveChoice);
+        WaveDisplay(juce::ComboBox& engineChoice, juce::ComboBox& waveChoice,
+                    juce::Slider& pulseWidthControl);
         ~WaveDisplay() override;
         void paint(juce::Graphics&) override;
 
     private:
         void comboBoxChanged(juce::ComboBox*) override;
+        void sliderValueChanged(juce::Slider*) override;
         juce::ComboBox& engine;
         juce::ComboBox& waveform;
+        juce::Slider& pulseWidth;
     };
 
     CORESynthAudioProcessor& processor;

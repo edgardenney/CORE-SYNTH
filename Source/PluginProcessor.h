@@ -24,7 +24,7 @@ public:
 private:
     struct OscillatorSettings
     {
-        float level, detune, pan;
+        float level, detune, pan, pulseWidth;
         int type, engine;
     };
 
