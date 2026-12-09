@@ -257,7 +257,8 @@ core::sample::StereoSample Player::process(const core::sample::SampleData& sampl
 
     const auto sourceStep = sample.sampleRate() / outputRate * pitchRatio;
     const auto* leftData = sample.channelData(0);
-    const auto* rightData = sample.numChannels() == 1 ? nullptr : sample.channelData(1);
+    const auto* rightData = sample.numChannels() == 1 || sample.hasIdenticalChannels()
+                          ? nullptr : sample.channelData(1);
     const auto sampleFrames = sample.numFrames();
 
     double left = 0.0;

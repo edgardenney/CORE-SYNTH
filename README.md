@@ -52,16 +52,21 @@ Granular dzinējs atbalsta 8–384 kHz izejas frekvenci; neatbalstīta frekvence
 vai nesagatavots dzinējs granular skatā parāda kļūdu. Atlaižot noti, jauni
 graudi netiek palaisti; jau iesāktie var pabeigt savu logu.
 
-Slodzes mērījums (Linux 6.12.115-adc.6, AMD EPYC 9V74, Release, bez DAW):
-16 balsis, 3 granular OSC katrai, stereo WAV, 500 ms graudi, 200 graudi/s,
-48 kHz un 256 paraugu bloki; pēc iesildīšanas katrai OSC/balsij ir 32 graudu
-limits, un liekās palaišanas tiek atmestas. Pirms optimizācijas 3,003 s audio
-tika apstrādātas 9,632 s: vidējais bloks 17,108 ms, maksimālais 34,587 ms.
-Pēc optimizācijas trīs mērījumos apstrāde ilga 3,590–3,667 s; vidējais bloks
-bija 6,377–6,514 ms un novērotais maksimums 14,865–22,035 ms pret 5,333 ms
-pieejamo laiku. Tā joprojām ir virs reāllaika budžeta; maksimums nav garantēta
-augšējā robeža. Rezultāts atkarīgs no aparatūras un slodzes; tas nav DAW tests
-vai apliecinājums profesionālai reāllaika gatavībai. Mērījumu var atkārtot ar
+Dekodējot stereo WAV, tiek noteikts, vai abi kanāli ir bitu līmenī vienādi;
+tad granular dzinējs interpolē vienu kanālu abiem. Atšķirīgam stereo materiālam
+abi kanāli joprojām tiek apstrādāti atsevišķi.
+
+Slodzes mērījums (Linux 6.12.115-adc.6, AMD EPYC 9V74, GCC 13.3, Release,
+bez DAW): 16 balsis, 3 granular OSC katrai, stereo WAV ar vienādiem kanāliem,
+500 ms graudi, 200 graudi/s, 48 kHz un 256 paraugu bloki. Pēc iesildīšanas
+katrai OSC/balsij ir 32 graudu limits, un liekās palaišanas tiek atmestas.
+Piecās pārmaiņus veiktās pāru sērijās vidējā bloka laika mediāna pirms
+optimizācijas bija 6,517 ms un pēc tās 5,358 ms (aptuveni par 18% mazāk).
+Pēc optimizācijas vidējie bloku laiki bija 5,222–9,726 ms, novērotie maksimumi
+13,198–28,050 ms, pret 5,333 ms bloka budžetu. Slodzes svārstības ir būtiskas;
+šis tests neraksturo atšķirīgu stereo kanālu paātrinājumu, un maksimums nav
+garantēta augšējā robeža. Tas nav DAW tests vai reāllaika gatavības apliecinājums.
+Mērījumu var atkārtot ar
 `build/CORESynthTests_artefacts/Release/CORESynthTests --granular-benchmark`.
 
 WAV faila limits ir 3 MiB katram oscilatoram; dati tiek iegulti projekta

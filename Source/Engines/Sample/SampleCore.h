@@ -29,6 +29,8 @@ public:
     int numChannels() const noexcept { return channels; }
     std::size_t numFrames() const noexcept { return frames; }
     const float* channelData(int channel) const noexcept;
+    // True only when both decoded channels have identical bit patterns.
+    bool hasIdenticalChannels() const noexcept { return identicalChannels; }
 
 private:
     friend DecodeResult decodeWav(const void*, std::size_t);
@@ -37,6 +39,7 @@ private:
     int channels;
     std::size_t frames;
     std::vector<float> data;
+    bool identicalChannels = false;
 };
 
 struct StereoSample

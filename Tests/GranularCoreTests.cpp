@@ -256,6 +256,48 @@ void testIndependentPositionAndStereo()
             "Stereo sample channels must remain distinct and in phase");
 }
 
+void testDualMonoAndAssetSwap()
+{
+    const auto waveform = [](std::size_t frame)
+    {
+        return static_cast<float>(std::sin(static_cast<double>(frame) * 0.13) * 0.8);
+    };
+    const auto mono = makeFloatWav(1, 44100, 127,
+        [&](int, std::size_t frame) { return waveform(frame); });
+    const auto dual = makeFloatWav(2, 44100, 127,
+        [&](int, std::size_t frame) { return waveform(frame); });
+    const auto stereo = makeFloatWav(2, 44100, 127,
+        [&](int channel, std::size_t frame)
+        {
+            return channel == 1 && frame == 126 ? -0.75f : waveform(frame);
+        });
+    const auto signedZero = makeFloatWav(2, 44100, 2,
+        [](int channel, std::size_t) { return channel == 0 ? 0.0f : -0.0f; });
+    require(dual->hasIdenticalChannels() && !stereo->hasIdenticalChannels()
+            && !mono->hasIdenticalChannels() && !signedZero->hasIdenticalChannels(),
+            "Dual-mono detection must compare every decoded float bitwise");
+
+    CorePlayer optimized, reference;
+    require(optimized.prepare(48000.0) && reference.prepare(48000.0), "Prepare dual-mono test");
+    auto parameters = baseParameters();
+    parameters.position = 0.99;
+    parameters.densityHz = 200.0;
+    parameters.grainSizeMs = 50.0;
+    parameters.pitchSemitones = 7.0;
+    require(optimized.noteOn(parameters) && reference.noteOn(parameters), "Start dual-mono test");
+    bool heardStereoDifference = false;
+    for (int i = 0; i < 5000; ++i)
+    {
+        const auto swapped = i >= 2500;
+        const auto actual = optimized.process(swapped ? *stereo : *dual, parameters);
+        const auto expected = reference.process(swapped ? *stereo : *mono, parameters);
+        require(actual.left == expected.left && actual.right == expected.right,
+                "Dual-mono optimization or live asset swap changed the render");
+        heardStereoDifference |= swapped && actual.left != actual.right;
+    }
+    require(heardStereoDifference, "Asset swap must restore independent stereo interpolation");
+}
+
 void testPitchAndSampleRateAwareInterpolation()
 {
     constexpr std::uint32_t sourceRate = 48000;
@@ -622,6 +664,7 @@ int main()
         testInitializationAndLimits();
         testHannWindowAndOneShotTail();
         testIndependentPositionAndStereo();
+        testDualMonoAndAssetSwap();
         testPitchAndSampleRateAwareInterpolation();
         testInterpolationBoundariesAndPitchAutomation();
         testDeterministicJitterAndReset();

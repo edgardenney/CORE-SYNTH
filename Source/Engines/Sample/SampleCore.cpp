@@ -199,6 +199,9 @@ DecodeResult decodeWav(const void* bytes, std::size_t size)
                 sample->data[c * frames + i] = static_cast<float>(value);
             }
         }
+        if (channels == 2)
+            sample->identicalChannels = std::memcmp(sample->data.data(), sample->data.data() + frames,
+                                                    frames * sizeof(float)) == 0;
         return { std::move(sample), {} };
     }
     catch (const std::bad_alloc&)
