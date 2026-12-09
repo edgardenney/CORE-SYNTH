@@ -109,7 +109,7 @@ inline juce::StringArray destinationNames()
 
 inline juce::StringArray auxiliaryDestinationNames()
 {
-    return { "None", "Sub Level", "Noise Level" };
+    return { "None", "Sub Level", "Sampler Level" };
 }
 
 inline juce::StringArray sampleDestinationNames()

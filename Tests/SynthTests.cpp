@@ -147,6 +147,39 @@ juce::AudioBuffer<float> render(CORESynthAudioProcessor& synth, int samples,
     return buffer;
 }
 
+struct TemporaryWav
+{
+    juce::File file = juce::File::getCurrentWorkingDirectory().getChildFile(
+        "coresynth-sampler-test-" + juce::Uuid().toString() + ".wav");
+    ~TemporaryWav() { file.deleteFile(); }
+};
+
+void loadSamplerFixture(CORESynthAudioProcessor& synth, const TemporaryWav& wavFile)
+{
+    if (!wavFile.file.existsAsFile())
+    {
+        juce::MemoryOutputStream wav;
+        constexpr int frames = 4800;
+        wav.write("RIFF", 4);
+        wav.writeInt(36 + frames * 2);
+        wav.write("WAVEfmt ", 8);
+        wav.writeInt(16);
+        wav.writeShort(1);
+        wav.writeShort(1);
+        wav.writeInt(48000);
+        wav.writeInt(48000 * 2);
+        wav.writeShort(2);
+        wav.writeShort(16);
+        wav.write("data", 4);
+        wav.writeInt(frames * 2);
+        for (int i = 0; i < frames; ++i)
+            wav.writeShort(static_cast<short>(8000.0 * std::sin(juce::MathConstants<double>::twoPi * 200.0 * i / 48000.0)));
+        require(wavFile.file.replaceWithData(wav.getData(), wav.getDataSize()), "Create sampler WAV fixture");
+    }
+    require(synth.loadSample(samplerSlot, wavFile.file).wasOk(), "Sampler slot must load a WAV");
+    set(synth, "sampler_loop", 1.0f);
+}
+
 void testSampleIntegration()
 {
     const auto file = juce::File::getCurrentWorkingDirectory().getChildFile(
@@ -185,8 +218,11 @@ void testSampleIntegration()
     require(source.loadSample(0, file).wasOk(), "WAV sample must load");
     require(source.getSampleForDisplay(0) && source.getSampleForDisplay(0)->numFrames() == frames,
             "Display must receive immutable decoded data");
-    require(source.loadSample(1, file).wasOk() && source.loadSample(2, file).wasOk(),
+    require(source.loadSample(1, file).wasOk() && source.loadSample(2, file).wasOk()
+            && source.loadSample(samplerSlot, file).wasOk(),
             "Every sample slot must accept a WAV");
+    require(source.loadSample(static_cast<int>(sampleSlotCount), file).failed(),
+            "Sample slot past the sampler must fail");
     const auto crossings = [](const juce::AudioBuffer<float>& buffer)
     {
         int count = 0;
@@ -403,7 +439,8 @@ void testSampleIntegration()
     for (int i = 0; i < 500 && restored.isStateRestorePending(); ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     require(!restored.isStateRestorePending() && restored.getSampleForDisplay(0)
-            && restored.getSampleForDisplay(1) && restored.getSampleForDisplay(2),
+            && restored.getSampleForDisplay(1) && restored.getSampleForDisplay(2)
+            && restored.getSampleForDisplay(samplerSlot),
             "Embedded samples must restore without their original files");
     running.store(true);
     std::thread restoreAudio([&]
@@ -1851,20 +1888,48 @@ void testSubAndNoiseGenerators()
     init(noise, 48000.0);
     silenceOscillators(noise);
     set(noise, "noise_level", 1.0f);
-    const auto noiseAudio = render(noise, 24000, 127, 1.0f);
+    const auto emptySampler = render(noise, 4800, 69, 1.0f);
+    require(rms(emptySampler, 0, 4800) < 0.000001f, "Sampler without a sample must stay silent");
+    TemporaryWav samplerWav;
+    loadSamplerFixture(noise, samplerWav);
+    const auto noiseAudio = render(noise, 24000, 60, 1.0f);
     require(channelRms(noiseAudio, 0, 7000, 22000) > 0.005f
             && channelRms(noiseAudio, 1, 7000, 22000) > 0.005f,
-            "Noise generator must produce audible stereo output");
+            "Sampler must produce audible stereo output");
     float noisePeak = 0.0f;
     for (int channel = 0; channel < noiseAudio.getNumChannels(); ++channel)
         for (int i = 0; i < noiseAudio.getNumSamples(); ++i)
         {
             require(std::isfinite(noiseAudio.getSample(channel, i)),
-                    "Sub and noise generators must produce finite output");
+                    "Sub and sampler generators must produce finite output");
             noisePeak = juce::jmax(noisePeak, std::abs(noiseAudio.getSample(channel, i)));
         }
-    require(noisePeak <= 0.18f,
-            "Per-voice noise output must remain bounded");
+    require(noisePeak <= 0.5f,
+            "Per-voice sampler output must remain bounded");
+
+    const auto samplerPitch = [&](float tune, float root)
+    {
+        CORESynthAudioProcessor synth;
+        init(synth, 48000.0);
+        silenceOscillators(synth);
+        set(synth, "sustain", 1.0f);
+        set(synth, "noise_level", 1.0f);
+        loadSamplerFixture(synth, samplerWav);
+        set(synth, "sampler_tune", tune);
+        set(synth, "sampler_root", root);
+        const auto audio = render(synth, 24000, 60, 1.0f);
+        int crossings = 0;
+        for (int i = 4001; i < 24000; ++i)
+            if (audio.getSample(0, i - 1) <= 0.0f && audio.getSample(0, i) > 0.0f)
+                ++crossings;
+        return crossings;
+    };
+    const auto rootPitch = samplerPitch(0.0f, 60.0f);
+    require(std::abs(rootPitch - 83) <= 2, "Sampler must play the sample at its root note pitch");
+    require(std::abs(samplerPitch(12.0f, 60.0f) - rootPitch * 2) <= 3,
+            "Sampler tune must transpose the sample");
+    require(std::abs(samplerPitch(0.0f, 48.0f) - rootPitch * 2) <= 3,
+            "Sampler root note must set the untransposed key");
 }
 
 void testSubAndNoiseModulation()
@@ -1893,10 +1958,13 @@ void testSubAndNoiseModulation()
     for (const auto auxiliaryDestination : { 1.0f, 2.0f })
     {
         CORESynthAudioProcessor direct, routed;
+        TemporaryWav samplerWav;
         init(direct, 48000.0);
         init(routed, 48000.0);
         silenceOscillators(direct);
         silenceOscillators(routed);
+        loadSamplerFixture(direct, samplerWav);
+        loadSamplerFixture(routed, samplerWav);
         set(routed, "mod_route1_source", static_cast<float>(coresynth::modulation::Source::velocity));
         set(routed, "mod_route1_aux_destination", auxiliaryDestination);
         set(routed, "mod_route1_depth", 1.0f);
@@ -1948,10 +2016,12 @@ void testMacroModulation()
                 "Macro modulation must not mutate target parameters");
 
         CORESynthAudioProcessor noiseOn, noiseOff;
+        TemporaryWav samplerWav;
         for (auto* synth : { &noiseOn, &noiseOff })
         {
             init(*synth, 48000.0);
             silenceOscillators(*synth);
+            loadSamplerFixture(*synth, samplerWav);
             set(*synth, "noise_level", 0.5f);
             set(*synth, "mod_route1_macro_source", 1.0f);
             set(*synth, "mod_route1_aux_destination", 2.0f);
@@ -2321,6 +2391,7 @@ void testEditor()
         "cutoff1", "resonance1", "cutoff2", "resonance2",
         "attack", "decay", "sustain", "release", "lfo_rate", "lfo_depth", "master",
         "glide", "transpose", "bend_range", "sub_level", "noise_level",
+        "sampler_tune", "sampler_start", "sampler_pan",
         "fx_drive", "fx_drive_mix", "fx_delay_time", "fx_delay_feedback",
         "fx_delay_mix", "fx_reverb_room", "fx_reverb_damping", "fx_reverb_mix",
         "mod_route1_depth", "mod_route2_depth", "mod_route3_depth", "mod_route4_depth",
@@ -2406,6 +2477,19 @@ void testEditor()
                 "Sub selectors must update their host parameters");
         set(synth, id, 0.0f);
         require(combo->getSelectedItemIndex() == 0, "Sub selectors must reflect host changes");
+    }
+    for (const auto* id : { "sampler_root", "sampler_display", "sampler_loop" })
+    {
+        auto* component = findComponent(*editor, id);
+        require(component != nullptr && component->isVisible(), "Sampler controls must be visible on OSC");
+        checkLayout(*component, id);
+    }
+    if (auto* loop = dynamic_cast<juce::Button*>(findComponent(*editor, "sampler_loop")))
+    {
+        loop->setToggleState(true, juce::sendNotificationSync);
+        require(synth.getAPVTS().getRawParameterValue("sampler_loop")->load() > 0.5f,
+                "Sampler loop button must update its parameter");
+        loop->setToggleState(false, juce::sendNotificationSync);
     }
 
     juce::Component* displays[4] {};

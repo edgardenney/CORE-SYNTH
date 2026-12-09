@@ -38,6 +38,26 @@ private:
         float phase = 0.0f;
     };
 
+    class SamplerDisplay : public juce::Component, public juce::FileDragAndDropTarget, private juce::Timer
+    {
+    public:
+        explicit SamplerDisplay(CORESynthAudioProcessor&);
+        void paint(juce::Graphics&) override;
+        bool isInterestedInFileDrag(const juce::StringArray&) override;
+        void filesDropped(const juce::StringArray&, int, int) override;
+        void mouseUp(const juce::MouseEvent&) override;
+        void loadFile(const juce::File&);
+
+    private:
+        void timerCallback() override;
+        void refresh();
+        CORESynthAudioProcessor& processor;
+        std::unique_ptr<juce::FileChooser> fileChooser;
+        std::shared_ptr<const core::sample::SampleData> previewSample;
+        std::vector<std::pair<float, float>> previewPeaks;
+        juce::String error;
+    };
+
     class SynthLookAndFeel : public juce::LookAndFeel_V4
     {
     public:
@@ -135,6 +155,9 @@ private:
     juce::OwnedArray<juce::TextButton> rackEqEditButtons;
     juce::OwnedArray<juce::TextButton> lfoSyncButtons;
     juce::OwnedArray<ModulationDisplay> modulationDisplays;
+    std::unique_ptr<SamplerDisplay> samplerDisplay;
+    juce::TextButton samplerLoopButton { "LOOP" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> samplerLoopAttachment;
     std::vector<Page> tabPages;
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>> attachments;
     juce::OwnedArray<juce::AudioProcessorValueTreeState::ComboBoxAttachment> choiceAttachments;

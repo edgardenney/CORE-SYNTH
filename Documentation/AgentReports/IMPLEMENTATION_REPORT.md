@@ -10,10 +10,12 @@ compatibility or hardware-audio test.
 - JUCE/C++ polyphonic instrument with 16 voices and four oscillator slots.
 - Oscillator choices currently include Analog, Harmonic, Texture A and
   Texture B. Analog has sine, saw, square and triangle; saw/square use PolyBLEP.
-- Three oscillator modules are presented on OSC, with dedicated SUB and white
-  NOISE generators. SUB supports sine/square and one or two octaves below the
-  played note; both levels are modulation destinations. OSC 4 remains active
-  and editable on MIX for compatibility with existing projects.
+- Three oscillator modules are presented on OSC, with a dedicated SUB generator
+  and a SAMPLER (which replaced the former white NOISE generator; its level keeps
+  the `noise_level` parameter ID). The sampler plays a WAV from sample slot 4 with
+  root note, tune, start, pan and loop controls. SUB supports sine/square and one
+  or two octaves below the played note; both levels are modulation destinations.
+  OSC 4 remains active and editable on MIX for compatibility with existing projects.
 - Harmonic is a fixed small additive sum. Texture A/B are experimental formulas,
   not general spectral, wavetable, sample or granular engines.
 - OSC 1-3 can opt into a two-frame built-in wavetable engine, with a

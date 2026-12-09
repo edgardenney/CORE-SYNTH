@@ -41,7 +41,8 @@ void restoreParameterState(juce::AudioProcessorValueTreeState& parameters, juce:
             if (!state.getChildWithProperty("id", id).isValid())
                 missing.add(id);
         }
-    for (const auto* id : { "sub_level", "sub_wave", "sub_octave", "noise_level" })
+    for (const auto* id : { "sub_level", "sub_wave", "sub_octave", "noise_level",
+                            "sampler_root", "sampler_tune", "sampler_start", "sampler_loop", "sampler_pan" })
         if (!state.getChildWithProperty("id", id).isValid())
             missing.add(id);
     for (const auto& ids : { coresynth::modulation::lfoShapeIds, coresynth::modulation::lfoSyncIds,
@@ -94,7 +95,7 @@ void restoreParameterState(juce::AudioProcessorValueTreeState& parameters, juce:
                 missing.add(id);
         }
     }
-    for (int i = 1; i <= 3; ++i)
+    for (int i = 1; i <= static_cast<int>(sampleSlotCount); ++i)
     {
         const auto prefix = "sample" + juce::String(i);
         state.removeProperty(prefix + "_data", nullptr);
@@ -200,7 +201,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout CORESynthAudioProcessor::cre
     parameters.push_back(std::make_unique<juce::AudioParameterChoice>(
         "sub_octave", "Sub Octave", juce::StringArray { "-1 Octave", "-2 Octaves" }, 0));
     parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
-        "noise_level", "Noise Level", 0.0f, 1.0f, 0.0f));
+        "noise_level", "Sampler Level", 0.0f, 1.0f, 0.0f));
 
     parameters.push_back(std::make_unique<juce::AudioParameterFloat>("cutoff1", "Filter 1 Cutoff", 30.0f, 20000.0f, 1600.0f));
     parameters.push_back(std::make_unique<juce::AudioParameterFloat>("resonance1", "Filter 1 Resonance", 0.1f, 18.0f, 1.0f));
@@ -392,6 +393,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout CORESynthAudioProcessor::cre
         parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
             coresynth::modulation::modEnvelopeReleaseIds[index], name + "Release", time(15.0f), i == 0 ? 0.3f : 2.0f));
     }
+    parameters.push_back(std::make_unique<juce::AudioParameterInt>("sampler_root", "Sampler Root Note", 0, 127, 60));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+        "sampler_tune", "Sampler Tune", juce::NormalisableRange<float>(-24.0f, 24.0f, 0.01f), 0.0f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("sampler_start", "Sampler Start", 0.0f, 1.0f, 0.0f));
+    parameters.push_back(std::make_unique<juce::AudioParameterBool>("sampler_loop", "Sampler Loop", false));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("sampler_pan", "Sampler Pan", -1.0f, 1.0f, 0.0f));
     return { parameters.begin(), parameters.end() };
 }
 
@@ -800,6 +807,11 @@ void CORESynthAudioProcessor::loadFactoryPreset(int index)
     set("sub_wave", 0.0f);
     set("sub_octave", 0.0f);
     set("noise_level", 0.0f);
+    set("sampler_root", 60.0f);
+    set("sampler_tune", 0.0f);
+    set("sampler_start", 0.0f);
+    set("sampler_loop", 0.0f);
+    set("sampler_pan", 0.0f);
     for (const auto* id : coresynth::modulation::auxiliaryDestinationParameterIdsByRoute)
         set(id, 0.0f);
     for (const auto* id : coresynth::modulation::macroParameterIds)
@@ -978,13 +990,13 @@ void CORESynthAudioProcessor::sampleWorkerLoop()
 }
 
 bool CORESynthAudioProcessor::restoreSamples(const void* data, int size, std::uint64_t sequence,
-                                            const std::array<std::uint64_t, 3>& versions)
+                                            const std::array<std::uint64_t, sampleSlotCount>& versions)
 {
     std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, size));
     if (xml != nullptr && xml->hasTagName("PARAMETERS"))
     {
         auto state = juce::ValueTree::fromXml(*xml);
-        std::array<std::unique_ptr<SampleAsset>, 3> restored;
+        std::array<std::unique_ptr<SampleAsset>, sampleSlotCount> restored;
         for (std::size_t i = 0; i < restored.size(); ++i)
         {
             const auto prefix = "sample" + juce::String(static_cast<int>(i + 1));
@@ -1049,7 +1061,7 @@ void CORESynthAudioProcessor::publishSample(std::size_t index, std::unique_ptr<S
 
 juce::Result CORESynthAudioProcessor::loadSample(int oscillatorIndex, const juce::File& file)
 {
-    if (oscillatorIndex < 0 || oscillatorIndex >= 3)
+    if (oscillatorIndex < 0 || oscillatorIndex >= static_cast<int>(sampleSlotCount))
         return juce::Result::fail("Invalid oscillator index");
     if (!file.existsAsFile())
         return juce::Result::fail("Sample file does not exist");
@@ -1076,7 +1088,7 @@ juce::Result CORESynthAudioProcessor::loadSample(int oscillatorIndex, const juce
 std::shared_ptr<const core::sample::SampleData>
 CORESynthAudioProcessor::getSampleForDisplay(int oscillatorIndex) const
 {
-    if (oscillatorIndex < 0 || oscillatorIndex >= 3)
+    if (oscillatorIndex < 0 || oscillatorIndex >= static_cast<int>(sampleSlotCount))
         return {};
     const std::lock_guard<std::mutex> lock(sampleMutex);
     if (sampleRestorePending[static_cast<std::size_t>(oscillatorIndex)].load())
@@ -1098,7 +1110,7 @@ juce::String CORESynthAudioProcessor::getSampleError(int oscillatorIndex) const
 {
     if (const auto error = getStateError(); error.isNotEmpty())
         return error;
-    if (oscillatorIndex < 0 || oscillatorIndex >= 3)
+    if (oscillatorIndex < 0 || oscillatorIndex >= static_cast<int>(sampleSlotCount))
         return "Invalid oscillator index";
     const std::lock_guard<std::mutex> lock(sampleMutex);
     if (sampleRestorePending[static_cast<std::size_t>(oscillatorIndex)].load())
@@ -1109,10 +1121,6 @@ juce::String CORESynthAudioProcessor::getSampleError(int oscillatorIndex) const
 
 SynthVoice::SynthVoice(const core::wavetable::Bank& bank) : wavetableBank(bank)
 {
-    static std::atomic<std::uint32_t> nextNoiseSeed { 0xA341316Cu };
-    noiseState = nextNoiseSeed.fetch_add(0x9E3779B9u, std::memory_order_relaxed);
-    if (noiseState == 0)
-        noiseState = 0xA341316Cu;
 }
 
 float SynthVoice::oscValue(int index, float baseFrequency, const OscillatorSettings& settings)
@@ -1201,6 +1209,7 @@ void SynthVoice::startNote(int midiNoteNumber, float velocity,
             wavetablePositions[static_cast<std::size_t>(i)].setCurrentAndTargetValue(
                 parameterValue(*parameters, positionIds[i]));
     subPhase = 0.0f;
+    samplerPlayer.reset(parameters != nullptr ? parameterValue(*parameters, "sampler_start") : 0.0f);
     envelope = 0.0f;
     noteVelocity = velocity;
     lfoSeed = lfoSeed * 1664525u + 1013904223u;
@@ -1302,6 +1311,15 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
     const int subWave = static_cast<int>(parameterValue(*parameters, "sub_wave"));
     const int subOctave = static_cast<int>(parameterValue(*parameters, "sub_octave"));
     const float baseNoiseLevel = parameterValue(*parameters, "noise_level");
+    const auto samplerRootHz = static_cast<float>(juce::MidiMessage::getMidiNoteInHertz(
+        juce::roundToInt(parameterValue(*parameters, "sampler_root"))));
+    const auto samplerTune = std::pow(2.0f, parameterValue(*parameters, "sampler_tune") / 12.0f);
+    const auto samplerLoop = parameterValue(*parameters, "sampler_loop") >= 0.5f;
+    const auto samplerPan = parameterValue(*parameters, "sampler_pan");
+    const auto samplerLeftGain = std::sqrt(0.5f * (1.0f - samplerPan));
+    const auto samplerRightGain = std::sqrt(0.5f * (1.0f + samplerPan));
+    const auto* samplerData = sampleBlock != nullptr
+        ? (*sampleBlock)[static_cast<std::size_t>(samplerSlot)] : nullptr;
     filter1.setType(filterType(type1));
     filter2.setType(filterType(type2));
     filter1.setResonance(baseResonance1);
@@ -1548,18 +1566,15 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
             mixedRight += centeredSub;
         }
 
-        const auto noiseLevel = juce::jlimit(0.0f, 1.0f,
+        const auto samplerLevel = juce::jlimit(0.0f, 1.0f,
             baseNoiseLevel + noiseLevelModulation);
-        if (noiseLevel > 0.0f)
+        if (samplerData != nullptr)
         {
-            noiseState ^= noiseState << 13;
-            noiseState ^= noiseState >> 17;
-            noiseState ^= noiseState << 5;
-            const auto noise = static_cast<float>(noiseState >> 8)
-                             * (2.0f / 16777215.0f) - 1.0f;
-            const auto centeredNoise = noise * noiseLevel * std::sqrt(0.5f);
-            mixedLeft += centeredNoise;
-            mixedRight += centeredNoise;
+            // Render even when silent so the playhead stays in time with the note.
+            const auto value = samplerPlayer.render(*samplerData, sampleRate,
+                                                    frequency * samplerTune / samplerRootHz, samplerLoop);
+            mixedLeft += value.left * samplerLevel * samplerLeftGain;
+            mixedRight += value.right * samplerLevel * samplerRightGain;
         }
         const auto voiceGain = envelope * velocityLevel * 0.25f;
         mixedLeft *= voiceGain;

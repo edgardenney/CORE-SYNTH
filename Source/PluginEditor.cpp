@@ -830,6 +830,128 @@ void CORESynthAudioProcessorEditor::ModulationDisplay::paint(juce::Graphics& g)
     g.fillEllipse(juce::Rectangle<float>(6.0f, 6.0f).withCentre(marker));
 }
 
+CORESynthAudioProcessorEditor::SamplerDisplay::SamplerDisplay(CORESynthAudioProcessor& p) : processor(p)
+{
+    setComponentID("sampler_display");
+    setName("Sampler sample display. Drop a WAV file or click to load");
+    setTooltip("Drop a WAV file here or click to load the sampler sample");
+    setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    refresh();
+    startTimerHz(5);
+}
+
+void CORESynthAudioProcessorEditor::SamplerDisplay::timerCallback()
+{
+    if (isShowing())
+        refresh();
+}
+
+void CORESynthAudioProcessorEditor::SamplerDisplay::refresh()
+{
+    auto newError = processor.getSampleError(samplerSlot);
+    if (newError == "No sample loaded" || newError == processor.getStateError())
+        newError.clear();
+    auto current = processor.getSampleForDisplay(samplerSlot);
+    if (current == previewSample && newError == error)
+        return;
+    error = newError;
+    previewSample = std::move(current);
+    previewPeaks.clear();
+    if (previewSample != nullptr)
+    {
+        constexpr std::size_t bins = 200;
+        const auto frames = previewSample->numFrames();
+        previewPeaks.reserve(bins);
+        for (std::size_t bin = 0; bin < bins; ++bin)
+        {
+            const auto first = bin * frames / bins;
+            const auto last = juce::jmin(frames, juce::jmax(first + 1, (bin + 1) * frames / bins));
+            float low = 0.0f, high = 0.0f;
+            for (auto frame = first; frame < last; ++frame)
+                for (int channel = 0; channel < previewSample->numChannels(); ++channel)
+                {
+                    const auto value = previewSample->channelData(channel)[frame];
+                    low = juce::jmin(low, value);
+                    high = juce::jmax(high, value);
+                }
+            previewPeaks.emplace_back(low, high);
+        }
+    }
+    repaint();
+}
+
+bool CORESynthAudioProcessorEditor::SamplerDisplay::isInterestedInFileDrag(const juce::StringArray& files)
+{
+    return files.size() == 1 && juce::File(files[0]).hasFileExtension("wav");
+}
+
+void CORESynthAudioProcessorEditor::SamplerDisplay::filesDropped(const juce::StringArray& files, int, int)
+{
+    if (isInterestedInFileDrag(files))
+        loadFile(juce::File(files[0]));
+}
+
+void CORESynthAudioProcessorEditor::SamplerDisplay::mouseUp(const juce::MouseEvent&)
+{
+    fileChooser = std::make_unique<juce::FileChooser>("Choose a WAV sample for the sampler", juce::File(), "*.wav");
+    juce::Component::SafePointer<SamplerDisplay> safeThis(this);
+    fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                             [safeThis](const juce::FileChooser& chooser)
+    {
+        if (safeThis != nullptr && chooser.getResult() != juce::File())
+            safeThis->loadFile(chooser.getResult());
+    });
+}
+
+void CORESynthAudioProcessorEditor::SamplerDisplay::loadFile(const juce::File& file)
+{
+    const auto result = processor.loadSample(samplerSlot, file);
+    if (result.failed())
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                                               "Sample loading failed", result.getErrorMessage(), "OK", this);
+    refresh();
+}
+
+void CORESynthAudioProcessorEditor::SamplerDisplay::paint(juce::Graphics& g)
+{
+    const auto area = getLocalBounds().toFloat();
+    g.setGradientFill(juce::ColourGradient(juce::Colour::fromRGB(4, 8, 13), 0.0f, area.getY(),
+                                            juce::Colour::fromRGB(10, 18, 26), 0.0f, area.getBottom(), false));
+    g.fillRoundedRectangle(area, 5.0f);
+    g.setColour(juce::Colours::black.withAlpha(0.6f));
+    g.drawRoundedRectangle(area.reduced(0.5f), 5.0f, 1.0f);
+
+    const auto wave = area.reduced(6.0f, 4.0f);
+    if (!previewPeaks.empty())
+    {
+        const auto centre = wave.getCentreY();
+        const auto halfHeight = wave.getHeight() * 0.5f;
+        const auto step = wave.getWidth() / static_cast<float>(previewPeaks.size());
+        g.setColour(amber.withAlpha(0.85f));
+        for (std::size_t i = 0; i < previewPeaks.size(); ++i)
+        {
+            const auto x = wave.getX() + step * static_cast<float>(i);
+            const auto top = centre - juce::jlimit(0.0f, 1.0f, previewPeaks[i].second) * halfHeight;
+            const auto bottom = centre - juce::jlimit(-1.0f, 0.0f, previewPeaks[i].first) * halfHeight;
+            g.fillRect(x, top, juce::jmax(1.0f, step - 0.4f), juce::jmax(1.0f, bottom - top));
+        }
+        const auto start = processor.getAPVTS().getRawParameterValue("sampler_start")->load();
+        g.setColour(foreground.withAlpha(0.9f));
+        g.fillRect(wave.getX() + wave.getWidth() * start, area.getY() + 2.0f, 1.5f, area.getHeight() - 4.0f);
+    }
+    g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+    if (error.isNotEmpty())
+    {
+        g.setColour(juce::Colour::fromRGB(255, 110, 110));
+        g.drawFittedText(error, getLocalBounds().reduced(8, 2), juce::Justification::centred, 2);
+    }
+    else if (previewPeaks.empty())
+    {
+        g.setColour(muted);
+        g.drawFittedText("DROP WAV OR CLICK TO LOAD", getLocalBounds(), juce::Justification::centred, 1);
+    }
+}
+
 void CORESynthAudioProcessorEditor::addKnob(const juce::String& id, const juce::String& name,
                                              juce::Rectangle<int> bounds, juce::Colour colour)
 {
@@ -866,7 +988,8 @@ void CORESynthAudioProcessorEditor::addKnob(const juce::String& id, const juce::
     label->setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
     label->setColour(juce::Label::textColourId, muted);
     label->setJustificationType(juce::Justification::centred);
-    const bool compactControl = id.startsWith("osc") || id.startsWith("macro");
+    const bool compactControl = id.startsWith("osc") || id.startsWith("macro")
+                             || id.startsWith("sampler_") || id == "noise_level";
     label->setBounds(bounds.getX() - (compactControl ? 0 : 27), bounds.getBottom(),
                      bounds.getWidth() + (compactControl ? 0 : 54), 17);
     addAndMakeVisible(label);
@@ -913,7 +1036,7 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
             juce::MessageBoxIconType::InfoIcon, "Par CORE//SYNTH",
             juce::String::fromUTF8(
                 "CORE//SYNTH ir 16 balsu hibrīdsintezators ar trim galvenajiem "
-                "oscilatoriem, SUB un NOISE ģeneratoriem, diviem filtriem, modulāciju "
+                "oscilatoriem, SUB ģeneratoru, SAMPLER sadaļu, diviem filtriem, modulāciju "
                 "un iebūvētiem efektiem. Iepriekšējo projektu ceturtais oscilators "
                 "ir pieejams MIX sadaļā. Rūpnīcas "
                 "bibliotēkā ir 200 analogas, digitālas un hibrīdas skaņas.\n\n"
@@ -1200,10 +1323,45 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
         addKnob(prefix + "_detune", "TUNE", { x + 184, 244, 64, 45 }, mint);
     }
 
-    addChoice("sub_wave", "Sub waveform", { "Sine", "Square" }, { 882, 164, 112, 27 });
-    addChoice("sub_octave", "Sub octave", { "-1 octave", "-2 octaves" }, { 1004, 164, 120, 27 });
-    addKnob("sub_level", "SUB LEVEL", { 968, 197, 68, 61 }, mint);
-    addKnob("noise_level", "NOISE LEVEL", { 1053, 295, 68, 61 }, amber);
+    addChoice("sub_wave", "Sub waveform", { "Sine", "Square" }, { 882, 166, 112, 24 });
+    addChoice("sub_octave", "Sub octave", { "-1 octave", "-2 octaves" }, { 882, 196, 112, 24 });
+    addKnob("sub_level", "SUB LEVEL", { 1036, 160, 64, 56 }, mint);
+
+    samplerDisplay = std::make_unique<SamplerDisplay>(processor);
+    samplerDisplay->setBounds(880, 280, 246, 34);
+    addAndMakeVisible(*samplerDisplay);
+    samplerLoopButton.setComponentID("sampler_loop");
+    samplerLoopButton.setTooltip("Loop the sampler sample while the note is held");
+    samplerLoopButton.setClickingTogglesState(true);
+    samplerLoopButton.setColour(juce::TextButton::buttonOnColourId, amber.withAlpha(0.55f));
+    samplerLoopButton.setBounds(1070, 246, 56, 22);
+    addAndMakeVisible(samplerLoopButton);
+    samplerLoopAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+        processor.getAPVTS(), "sampler_loop", samplerLoopButton);
+    addKnob("noise_level", "LEVEL", { 878, 316, 48, 46 }, amber);
+    addKnob("sampler_root", "ROOT", { 928, 316, 48, 46 }, amber);
+    knobs.getLast()->textFromValueFunction = [](double value)
+    {
+        return juce::MidiMessage::getMidiNoteName(juce::roundToInt(value), true, true, 3);
+    };
+    knobs.getLast()->updateText();
+    addKnob("sampler_tune", "TUNE", { 978, 316, 48, 46 }, amber);
+    knobs.getLast()->textFromValueFunction = [](double value)
+    {
+        return (value > 0.0 ? "+" : "") + juce::String(value, 1) + " st";
+    };
+    knobs.getLast()->updateText();
+    addKnob("sampler_start", "START", { 1028, 316, 48, 46 }, amber);
+    knobs.getLast()->textFromValueFunction = [](double value)
+    {
+        return juce::String(juce::roundToInt(value * 100.0)) + "%";
+    };
+    knobs.getLast()->valueFromTextFunction = [](const juce::String& text)
+    {
+        return text.getDoubleValue() / 100.0;
+    };
+    knobs.getLast()->updateText();
+    addKnob("sampler_pan", "PAN", { 1078, 316, 48, 46 }, blue);
 
     for (int i = 0; i < 2; ++i)
     {
@@ -1430,7 +1588,7 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
         addChoice(prefix + "_destination", "Route " + juce::String(i) + " destination",
                   coresynth::modulation::destinationNames(), {});
         addChoice(prefix + "_aux_destination", "Route " + juce::String(i) + " additional target",
-                  { "None", "Sub", "Noise" }, {});
+                  { "None", "Sub", "Sampler" }, {});
         addChoice(prefix + "_sample_destination", "Route " + juce::String(i) + " sample scan target",
                   { "None", "OSC 1", "OSC 2", "OSC 3" }, {});
         addChoice(prefix + "_macro_source", "Route " + juce::String(i) + " macro source overrides source",
@@ -1587,8 +1745,8 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
                         caption(g, "FIXED WAVE", x + 140, 234, 116);
                 }
             }
-            drawPanel(g, { 866.0f, 112.0f, 274.0f, 166.0f }, "SUB", "WAVEFORM  /  OCTAVE", mint);
-            drawPanel(g, { 866.0f, 280.0f, 274.0f, 94.0f }, "NOISE", "WHITE NOISE", amber);
+            drawPanel(g, { 866.0f, 112.0f, 274.0f, 124.0f }, "SUB", "WAVEFORM  /  OCTAVE", mint);
+            drawPanel(g, { 866.0f, 240.0f, 274.0f, 134.0f }, "SAMPLER", {}, amber);
             drawPanel(g, { 20.0f, 388.0f, 272.0f, 262.0f }, "FILTER 01", "SERIAL FILTER STAGE", blue);
             drawPanel(g, { 302.0f, 388.0f, 272.0f, 262.0f }, "FILTER 02", "SERIAL FILTER STAGE", blue);
             drawPanel(g, { 584.0f, 388.0f, 272.0f, 262.0f }, "AMPLITUDE ENVELOPE", "ADSR  /  PER VOICE", violet);
@@ -1915,7 +2073,7 @@ bool CORESynthAudioProcessorEditor::isVisibleOnPage(const juce::String& id, Page
     {
         case Page::oscillator:
             return (id.startsWith("osc") && !id.startsWith("osc4_") && !id.endsWith("_pan"))
-                || id.startsWith("sub_") || id.startsWith("noise_")
+                || id.startsWith("sub_") || id.startsWith("noise_") || id.startsWith("sampler_")
                 || id == "attack" || id == "decay" || id == "sustain" || id == "release"
                 || id == "lfo_rate" || id == "lfo_depth"
                 || id.startsWith("filter") || id.startsWith("cutoff") || id.startsWith("resonance");
@@ -2064,6 +2222,9 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
         button->setVisible(page == Page::modulation);
     for (auto* display : modulationDisplays)
         display->setVisible(page == Page::modulation);
+    if (samplerDisplay != nullptr)
+        samplerDisplay->setVisible(page == Page::oscillator);
+    samplerLoopButton.setVisible(page == Page::oscillator);
     for (std::size_t i = 0; i < coresynth::effects::EffectsRackCore::slotCount; ++i)
         updateRackSlotVisibility(i);
     for (auto* display : waveDisplays)

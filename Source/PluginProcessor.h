@@ -14,6 +14,10 @@
 #include <thread>
 #include <vector>
 
+// Slots 0-2 belong to oscillators 1-3; slot 3 is the dedicated SAMPLER layer.
+inline constexpr std::size_t sampleSlotCount = 4;
+inline constexpr int samplerSlot = 3;
+
 class SynthVoice : public juce::SynthesiserVoice
 {
 public:
@@ -38,8 +42,8 @@ public:
 
     juce::AudioProcessorValueTreeState* parameters = nullptr;
     const coresynth::modulation::MacroSnapshot* macros = nullptr;
-    const std::array<const core::sample::SampleData*, 3>* sampleBlock = nullptr;
-    const std::array<std::uint64_t, 3>* sampleBlockGenerations = nullptr;
+    const std::array<const core::sample::SampleData*, sampleSlotCount>* sampleBlock = nullptr;
+    const std::array<std::uint64_t, sampleSlotCount>* sampleBlockGenerations = nullptr;
     const double* hostBpm = nullptr;
 
 private:
@@ -68,7 +72,8 @@ private:
     std::array<bool, 3> granularNoteStarted {}, previousGranularEnabled {};
     bool noteGate = false;
     float subPhase = 0.0f;
-    std::uint32_t noiseState = 0xA341316Cu;
+
+    core::sample::Player samplerPlayer;
     std::array<coresynth::modulation::Lfo, coresynth::modulation::lfoCount> lfos;
     std::array<coresynth::modulation::ModEnvelope, coresynth::modulation::modEnvelopeCount> modEnvelopes;
     std::uint32_t lfoSeed = 0x1234567u;
@@ -157,7 +162,7 @@ private:
         std::atomic<int> readers { 0 };
         std::size_t size = 0;
         std::uint64_t sequence = 0;
-        std::array<std::uint64_t, 3> sampleVersions {};
+        std::array<std::uint64_t, sampleSlotCount> sampleVersions {};
     };
     static constexpr std::size_t maxSampleBytes = 3 * 1024 * 1024;
     static constexpr std::size_t maxStateBytes = 16 * 1024 * 1024;
@@ -168,20 +173,20 @@ private:
     std::thread sampleWorker;
     mutable std::recursive_mutex stateRestoreMutex;
     mutable std::mutex sampleMutex;
-    std::array<std::unique_ptr<SampleAsset>, 3> sampleAssets;
+    std::array<std::unique_ptr<SampleAsset>, sampleSlotCount> sampleAssets;
     // At most one retired asset per slot can be pinned by the single audio callback.
-    std::array<std::unique_ptr<SampleAsset>, 3> retiredSamples;
-    std::array<std::atomic<const SampleAsset*>, 3> publishedSamples {}, sampleHazards {};
-    std::array<std::atomic<std::uint64_t>, 3> sampleVersions {};
+    std::array<std::unique_ptr<SampleAsset>, sampleSlotCount> retiredSamples;
+    std::array<std::atomic<const SampleAsset*>, sampleSlotCount> publishedSamples {}, sampleHazards {};
+    std::array<std::atomic<std::uint64_t>, sampleSlotCount> sampleVersions {};
     std::atomic<std::uint64_t> nextSampleGeneration { 1 };
-    std::array<std::atomic<bool>, 3> sampleRestorePending {};
+    std::array<std::atomic<bool>, sampleSlotCount> sampleRestorePending {};
     std::atomic<bool> granularPreparationError { true };
-    std::array<const core::sample::SampleData*, 3> sampleBlock {};
-    std::array<std::uint64_t, 3> sampleBlockGenerations {};
+    std::array<const core::sample::SampleData*, sampleSlotCount> sampleBlock {};
+    std::array<std::uint64_t, sampleSlotCount> sampleBlockGenerations {};
 
     void sampleWorkerLoop();
     bool restoreSamples(const void* data, int size, std::uint64_t sequence,
-                        const std::array<std::uint64_t, 3>& versions);
+                        const std::array<std::uint64_t, sampleSlotCount>& versions);
     void publishSample(std::size_t index, std::unique_ptr<SampleAsset> asset);
     void collectRetiredSamples();
     int acquireLatestState();
