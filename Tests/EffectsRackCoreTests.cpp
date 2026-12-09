@@ -475,6 +475,226 @@ void testUtilitySlots()
     rack.process(&l, &r, 1);
     require(near(l, 0.8) && near(r, -0.8), "DC bypass must not feed new input");
 }
+
+Rack::Slot filterSlot(Rack::Effect type, float frequency = 1000, float q = 1)
+{
+    Rack::Slot slot;
+    slot.effect = type;
+    slot.enabled = true;
+    slot.filterFrequencyHz = frequency;
+    slot.filterQ = q;
+    return slot;
+}
+
+double filterResponse(Rack::Effect type, double frequency, float cutoff = 1000, float q = 1)
+{
+    Rack rack;
+    require(rack.prepare(48000) && rack.setSlot(0, filterSlot(type, cutoff, q)),
+            "Filter response setup");
+    double inputEnergy = 0, outputEnergy = 0;
+    constexpr double pi = 3.14159265358979323846;
+    for (int i = 0; i < 24000; ++i)
+    {
+        float l = static_cast<float>(std::sin(2 * pi * frequency * i / 48000));
+        float r = -0.5f * l;
+        const double input = l;
+        require(rack.process(&l, &r, 1) && near(r, -0.5 * l, 1e-6),
+                "Filter response processing or stereo incorrect");
+        if (i >= 12000)
+        {
+            inputEnergy += input * input;
+            outputEnergy += static_cast<double>(l) * l;
+        }
+    }
+    return std::sqrt(outputEnergy / inputEnergy);
+}
+
+void testFilterResponses()
+{
+    using E = Rack::Effect;
+    require(filterResponse(E::lowPass, 100) > 0.99
+            && filterResponse(E::lowPass, 10000) < 0.011, "Rack low-pass response");
+    require(filterResponse(E::highPass, 100) < 0.011
+            && filterResponse(E::highPass, 10000) > 0.99, "Rack high-pass response");
+    require(filterResponse(E::bandPass, 100) < 0.11
+            && near(filterResponse(E::bandPass, 1000), 1.0, 0.002)
+            && filterResponse(E::bandPass, 10000) < 0.1, "Rack band-pass response");
+    require(filterResponse(E::notch, 100) > 0.99
+            && filterResponse(E::notch, 1000) < 0.001
+            && filterResponse(E::notch, 10000) > 0.99, "Rack notch response");
+    require(filterResponse(E::lowPass, 1000, 4000, 0.707f) > 0.99
+            && filterResponse(E::bandPass, 500, 1000, 4) < 0.2
+            && filterResponse(E::bandPass, 500, 1000, 0.5f) > 0.75,
+            "Rack filter frequency/Q not applied");
+}
+
+void testFilterMixAndBypass()
+{
+    Rack wet, mixed;
+    require(wet.prepare(48000) && mixed.prepare(48000), "Filter mix preparation");
+    auto slot = filterSlot(Rack::Effect::lowPass);
+    require(wet.setSlot(0, slot), "Wet filter setup");
+    slot.mix = 0.25f;
+    require(mixed.setSlot(0, slot), "Mixed filter setup");
+    for (int i = 0; i < 300; ++i)
+    {
+        float l = i == 0 ? 1.0f : 0.0f, r = -0.5f * l;
+        const float dryL = l, dryR = r;
+        float wetL = l, wetR = r;
+        require(wet.process(&wetL, &wetR, 1) && mixed.process(&l, &r, 1)
+                && near(l, 0.75 * dryL + 0.25 * wetL)
+                && near(r, 0.75 * dryR + 0.25 * wetR), "Filter mix incorrect");
+    }
+
+    require(wet.prepare(48000) && mixed.prepare(48000), "Filter bypass preparation");
+    slot.mix = 0;
+    require(mixed.setSlot(0, slot), "Zero filter mix setup");
+    float l = 1, r = -0.5f, refL = l, refR = r;
+    require(mixed.process(&l, &r, 1) && wet.process(&refL, &refR, 1)
+            && l == 1 && r == -0.5f, "Zero slot mix not dry");
+    slot.mix = 1;
+    require(mixed.setSlot(0, slot), "Restore filter mix");
+    l = r = refL = refR = 0;
+    require(mixed.process(&l, &r, 1) && wet.process(&refL, &refR, 1)
+            && l == refL && r == refR && l != 0, "Zero mix failed to maintain filter state");
+
+    require(wet.prepare(48000) && mixed.prepare(48000), "Filter bypass reprepare");
+    slot.enabled = false;
+    require(mixed.setSlot(0, slot), "Disable filter");
+    l = 0.5f; r = -0.25f; refL = refR = 0;
+    require(mixed.process(&l, &r, 1) && wet.process(&refL, &refR, 1)
+            && l == 0.5f && r == -0.25f, "Disabled filter not dry");
+    slot.enabled = true;
+    require(mixed.setSlot(0, slot), "Enable filter");
+    l = r = refL = refR = 0;
+    require(mixed.process(&l, &r, 1) && wet.process(&refL, &refR, 1)
+            && l == refL && r == refR && l == 0, "Disabled filter accepted input");
+
+    require(wet.prepare(48000) && mixed.prepare(48000), "Filter tail preparation");
+    l = refL = 1; r = refR = 0;
+    require(mixed.process(&l, &r, 1) && wet.process(&refL, &refR, 1), "Filter tail impulse");
+    slot.enabled = false;
+    require(mixed.setSlot(0, slot), "Filter tail bypass");
+    for (int i = 0; i < 10; ++i)
+    {
+        l = 0.8f; r = -0.8f; refL = refR = 0;
+        require(mixed.process(&l, &r, 1) && wet.process(&refL, &refR, 1)
+                && near(l, 0.8) && near(r, -0.8), "Filter bypass dry path");
+    }
+    slot.enabled = true;
+    require(mixed.setSlot(0, slot), "Filter tail restore");
+    l = r = refL = refR = 0;
+    require(mixed.process(&l, &r, 1) && wet.process(&refL, &refR, 1)
+            && l == refL && r == refR && l != 0,
+            "Disabled filter did not advance tail with silence");
+
+    require(wet.prepare(48000) && mixed.prepare(48000)
+            && mixed.setLevels({1, 1, 0}), "Rack mix preparation");
+    l = refL = 1; r = refR = 0;
+    require(mixed.process(&l, &r, 1) && wet.process(&refL, &refR, 1)
+            && l == 1, "Zero rack mix not dry");
+    mixed.setLevels({1, 1, 1});
+    l = r = refL = refR = 0;
+    require(mixed.process(&l, &r, 1) && wet.process(&refL, &refR, 1)
+            && l == refL && l != 0, "Zero rack mix failed to maintain filter state");
+}
+
+void testFilterStateAndSwitching()
+{
+    Rack rack, reference, first, second;
+    require(rack.prepare(48000) && reference.prepare(48000)
+            && first.prepare(48000) && second.prepare(48000), "Filter state setup");
+    auto low = filterSlot(Rack::Effect::lowPass, 700, 2);
+    auto high = filterSlot(Rack::Effect::highPass, 2000, 0.7f);
+    require(rack.setSlot(0, low) && reference.setSlot(0, low)
+            && rack.setSlot(5, high) && first.setSlot(0, low) && second.setSlot(0, high),
+            "Filter state configuration");
+    for (int i = 0; i < 256; ++i)
+    {
+        float l = i == 0 ? 1.0f : 0, r = -0.25f * l;
+        float expectedL = l, expectedR = r;
+        require(first.process(&expectedL, &expectedR, 1)
+                && second.process(&expectedL, &expectedR, 1)
+                && rack.process(&l, &r, 1) && near(l, expectedL, 1e-7)
+                && near(r, expectedR, 1e-7), "Independent serial filter state incorrect");
+    }
+    rack.setSlot(5, {});
+    rack.setSlot(0, {});
+    rack.setSlot(0, low);
+    float l = 1, r = 0, refL = l, refR = r;
+    require(rack.process(&l, &r, 1) && reference.process(&refL, &refR, 1)
+            && l == refL, "Type change did not reset history");
+    for (int i = 0; i < 2000; ++i)
+    {
+        l = refL = static_cast<float>(std::sin(i * 0.05));
+        r = refR = -0.5f * l;
+        require(rack.setSlot(0, low) && rack.process(&l, &r, 1)
+                && reference.process(&refL, &refR, 1) && l == refL && r == refR,
+                "Repeated filter parameters erased history");
+    }
+    low.filterFrequencyHz = 1100;
+    require(rack.setSlot(0, low), "Filter automation failed");
+    l = r = 0;
+    require(rack.process(&l, &r, 1) && l != 0, "Changed filter parameters erased history");
+    require(rack.prepare(48000), "Filter reprepare failed");
+    l = r = 0;
+    require(rack.process(&l, &r, 1) && l == 0 && r == 0,
+            "Filter reprepare retained history");
+    for (auto type : { Rack::Effect::lowPass, Rack::Effect::highPass,
+                       Rack::Effect::bandPass, Rack::Effect::notch })
+    {
+        auto value = filterSlot(type);
+        require(rack.setSlot(0, value), "Filter type switch failed");
+        l = 1; r = 0;
+        require(rack.process(&l, &r, 1), "Filter impulse failed");
+        require(rack.setSlot(0, {}) && rack.setSlot(0, value), "Filter type reset failed");
+        l = r = 0;
+        require(rack.process(&l, &r, 1) && l == 0 && r == 0,
+                "Filter type switch retained stale history");
+    }
+}
+
+void testFilterInvalidAndAutomation()
+{
+    Rack rack;
+    auto slot = filterSlot(Rack::Effect::lowPass);
+    require(rack.setSlot(0, slot) && !rack.prepare(7999) && !rack.isPrepared()
+            && rack.prepare(48000), "Filter rate validation");
+    for (auto invalid : { std::numeric_limits<float>::quiet_NaN(),
+                          std::numeric_limits<float>::infinity(), -1.0f, 9.0f, 24000.0f })
+    {
+        auto bad = slot;
+        bad.filterFrequencyHz = invalid;
+        require(!rack.setSlot(0, bad) && rack.getSlot(0)->filterFrequencyHz == 1000,
+                "Invalid filter frequency accepted");
+    }
+    for (auto invalid : { std::numeric_limits<float>::quiet_NaN(),
+                          std::numeric_limits<float>::infinity(), 0.0f, 11.0f })
+    {
+        auto bad = slot;
+        bad.filterQ = invalid;
+        require(!rack.setSlot(0, bad) && rack.getSlot(0)->filterQ == 1,
+                "Invalid filter Q accepted");
+    }
+    slot.filterFrequencyHz = 20000;
+    require(rack.setSlot(0, slot) && !rack.prepare(8000) && !rack.isPrepared()
+            && rack.prepare(48000), "Filter incompatible reprepare");
+    auto noFilter = Rack::Slot {};
+    require(rack.setSlot(0, noFilter) && rack.prepare(1000)
+            && !rack.setSlot(0, filterSlot(Rack::Effect::lowPass)),
+            "Low-rate legacy rack/filter compatibility");
+    require(rack.prepare(48000), "Filter automation prepare");
+    for (int i = 0; i < 8000; ++i)
+    {
+        slot = filterSlot(static_cast<Rack::Effect>(
+                              static_cast<int>(Rack::Effect::lowPass) + (i / 1000) % 4),
+                          i % 2 ? 10.0f : 23520.0f, i % 2 ? 0.1f : 10.0f);
+        float l = i % 2 ? std::numeric_limits<float>::max() : 0.5f;
+        float r = i % 3 ? -0.5f : std::numeric_limits<float>::infinity();
+        require(rack.setSlot(0, slot) && rack.process(&l, &r, 1)
+                && std::isfinite(l) && std::isfinite(r), "Filter automation non-finite");
+    }
+}
 } // namespace
 
 int main()
@@ -493,6 +713,10 @@ int main()
         testMultipleDelaysAndInvalidAudio();
         testFractionalDelay();
         testUtilitySlots();
+        testFilterResponses();
+        testFilterMixAndBypass();
+        testFilterStateAndSwitching();
+        testFilterInvalidAndAutomation();
         std::cout << "EffectsRackCore tests passed\n";
         return 0;
     }

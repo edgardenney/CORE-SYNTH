@@ -159,6 +159,8 @@ public:
     {
         if (!prepared || !detail::validFrequency(value.frequencyHz, rate) || !detail::validQ(value.q))
             return false;
+        if (value.frequencyHz == parameters.frequencyHz && value.q == parameters.q)
+            return true;
         parameters = value;
         sections[0].coefficients = detail::design(Kind, rate, value.frequencyHz, value.q);
         return true;
@@ -223,6 +225,9 @@ public:
         if (!prepared || index >= N || !detail::validFrequency(value.frequencyHz, rate)
             || !detail::validQ(value.q) || !detail::validGain(value.gainDb))
             return false;
+        if (value.frequencyHz == bands[index].frequencyHz && value.q == bands[index].q
+            && value.gainDb == bands[index].gainDb)
+            return true;
         bands[index] = value;
         sections[index].coefficients = detail::design(detail::Type::peak, rate,
                                                        value.frequencyHz, value.q, value.gainDb);

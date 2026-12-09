@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Filters/FilterEffects.h"
 #include "../Utility/UtilityEffects.h"
 #include <algorithm>
 #include <array>
@@ -31,8 +32,18 @@ namespace coresynth::effects
 // Gain is in dB [-60,24]. DC removal has a cutoff in Hz [1,30]; changing
 // cutoff preserves history, while preparation or changing type resets it.
 // Disabled DC filters advance with silence; zero mix still feeds them.
+// The four biquad filters use filterFrequencyHz [10, 0.49 * sample rate]
+// and filterQ [0.1,10]. They require rates [8000,384000] Hz. Other effects
+// retain the rack's existing (0,384000] Hz range. A filter may be configured
+// before prepare, but prepare fails if its rate or frequency is incompatible.
+// Invalid prepare disables the rack; setSlot rejects invalid filter values.
+// Each slot has independent stereo history. Type changes and prepare clear
+// it; frequency/Q updates retain it. Disabled filters advance on silence;
+// zero slot/rack mix still feeds them. No smoothing or crossfade is provided:
+// callers must smooth automation to reduce clicks and switching transients.
 // Finite out-of-range values are clamped; non-finite configurations are
-// rejected without changing the existing slot or levels.
+// rejected without changing the existing slot or levels. Filter parameters
+// are instead rejected when outside their ranges.
 // Non-finite input samples become zero and overflowing output is saturated to
 // the finite float range. The saturator can alias because it is not oversampled.
 class EffectsRackCore
@@ -41,7 +52,8 @@ public:
     static constexpr std::size_t slotCount = 8;
     using Order = std::array<std::size_t, slotCount>;
 
-    enum class Effect { none, saturator, delay, gain, dcRemover };
+    enum class Effect { none, saturator, delay, gain, dcRemover,
+                        lowPass, highPass, bandPass, notch };
 
     struct Slot
     {
@@ -54,6 +66,8 @@ public:
         float feedback = 0.35f;
         float gainDb = 0.0f;
         float cutoffHz = 10.0f;
+        float filterFrequencyHz = 1000.0f;
+        float filterQ = 0.70710678f;
     };
 
     struct Levels
@@ -69,6 +83,11 @@ public:
         prepared = false;
         if (!std::isfinite(sampleRate) || sampleRate <= 0.0 || sampleRate > 384000.0)
             return false;
+        for (const auto& slot : slots)
+            if (isFilter(slot.effect)
+                && (!filters::detail::validRate(sampleRate)
+                    || !filters::detail::validFrequency(slot.filterFrequencyHz, sampleRate)))
+                return false;
         try
         {
             std::array<DelayState, slotCount> fresh;
@@ -85,6 +104,11 @@ public:
             {
                 dcStates[i].prepare(rate, slots[i].cutoffHz);
                 gainStates[i].setGainDb(slots[i].gainDb);
+                filterStates[i].reset();
+                if (isFilter(slots[i].effect))
+                    filterStates[i].coefficients = filters::detail::design(
+                        filterType(slots[i].effect), rate, slots[i].filterFrequencyHz,
+                        slots[i].filterQ);
             }
             prepared = true;
             return true;
@@ -106,10 +130,16 @@ public:
     {
         if (id >= slotCount || (slot.effect != Effect::none && slot.effect != Effect::saturator
                                 && slot.effect != Effect::delay && slot.effect != Effect::gain
-                                && slot.effect != Effect::dcRemover)
+                                && slot.effect != Effect::dcRemover && !isFilter(slot.effect))
             || !std::isfinite(slot.mix) || !std::isfinite(slot.drive) || !std::isfinite(slot.bias)
             || !std::isfinite(slot.delayMs) || !std::isfinite(slot.feedback)
-            || !std::isfinite(slot.gainDb) || !std::isfinite(slot.cutoffHz))
+            || !std::isfinite(slot.gainDb) || !std::isfinite(slot.cutoffHz)
+            || !std::isfinite(slot.filterFrequencyHz) || !std::isfinite(slot.filterQ)
+            || slot.filterFrequencyHz < 10.0f || slot.filterFrequencyHz > 384000.0 * 0.49
+            || !filters::detail::validQ(slot.filterQ)
+            || (isFilter(slot.effect) && prepared
+                && (!filters::detail::validRate(rate)
+                    || !filters::detail::validFrequency(slot.filterFrequencyHz, rate))))
             return false;
         slot.mix = std::clamp(slot.mix, 0.0f, 1.0f);
         slot.drive = std::clamp(slot.drive, 0.0f, 20.0f);
@@ -124,11 +154,18 @@ public:
             state.position = 0;
             state.valid = 0;
             dcStates[id].reset();
+            filterStates[id].reset();
         }
         if (slot.gainDb < slots[id].gainDb || slot.gainDb > slots[id].gainDb)
             gainStates[id].setGainDb(slot.gainDb);
         if (prepared && (slot.cutoffHz < slots[id].cutoffHz || slot.cutoffHz > slots[id].cutoffHz))
             dcStates[id].setCutoffHz(slot.cutoffHz);
+        if (prepared && isFilter(slot.effect)
+            && (slot.effect != slots[id].effect
+                || slot.filterFrequencyHz != slots[id].filterFrequencyHz
+                || slot.filterQ != slots[id].filterQ))
+            filterStates[id].coefficients = filters::detail::design(
+                filterType(slot.effect), rate, slot.filterFrequencyHz, slot.filterQ);
         slots[id] = slot;
         return true;
     }
@@ -184,6 +221,23 @@ public:
     }
 
 private:
+    static bool isFilter(Effect effect) noexcept
+    {
+        return effect == Effect::lowPass || effect == Effect::highPass
+               || effect == Effect::bandPass || effect == Effect::notch;
+    }
+
+    static filters::detail::Type filterType(Effect effect) noexcept
+    {
+        switch (effect)
+        {
+            case Effect::highPass: return filters::detail::Type::highPass;
+            case Effect::bandPass: return filters::detail::Type::bandPass;
+            case Effect::notch: return filters::detail::Type::notch;
+            default: return filters::detail::Type::lowPass;
+        }
+    }
+
     struct DelayState
     {
         std::vector<float> left, right;
@@ -267,6 +321,17 @@ private:
                     wetRight += (r - wetRight) * slot.mix;
                 }
             }
+            else if (isFilter(slot.effect))
+            {
+                auto& state = filterStates[id];
+                const double l = state.process(slot.enabled ? bounded(wetLeft) : 0.0f, 0);
+                const double r = state.process(slot.enabled ? bounded(wetRight) : 0.0f, 1);
+                if (slot.enabled)
+                {
+                    wetLeft += (l - wetLeft) * slot.mix;
+                    wetRight += (r - wetRight) * slot.mix;
+                }
+            }
         }
         left = bounded((dryLeft * (1.0 - levels.mix) + wetLeft * levels.mix) * levels.outputGain);
         right = bounded((dryRight * (1.0 - levels.mix) + wetRight * levels.mix) * levels.outputGain);
@@ -277,6 +342,7 @@ private:
     mutable std::array<DelayState, slotCount> delayStates {};
     std::array<GainUtility, slotCount> gainStates {};
     mutable std::array<DcOffsetRemover, slotCount> dcStates {};
+    mutable std::array<filters::detail::Section, slotCount> filterStates {};
     std::array<Slot, slotCount> slots {};
     Order order { 0, 1, 2, 3, 4, 5, 6, 7 };
     Levels levels {};
