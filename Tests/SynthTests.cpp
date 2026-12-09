@@ -35,6 +35,13 @@ struct CORESynthStateRestoreTestAccess
         const auto latest = synth.latestState.load();
         return latest != 0 && synth.stateSlots[static_cast<std::size_t>((latest & 3u) - 1u)].readers.load() > 0;
     }
+    static std::array<const char*, 3> stateSlotBuffers(CORESynthAudioProcessor& synth)
+    {
+        std::array<const char*, 3> buffers {};
+        for (std::size_t i = 0; i < buffers.size(); ++i)
+            buffers[i] = synth.stateSlots[i].bytes.get();
+        return buffers;
+    }
     static std::array<int, 3> blockAvailableSlots(CORESynthAudioProcessor& synth)
     {
         std::array<int, 3> previous {};
@@ -316,14 +323,22 @@ void testSampleIntegration()
             "Worker must not overwrite later parameter edits or sample replacements");
 
     CORESynthAudioProcessor superseded;
+    const auto buffers = CORESynthStateRestoreTestAccess::stateSlotBuffers(superseded);
+    require(buffers[0] != nullptr && buffers[1] != nullptr && buffers[2] != nullptr
+            && buffers[0] != buffers[1] && buffers[0] != buffers[2] && buffers[1] != buffers[2],
+            "Restore slots must have independent preallocated buffers");
     {
         auto block = CORESynthStateRestoreTestAccess::blockSamplePublication(superseded);
         superseded.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+        require(CORESynthStateRestoreTestAccess::stateSlotBuffers(superseded) == buffers,
+                "Restores must reuse preallocated buffers");
         for (int i = 0; i < 500 && !CORESynthStateRestoreTestAccess::workerHasQueuedState(superseded); ++i)
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         require(CORESynthStateRestoreTestAccess::workerHasQueuedState(superseded),
                 "Worker must begin decoding the older restore");
         superseded.setStateInformation(replacementState.getData(), static_cast<int>(replacementState.getSize()));
+        require(CORESynthStateRestoreTestAccess::stateSlotBuffers(superseded) == buffers,
+                "Overlapping restores must not replace the slot buffers");
         juce::MemoryBlock saved;
         superseded.getStateInformation(saved);
         auto savedXml = juce::AudioProcessor::getXmlFromBinary(saved.getData(), static_cast<int>(saved.getSize()));
@@ -346,6 +361,8 @@ void testSampleIntegration()
             && superseded.getSampleForDisplay(0)->channelData(0)[0] > 0.007f
             && superseded.getSampleError(0).isNotEmpty(),
             "A rejected restore must report the error without muting the last accepted sample");
+    require(CORESynthStateRestoreTestAccess::stateSlotBuffers(superseded) == buffers,
+            "Completed restores must retain the preallocated buffers");
     restore(superseded, replacementState);
     require(superseded.getSampleForDisplay(0)
             && superseded.getSampleForDisplay(0)->channelData(0)[0] > 0.007f,

@@ -65,8 +65,11 @@ vai apliecinājums profesionālai reāllaika gatavībai. Mērījumu var atkārto
 `build/CORESynthTests_artefacts/Release/CORESynthTests --granular-benchmark`.
 
 WAV faila limits ir 3 MiB katram oscilatoram; dati tiek iegulti projekta
-stāvoklī. Stāvokļa atjaunošanas buferi rezervē 48 MiB katrai spraudņa
-instancei, papildus dekodētajiem paraugiem. Maksimālais atjaunojamā stāvokļa
+stāvoklī. Trīs stāvokļa atjaunošanas buferiem katrai instancei iepriekš
+piešķir kopā 48 MiB; operētājsistēmas faktiski izmantotā fiziskā atmiņa var
+atšķirties. Buferi saglabājas līdz instances iznīcināšanai, lai atjaunošanas
+laikā tie nebūtu jāpiešķir vai jāatbrīvo. WAV oriģināla papildu kopija pēc
+dekodēšanas netiek turēta. Maksimālais atjaunojamā stāvokļa
 izmērs ir 16 MiB; lielāks stāvoklis tiek noraidīts ar kļūdu. Parametri tiek
 atjaunoti sinhroni; tāpat kā JUCE stāvokļa saglabāšana, šis izsaukums nav
 reāllaika drošs. Sample dekodēšana notiek atsevišķā pavedienā.

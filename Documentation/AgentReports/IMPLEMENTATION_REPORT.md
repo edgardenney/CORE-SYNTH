@@ -24,8 +24,12 @@ compatibility or hardware-audio test.
   one-shot or loop playback, pitch tracking from MIDI 60, and scan position
   controllable through the modulation matrix. WAV data is embedded in host
   state; decoding on restore runs on a worker. State callbacks still use JUCE
-  locking/allocation and are not realtime-safe, and the restore queue reserves
-  48 MiB per plugin instance.
+  locking/allocation and are not realtime-safe. The restore queue preallocates
+  three 16 MiB buffers per instance, retained until destruction, to avoid
+  allocating or freeing those buffers in the state callback. Physical memory
+  use depends on the operating system. The raw WAV copy is released after
+  decoding; the embedded encoding and decoded audio remain available for
+  portable saves and playback.
 - OSC 1-3 can use a bounded granular sample engine with Hann windows and
   duration, density, start and pitch controls. Cubic interpolation is not
   band-limited and can alias on upward transposition. A worst-case 16-voice,

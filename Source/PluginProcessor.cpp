@@ -302,6 +302,7 @@ CORESynthAudioProcessor::CORESynthAudioProcessor()
       wavetableBank(std::make_unique<const core::wavetable::Bank>()),
       apvts(*this, nullptr, "PARAMETERS", createParameters()), effectsRack(apvts)
 {
+    // State callbacks may run on a host's audio thread; keep slot allocation out of them.
     for (auto& slot : stateSlots)
         slot.bytes.reset(new char[maxStateBytes]);
     for (std::size_t i = 0; i < sampleBlock.size(); ++i)
@@ -856,13 +857,14 @@ bool CORESynthAudioProcessor::restoreSamples(const void* data, int size, std::ui
                 auto asset = std::make_unique<SampleAsset>();
                 asset->name = state.getProperty(prefix + "_name").toString();
                 asset->encoded = encoded;
+                juce::MemoryBlock bytes;
                 if (encoded.isEmpty() || encoded.length() > static_cast<int>(maxSampleBytes * 2)
-                    || !asset->bytes.fromBase64Encoding(encoded)
-                    || asset->bytes.getSize() > maxSampleBytes)
+                    || !bytes.fromBase64Encoding(encoded)
+                    || bytes.getSize() > maxSampleBytes)
                     asset->error = "Invalid or oversized embedded sample";
                 else
                 {
-                    const auto decoded = core::sample::decodeWav(asset->bytes.getData(), asset->bytes.getSize());
+                    const auto decoded = core::sample::decodeWav(bytes.getData(), bytes.getSize());
                     asset->sample = decoded.sample;
                     asset->error = juce::String(decoded.error);
                 }
@@ -917,13 +919,14 @@ juce::Result CORESynthAudioProcessor::loadSample(int oscillatorIndex, const juce
     if (file.getSize() <= 0 || file.getSize() > static_cast<juce::int64>(maxSampleBytes))
         return juce::Result::fail("Sample file must be between 1 byte and 3 MiB");
     auto asset = std::make_unique<SampleAsset>();
-    if (!file.loadFileAsData(asset->bytes) || asset->bytes.getSize() > maxSampleBytes)
+    juce::MemoryBlock bytes;
+    if (!file.loadFileAsData(bytes) || bytes.getSize() > maxSampleBytes)
         return juce::Result::fail("Could not read sample file");
-    const auto decoded = core::sample::decodeWav(asset->bytes.getData(), asset->bytes.getSize());
+    const auto decoded = core::sample::decodeWav(bytes.getData(), bytes.getSize());
     if (!decoded.sample)
         return juce::Result::fail(juce::String(decoded.error));
     asset->sample = decoded.sample;
-    asset->encoded = asset->bytes.toBase64Encoding();
+    asset->encoded = bytes.toBase64Encoding();
     asset->name = file.getFileName();
     const auto index = static_cast<std::size_t>(oscillatorIndex);
     const std::lock_guard<std::mutex> lock(sampleMutex);

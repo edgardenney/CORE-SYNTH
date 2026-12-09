@@ -137,7 +137,6 @@ private:
     struct SampleAsset
     {
         std::shared_ptr<const core::sample::SampleData> sample;
-        juce::MemoryBlock bytes;
         juce::String name, error, encoded;
         std::uint64_t generation = 0;
     };
