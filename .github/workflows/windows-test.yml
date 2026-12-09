@@ -16,9 +16,20 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -A x64 -DCORE_SYNTH_BUILD_TESTS=ON
       - name: Build VST3 and tests
-        run: cmake --build build --config Release --target CORESynth_VST3 CORESynthTests --parallel 2
+        run: cmake --build build --config Release --target CORESynth_VST3         CORESynthTests CORESynthEditorScreenshot --parallel 2
       - name: Run audio tests
         run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
+              - name: Render editor screenshots
+                run: |
+                  $exe = Get-ChildItem build -Recurse -Filter CORE_SYNTH_EditorScreenshot.exe | Select-Object -First 1
+                  & $exe.FullName editor-screenshots
+                  if ($LASTEXITCODE -ne 0) { throw "Screenshot render failed" }
+              - name: Upload editor screenshots
+                uses: actions/upload-artifact@v4
+                with:
+                  name: CORE-SYNTH-editor-screenshots
+                  path: editor-screenshots/
+                  if-no-files-found: error
       - name: Verify Windows x64 VST3 bundle
         shell: pwsh
         run: |
