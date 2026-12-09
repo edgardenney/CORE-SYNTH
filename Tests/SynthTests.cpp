@@ -6,6 +6,36 @@
 #include <set>
 #include <stdexcept>
 
+#if defined(CORE_SYNTH_TESTING)
+struct CORESynthStateRestoreTestAccess
+{
+    static std::unique_lock<std::recursive_mutex> blockSamplePublication(CORESynthAudioProcessor& synth)
+    {
+        return std::unique_lock<std::recursive_mutex>(synth.stateRestoreMutex);
+    }
+    static bool workerHasQueuedState(CORESynthAudioProcessor& synth)
+    {
+        const auto latest = synth.latestState.load();
+        return latest != 0 && synth.stateSlots[static_cast<std::size_t>((latest & 3u) - 1u)].readers.load() > 0;
+    }
+    static std::array<int, 3> blockAvailableSlots(CORESynthAudioProcessor& synth)
+    {
+        std::array<int, 3> previous {};
+        const auto latest = synth.latestState.load();
+        for (std::size_t i = 0; i < previous.size(); ++i)
+            previous[i] = latest != 0 && i == static_cast<std::size_t>((latest & 3u) - 1u)
+                        ? -1 : synth.stateSlots[i].state.exchange(1);
+        return previous;
+    }
+    static void unblockSlots(CORESynthAudioProcessor& synth, const std::array<int, 3>& previous)
+    {
+        for (std::size_t i = 0; i < previous.size(); ++i)
+            if (previous[i] >= 0)
+                synth.stateSlots[i].state.store(previous[i]);
+    }
+};
+#endif
+
 namespace
 {
 void require(bool condition, const char* message)
@@ -19,6 +49,14 @@ void set(CORESynthAudioProcessor& synth, const char* id, float value)
     auto* parameter = synth.getAPVTS().getParameter(id);
     require(parameter != nullptr, "Parameter not found");
     parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
+}
+
+void restore(CORESynthAudioProcessor& synth, const juce::MemoryBlock& data)
+{
+    synth.setStateInformation(data.getData(), static_cast<int>(data.getSize()));
+    for (int i = 0; i < 500 && synth.isStateRestorePending(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    require(!synth.isStateRestorePending(), "State restore timed out");
 }
 
 void init(CORESynthAudioProcessor& synth, double rate)
@@ -84,6 +122,300 @@ juce::AudioBuffer<float> render(CORESynthAudioProcessor& synth, int samples,
     return buffer;
 }
 
+void testSampleIntegration()
+{
+    const auto file = juce::File::getCurrentWorkingDirectory().getChildFile(
+        "coresynth-sample-test-" + juce::Uuid().toString() + ".wav");
+    struct Cleanup
+    {
+        juce::File file;
+        ~Cleanup() { file.deleteFile(); }
+    } cleanup { file };
+    juce::MemoryOutputStream wav;
+    constexpr int frames = 4800;
+    wav.write("RIFF", 4);
+    wav.writeInt(36 + frames * 4);
+    wav.write("WAVEfmt ", 8);
+    wav.writeInt(16);
+    wav.writeShort(1);
+    wav.writeShort(2);
+    wav.writeInt(48000);
+    wav.writeInt(48000 * 4);
+    wav.writeShort(4);
+    wav.writeShort(16);
+    wav.write("data", 4);
+    wav.writeInt(frames * 4);
+    for (int i = 0; i < frames; ++i)
+    {
+        const auto wave = std::sin(juce::MathConstants<double>::twoPi * 100.0 * i / 48000.0);
+        wav.writeShort(static_cast<short>(wave * (i < frames / 2 ? 24000.0 : 8000.0)));
+        wav.writeShort(static_cast<short>(wave * (i < frames / 2 ? 8000.0 : 2500.0)));
+    }
+    require(file.replaceWithData(wav.getData(), wav.getDataSize()), "Create WAV fixture");
+
+    CORESynthAudioProcessor source;
+    init(source, 48000.0);
+    set(source, "sustain", 1.0f);
+    require(source.loadSample(-1, file).failed(), "Invalid oscillator must fail");
+    require(source.loadSample(0, file).wasOk(), "WAV sample must load");
+    require(source.getSampleForDisplay(0) && source.getSampleForDisplay(0)->numFrames() == frames,
+            "Display must receive immutable decoded data");
+    require(source.loadSample(1, file).wasOk() && source.loadSample(2, file).wasOk(),
+            "Every sample slot must accept a WAV");
+    const auto crossings = [](const juce::AudioBuffer<float>& buffer)
+    {
+        int count = 0;
+        for (int i = 2501; i < buffer.getNumSamples(); ++i)
+            if (buffer.getSample(0, i - 1) <= 0.0f && buffer.getSample(0, i) > 0.0f)
+                ++count;
+        return count;
+    };
+    for (int oscillator = 1; oscillator <= 3; ++oscillator)
+    {
+        CORESynthAudioProcessor low, high;
+        const auto prefix = "osc" + juce::String(oscillator);
+        for (auto* synth : { &low, &high })
+        {
+            init(*synth, 48000.0);
+            set(*synth, "osc1_level", 0.0f);
+            set(*synth, (prefix + "_level").toRawUTF8(), 1.0f);
+            set(*synth, (prefix + "_sample_enabled").toRawUTF8(), 1.0f);
+            set(*synth, (prefix + "_sample_loop").toRawUTF8(), 1.0f);
+            set(*synth, "sustain", 1.0f);
+            require(synth->loadSample(oscillator - 1, file).wasOk(), "Load oscillator sample");
+        }
+        const auto lowAudio = render(low, 24000, 60, 1.0f);
+        const auto highAudio = render(high, 24000, 72, 1.0f);
+        const auto lowCrossings = crossings(lowAudio);
+        const auto highCrossings = crossings(highAudio);
+        require(lowCrossings > 30 && std::abs(highCrossings - 2 * lowCrossings) <= 2,
+                "Each sample oscillator must track MIDI note pitch");
+    }
+    set(source, "osc1_sample_enabled", 1.0f);
+    set(source, "osc1_sample_loop", 1.0f);
+    const auto base = render(source, 12000, 60, 1.0f, 11900);
+    require(channelRms(base, 0, 5000, 11000) > 0.01f
+            && channelRms(base, 0, 5000, 11000) > 2.5f * channelRms(base, 1, 5000, 11000),
+            "Looped sample must play actual stereo audio");
+
+    std::atomic<bool> running { true };
+    std::thread audioThread([&]
+    {
+        juce::AudioBuffer<float> buffer(2, 256);
+        juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::noteOn(1, 60, 1.0f), 0);
+        while (running.load())
+        {
+            source.processBlock(buffer, midi);
+            midi.clear();
+        }
+    });
+    bool loadsSucceeded = true;
+    for (int i = 0; i < 50; ++i)
+        loadsSucceeded = loadsSucceeded && source.loadSample(i % 3, file).wasOk();
+    running.store(false);
+    audioThread.join();
+    require(loadsSucceeded, "Sample replacement during playback must succeed");
+
+    juce::MemoryBlock state;
+    source.getStateInformation(state);
+    require(file.deleteFile(), "Remove original WAV before restore");
+    require(source.loadSample(0, file).failed(), "Missing sample must report an error");
+    auto originalXml = juce::AudioProcessor::getXmlFromBinary(state.getData(), static_cast<int>(state.getSize()));
+    require(originalXml != nullptr, "Sample state XML must be readable");
+#if defined(CORE_SYNTH_TESTING)
+    CORESynthAudioProcessor edited;
+    juce::MemoryBlock replacementState;
+    init(edited, 48000.0);
+    require(file.replaceWithData(wav.getData(), wav.getDataSize()) && edited.loadSample(0, file).wasOk()
+            && file.deleteFile(), "Prepare an old sample before restoring");
+    set(edited, "master", 0.1f);
+    {
+        auto block = CORESynthStateRestoreTestAccess::blockSamplePublication(edited);
+        edited.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+        require(std::abs(edited.getAPVTS().getRawParameterValue("master")->load() - 1.0f) < 0.0001f,
+                "State parameters must be restored before setStateInformation returns");
+        require(edited.isStateRestorePending(), "Sample decoding must be pending for this test");
+        require(edited.getSampleForDisplay(0) == nullptr
+                && rms(render(edited, 2400, 60, 1.0f, 2300), 0, 2400) < 0.000001f,
+                "Pending restore must not display or play the previous sample");
+        set(edited, "master", 0.37f);
+        juce::MemoryBlock editedState;
+        edited.getStateInformation(editedState);
+        auto xml = juce::AudioProcessor::getXmlFromBinary(editedState.getData(),
+                                                          static_cast<int>(editedState.getSize()));
+        require(xml != nullptr && xml->getStringAttribute("sample1_data") == originalXml->getStringAttribute("sample1_data"),
+                "Saving during sample restore must retain the queued sample");
+        const auto tree = juce::ValueTree::fromXml(*xml);
+        require(std::abs(static_cast<float>(tree.getChildWithProperty("id", "master").getProperty("value")) - 0.37f) < 0.0001f,
+                "Saving during sample restore must capture later parameter edits");
+
+        juce::MemoryBlock replacement(wav.getData(), wav.getDataSize());
+        static_cast<unsigned char*>(replacement.getData())[44] = 255;
+        require(file.replaceWithData(replacement.getData(), replacement.getSize()), "Create replacement WAV");
+        require(edited.loadSample(0, file).wasOk(), "Replace sample while restoration is pending");
+        require(edited.getSampleForDisplay(0) != nullptr
+                && rms(render(edited, 6000, 60, 1.0f, 5900), 2000, 5000) > 0.001f,
+                "A later user sample must play while older restore decoding remains pending");
+        edited.getStateInformation(editedState);
+        replacementState = editedState;
+        xml = juce::AudioProcessor::getXmlFromBinary(editedState.getData(), static_cast<int>(editedState.getSize()));
+        require(xml != nullptr && xml->getStringAttribute("sample1_data") != originalXml->getStringAttribute("sample1_data")
+                && xml->getStringAttribute("sample2_data") == originalXml->getStringAttribute("sample2_data"),
+                "Saving must merge later sample replacements with pending sample blobs");
+        require(file.deleteFile(), "Remove replacement WAV");
+    }
+    for (int i = 0; i < 500 && edited.isStateRestorePending(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    require(!edited.isStateRestorePending()
+            && std::abs(edited.getAPVTS().getRawParameterValue("master")->load() - 0.37f) < 0.0001f
+            && edited.getSampleForDisplay(0) && edited.getSampleForDisplay(0)->channelData(0)[0] > 0.007f,
+            "Worker must not overwrite later parameter edits or sample replacements");
+
+    CORESynthAudioProcessor superseded;
+    {
+        auto block = CORESynthStateRestoreTestAccess::blockSamplePublication(superseded);
+        superseded.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+        for (int i = 0; i < 500 && !CORESynthStateRestoreTestAccess::workerHasQueuedState(superseded); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        require(CORESynthStateRestoreTestAccess::workerHasQueuedState(superseded),
+                "Worker must begin decoding the older restore");
+        superseded.setStateInformation(replacementState.getData(), static_cast<int>(replacementState.getSize()));
+        juce::MemoryBlock saved;
+        superseded.getStateInformation(saved);
+        auto savedXml = juce::AudioProcessor::getXmlFromBinary(saved.getData(), static_cast<int>(saved.getSize()));
+        auto replacementXml = juce::AudioProcessor::getXmlFromBinary(replacementState.getData(),
+                                                                    static_cast<int>(replacementState.getSize()));
+        require(savedXml != nullptr && replacementXml != nullptr
+                && savedXml->getStringAttribute("sample1_data") == replacementXml->getStringAttribute("sample1_data"),
+                "Saving must retain the newest queued sample when restores overlap");
+        const char tooLarge = 0;
+        superseded.setStateInformation(&tooLarge, 16 * 1024 * 1024 + 1);
+        superseded.getStateInformation(saved);
+        savedXml = juce::AudioProcessor::getXmlFromBinary(saved.getData(), static_cast<int>(saved.getSize()));
+        require(superseded.getSampleError(0).isNotEmpty() && savedXml != nullptr
+                && savedXml->getStringAttribute("sample1_data") == replacementXml->getStringAttribute("sample1_data"),
+                "A rejected restore must report failure and preserve the accepted pending sample");
+    }
+    for (int i = 0; i < 500 && superseded.isStateRestorePending(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    require(!superseded.isStateRestorePending() && superseded.getSampleForDisplay(0)
+            && superseded.getSampleForDisplay(0)->channelData(0)[0] > 0.007f
+            && superseded.getSampleError(0).isNotEmpty(),
+            "A rejected restore must report the error without muting the last accepted sample");
+    restore(superseded, replacementState);
+    require(superseded.getSampleForDisplay(0)
+            && superseded.getSampleForDisplay(0)->channelData(0)[0] > 0.007f,
+            "A subsequent valid restore must recover the newest sample");
+
+    juce::MemoryBlock beforeRejected;
+    superseded.getStateInformation(beforeRejected);
+    {
+        auto block = CORESynthStateRestoreTestAccess::blockSamplePublication(superseded);
+        const auto slots = CORESynthStateRestoreTestAccess::blockAvailableSlots(superseded);
+        superseded.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+        juce::MemoryBlock afterQueueFailure;
+        superseded.getStateInformation(afterQueueFailure);
+        const bool rejected = superseded.getSampleError(0).isNotEmpty()
+                           && superseded.getSampleForDisplay(0) != nullptr
+                           && beforeRejected == afterQueueFailure;
+        CORESynthStateRestoreTestAccess::unblockSlots(superseded, slots);
+        require(rejected, "A full restore queue must report failure without silently changing retained state");
+    }
+    const char unused = 0;
+    superseded.setStateInformation(&unused, 16 * 1024 * 1024 + 1);
+    juce::MemoryBlock afterRejected;
+    superseded.getStateInformation(afterRejected);
+    require(superseded.getSampleError(0).isNotEmpty() && beforeRejected == afterRejected
+            && superseded.getSampleForDisplay(0) != nullptr,
+            "An oversized restore must report failure and retain the prior sample and state");
+#endif
+    CORESynthAudioProcessor restored;
+    restored.prepareToPlay(48000.0, 256);
+    restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    juce::MemoryBlock pending;
+    restored.getStateInformation(pending);
+    auto pendingXml = juce::AudioProcessor::getXmlFromBinary(pending.getData(), static_cast<int>(pending.getSize()));
+    require(originalXml != nullptr && pendingXml != nullptr
+            && originalXml->getStringAttribute("sample1_data") == pendingXml->getStringAttribute("sample1_data"),
+            "Pending restore must preserve the embedded sample");
+    for (int i = 0; i < 500 && restored.isStateRestorePending(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    require(!restored.isStateRestorePending() && restored.getSampleForDisplay(0)
+            && restored.getSampleForDisplay(1) && restored.getSampleForDisplay(2),
+            "Embedded samples must restore without their original files");
+    running.store(true);
+    std::thread restoreAudio([&]
+    {
+        juce::AudioBuffer<float> buffer(2, 256);
+        juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::noteOn(1, 60, 1.0f), 0);
+        while (running.load())
+        {
+            restored.processBlock(buffer, midi);
+            midi.clear();
+        }
+        midi.addEvent(juce::MidiMessage::allNotesOff(1), 0);
+        for (int i = 0; i < 24; ++i)
+        {
+            restored.processBlock(buffer, midi);
+            midi.clear();
+        }
+    });
+    const auto queueRestores = [&]
+    {
+        for (int i = 0; i < 30; ++i)
+            restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    };
+    std::thread firstRestore(queueRestores), secondRestore(queueRestores);
+    firstRestore.join();
+    secondRestore.join();
+    restore(restored, state);
+    running.store(false);
+    restoreAudio.join();
+    require(restored.getSampleForDisplay(0) && restored.getSampleError(0).isEmpty(),
+            "Concurrent state restores must recover and retain valid sample data");
+    const auto restoredAudio = render(restored, 12000, 60, 1.0f, 11900);
+    require(channelRms(restoredAudio, 0, 5000, 11000) > 0.01f,
+            "Restored sample must remain audible");
+
+    set(restored, "osc1_sample_loop", 0.0f);
+    const auto oneShot = render(restored, 12000, 60, 1.0f, 11900);
+    require(channelRms(oneShot, 0, 9000, 11500) < 0.00001f,
+            "One-shot sample must stop after its end");
+    set(restored, "osc1_sample_loop", 1.0f);
+    set(restored, "osc1_sample_position", 0.5f);
+    const auto scanned = render(restored, 12000, 60, 1.0f, 11900);
+    double difference = 0.0;
+    for (int i = 6000; i < 10000; ++i)
+        difference += std::abs(scanned.getSample(0, i) - restoredAudio.getSample(0, i));
+    require(difference > 10.0, "Sample position must scan actual audio");
+    set(restored, "osc1_sample_position", 0.0f);
+    set(restored, "mod_route1_source", 3.0f);
+    set(restored, "mod_route1_sample_destination", 1.0f);
+    set(restored, "mod_route1_depth", 0.5f);
+    const auto modulated = render(restored, 12000, 60, 1.0f, 11900);
+    difference = 0.0;
+    for (int i = 6000; i < 10000; ++i)
+        difference += std::abs(modulated.getSample(0, i) - restoredAudio.getSample(0, i));
+    require(difference > 10.0, "Sample route must modulate scan position");
+
+    auto invalidXml = juce::AudioProcessor::getXmlFromBinary(state.getData(), static_cast<int>(state.getSize()));
+    require(invalidXml != nullptr, "Sample state XML must be readable");
+    invalidXml->setAttribute("sample1_data", "not-base64");
+    juce::MemoryBlock invalidState;
+    juce::AudioProcessor::copyXmlToBinary(*invalidXml, invalidState);
+    restore(restored, invalidState);
+    require(restored.getSampleForDisplay(0) == nullptr && restored.getSampleError(0).isNotEmpty(),
+            "Invalid embedded data must report an error and not play stale audio");
+    juce::MemoryBlock preservedInvalid;
+    restored.getStateInformation(preservedInvalid);
+    auto preservedXml = juce::AudioProcessor::getXmlFromBinary(
+        preservedInvalid.getData(), static_cast<int>(preservedInvalid.getSize()));
+    require(preservedXml != nullptr && preservedXml->getStringAttribute("sample1_data") == "not-base64",
+            "Invalid embedded data must not be silently discarded");
+}
+
 void testWavetableIntegration()
 {
     constexpr const char* enableIds[] { "osc1_wavetable", "osc2_wavetable", "osc3_wavetable" };
@@ -99,7 +431,7 @@ void testWavetableIntegration()
     }
     juce::MemoryBlock state;
     source.getStateInformation(state);
-    restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    restore(restored, state);
     for (int i = 0; i < 3; ++i)
         require(restored.getAPVTS().getRawParameterValue(enableIds[i])->load() == 1.0f
                 && std::abs(restored.getAPVTS().getRawParameterValue(positionIds[i])->load()
@@ -115,7 +447,7 @@ void testWavetableIntegration()
     juce::MemoryBlock oldData;
     auto xml = oldState.createXml();
     juce::AudioProcessor::copyXmlToBinary(*xml, oldData);
-    restored.setStateInformation(oldData.getData(), static_cast<int>(oldData.getSize()));
+    restore(restored, oldData);
     for (int i = 0; i < 3; ++i)
         require(restored.getAPVTS().getRawParameterValue(enableIds[i])->load() == 0.0f
                 && restored.getAPVTS().getRawParameterValue(positionIds[i])->load() == 0.0f,
@@ -729,7 +1061,7 @@ void testMacroParametersAndState()
         }
         juce::MemoryBlock state;
         source.getStateInformation(state);
-        restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+        restore(restored, state);
         for (std::size_t i = 0; i < coresynth::modulation::macroParameterIds.size(); ++i)
             require(std::abs(restored.getAPVTS().getRawParameterValue(coresynth::modulation::macroParameterIds[i])->load()
                              - static_cast<float>(i + 1) / 10.0f) < 0.00001f
@@ -745,7 +1077,7 @@ void testMacroParametersAndState()
         juce::MemoryBlock oldData;
         if (auto xml = oldState.createXml())
             juce::AudioProcessor::copyXmlToBinary(*xml, oldData);
-        restored.setStateInformation(oldData.getData(), static_cast<int>(oldData.getSize()));
+        restore(restored, oldData);
         for (std::size_t i = 0; i < coresynth::modulation::macroParameterIds.size(); ++i)
         {
             require(std::abs(restored.getAPVTS().getRawParameterValue(coresynth::modulation::macroParameterIds[i])->load()) < 0.000001f
@@ -760,7 +1092,7 @@ void testMacroParametersAndState()
         juce::MemoryBlock partialData;
         if (auto xml = partialState.createXml())
             juce::AudioProcessor::copyXmlToBinary(*xml, partialData);
-        restored.setStateInformation(partialData.getData(), static_cast<int>(partialData.getSize()));
+        restore(restored, partialData);
         require(std::abs(restored.getAPVTS().getRawParameterValue("macro1")->load()) < 0.000001f
                 && std::abs(restored.getAPVTS().getRawParameterValue("mod_route2_macro_source")->load()) < 0.000001f
                 && std::abs(restored.getAPVTS().getRawParameterValue("macro2")->load() - 0.2f) < 0.000001f
@@ -838,7 +1170,7 @@ void testSampleRatesAndState()
     set(source, "osc1_pulse_width", 0.25f);
     juce::MemoryBlock state;
     source.getStateInformation(state);
-    restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    restore(restored, state);
     require(restored.getAPVTS().getRawParameterValue("filter1_type")->load() == 2.0f,
             "Filter type must survive state restore");
     require(restored.getAPVTS().getRawParameterValue("osc1_type")->load() == 2.0f,
@@ -865,7 +1197,7 @@ void testSampleRatesAndState()
     juce::MemoryBlock oldStateData;
     if (auto oldStateXml = oldState.createXml())
         juce::AudioProcessor::copyXmlToBinary(*oldStateXml, oldStateData);
-    loadingOldState.setStateInformation(oldStateData.getData(), static_cast<int>(oldStateData.getSize()));
+    restore(loadingOldState, oldStateData);
     require(std::abs(loadingOldState.getAPVTS().getRawParameterValue("osc1_pulse_width")->load() - 0.5f) < 0.0001f,
             "Pulse width must default safely when loading an older state");
     require(std::abs(loadingOldState.getAPVTS().getRawParameterValue("sub_level")->load()) < 0.000001f
@@ -884,7 +1216,7 @@ void testSampleRatesAndState()
     set(source, "mod_route2_aux_destination", 2.0f);
     juce::MemoryBlock generatorState;
     source.getStateInformation(generatorState);
-    restored.setStateInformation(generatorState.getData(), static_cast<int>(generatorState.getSize()));
+    restore(restored, generatorState);
     require(std::abs(restored.getAPVTS().getRawParameterValue("sub_level")->load() - 0.65f) < 0.001f
             && std::abs(restored.getAPVTS().getRawParameterValue("sub_wave")->load() - 1.0f) < 0.000001f
             && std::abs(restored.getAPVTS().getRawParameterValue("sub_octave")->load() - 1.0f) < 0.000001f
@@ -982,7 +1314,7 @@ void testFactoryPresets()
     juce::MemoryBlock state;
     synth.getStateInformation(state);
     CORESynthAudioProcessor restored;
-    restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    restore(restored, state);
     require(std::abs(restored.getAPVTS().getRawParameterValue("fx_reverb_mix")->load() - 0.63f) < 0.001f,
             "New effect parameters must survive host state restore");
 }
@@ -1141,6 +1473,53 @@ void testEditor()
         return checksum;
     };
 
+    const auto sampleFile = juce::File::getCurrentWorkingDirectory().getChildFile(
+        "coresynth-gui-sample-" + juce::Uuid().toString() + ".wav");
+    struct SampleFileCleanup
+    {
+        juce::File file;
+        ~SampleFileCleanup() { file.deleteFile(); }
+    } sampleFileCleanup { sampleFile };
+    juce::MemoryOutputStream wav;
+    constexpr int sampleFrames = 256;
+    wav.write("RIFF", 4);
+    wav.writeInt(36 + sampleFrames * 2);
+    wav.write("WAVEfmt ", 8);
+    wav.writeInt(16);
+    wav.writeShort(1);
+    wav.writeShort(1);
+    wav.writeInt(44100);
+    wav.writeInt(88200);
+    wav.writeShort(2);
+    wav.writeShort(16);
+    wav.write("data", 4);
+    wav.writeInt(sampleFrames * 2);
+    for (int i = 0; i < sampleFrames; ++i)
+        wav.writeShort(static_cast<short>((i % 64 - 32) * 700));
+    require(sampleFile.replaceWithData(wav.getData(), wav.getDataSize()),
+            "Create GUI WAV fixture");
+    for (int i = 0; i < 3; ++i)
+    {
+        const auto prefix = "osc" + juce::String(i + 1);
+        auto* dropTarget = dynamic_cast<juce::FileDragAndDropTarget*>(displays[i]);
+        auto* sampleToggle = dynamic_cast<juce::Button*>(findComponent(*editor, prefix + "_sample_enabled"));
+        auto* loop = dynamic_cast<juce::Button*>(findComponent(*editor, prefix + "_sample_loop"));
+        auto* scan = dynamic_cast<juce::Slider*>(findComponent(*editor, prefix + "_sample_position"));
+        require(dropTarget != nullptr && sampleToggle != nullptr && loop != nullptr && scan != nullptr,
+                "Each main oscillator must provide sample controls and a drop target");
+        const auto previousImage = displayImage(*displays[i]);
+        juce::StringArray files { sampleFile.getFullPathName() };
+        require(dropTarget->isInterestedInFileDrag(files), "The waveform must accept WAV drops");
+        dropTarget->filesDropped(files, 0, 0);
+        require(sampleToggle->getToggleState() && scan->isVisible() && loop->isVisible()
+                && synth.getSampleForDisplay(i) != nullptr,
+                "Dropping a sample must activate sample mode and its controls");
+        require(displayImage(*displays[i]) != previousImage,
+                "Sample display must show the loaded waveform");
+        sampleToggle->setToggleState(false, juce::sendNotificationSync);
+        require(!scan->isVisible() && !loop->isVisible(),
+                "Leaving sample mode must hide sample-specific controls");
+    }
     auto* engine = dynamic_cast<juce::ComboBox*>(findComponent(*editor, "osc1_engine"));
     auto* waveform = dynamic_cast<juce::ComboBox*>(findComponent(*editor, "osc1_type"));
     auto* pulseWidthControl = dynamic_cast<juce::Slider*>(findComponent(*editor, "osc1_pulse_width"));
@@ -1152,6 +1531,7 @@ void testEditor()
     require(!wavetablePosition->isVisible(), "Wavetable position must be hidden in legacy mode");
     wavetableToggle->setToggleState(true, juce::sendNotificationSync);
     require(wavetablePosition->isVisible() && !pulseWidthControl->isVisible()
+            && !engine->isVisible() && !waveform->isVisible()
             && !engine->isEnabled() && !waveform->isEnabled()
             && synth.getAPVTS().getRawParameterValue("osc1_wavetable")->load() > 0.5f,
             "Wavetable mode must expose position and override legacy selectors");
@@ -1161,7 +1541,8 @@ void testEditor()
     require(displayImage(*displays[0]) != firstTableFrame,
             "Wavetable display must follow the actual selected frame");
     set(synth, "osc1_wavetable", 0.0f);
-    require(!wavetablePosition->isVisible() && pulseWidthControl->isVisible() && engine->isEnabled(),
+    require(!wavetablePosition->isVisible() && !pulseWidthControl->isVisible()
+            && engine->isVisible() && engine->isEnabled() && waveform->isVisible(),
             "Host automation must restore legacy controls when wavetable is disabled");
     require(!pulseWidthControl->isEnabled(), "Pulse width must be inactive for nonsquare waves");
     const auto analogSine = displayImage(*displays[0]);
@@ -1170,25 +1551,31 @@ void testEditor()
     require(analogSaw != analogSine, "Waveform display must update when the waveform changes");
     waveform->setSelectedItemIndex(0, juce::sendNotificationSync);
     engine->setSelectedItemIndex(1, juce::sendNotificationSync);
-    require(!waveform->isEnabled(), "Waveform must be disabled for Harmonic mode");
+    require(!waveform->isVisible() && !waveform->isEnabled(),
+            "Waveform must be hidden and disabled for Harmonic mode");
     const auto harmonic = displayImage(*displays[0]);
     require(harmonic != analogSine, "Waveform display must update for Harmonic mode");
     engine->setSelectedItemIndex(2, juce::sendNotificationSync);
-    require(waveform->isEnabled(), "Waveform must be enabled for Texture A mode");
+    require(waveform->isVisible() && waveform->isEnabled(),
+            "Waveform must be visible and enabled for Texture A mode");
     const auto textureA = displayImage(*displays[0]);
     require(textureA != analogSine && textureA != harmonic,
             "Waveform display must show the experimental Texture A shape");
     engine->setSelectedItemIndex(3, juce::sendNotificationSync);
-    require(!waveform->isEnabled(), "Waveform must be disabled for Texture B mode");
+    require(!waveform->isVisible() && !waveform->isEnabled(),
+            "Waveform must be hidden and disabled for Texture B mode");
     const auto textureB = displayImage(*displays[0]);
     require(textureB != analogSine && textureB != harmonic && textureB != textureA,
             "Waveform display must show the experimental Texture B shape");
     engine->setSelectedItemIndex(0, juce::sendNotificationSync);
-    require(waveform->isEnabled(), "Waveform must be enabled for Analog mode");
+    require(waveform->isVisible() && waveform->isEnabled(),
+            "Waveform must be visible and enabled for Analog mode");
     waveform->setSelectedItemIndex(2, juce::sendNotificationSync);
-    require(pulseWidthControl->isEnabled(), "Pulse width must be active for square waves");
+    require(pulseWidthControl->isVisible() && pulseWidthControl->isEnabled(),
+            "Pulse width must be visible and active for square waves");
     engine->setSelectedItemIndex(1, juce::sendNotificationSync);
-    require(!pulseWidthControl->isEnabled(), "Pulse width must be inactive for non-analog engines");
+    require(!pulseWidthControl->isVisible() && !pulseWidthControl->isEnabled(),
+            "Pulse width must be hidden and inactive for non-waveform engines");
 
     auto* logo = dynamic_cast<juce::Button*>(findComponent(*editor, "about"));
     require(logo != nullptr && logo->isEnabled(), "Logo must be an enabled button");
@@ -1198,6 +1585,8 @@ void testEditor()
     require(mixTab != nullptr && !displays[3]->isVisible(),
             "The legacy oscillator must not occupy the OSC page");
     mixTab->onClick();
+    set(synth, "osc4_engine", 0.0f);
+    set(synth, "osc4_type", 2.0f);
     require(displays[3]->isVisible() && findComponent(*editor, "osc4_engine")->isVisible()
             && findComponent(*editor, "osc4_type")->isVisible()
             && findComponent(*editor, "osc4_detune")->isVisible()
@@ -1296,6 +1685,7 @@ void testEditor()
     require(oscTab != nullptr && level != nullptr && pulseWidth != nullptr,
             "OSC page and oscillator controls must exist");
     oscTab->onClick();
+    set(synth, "osc1_type", 2.0f);
     require(level->isVisible() && pulseWidth->isVisible(),
             "Oscillator level and pulse-width controls must exist on the OSC page");
     level->setValue(0.0, juce::sendNotificationSync);
@@ -1317,6 +1707,7 @@ int main(int argc, char* argv[])
             std::cout << "CORE//SYNTH editor tests passed\n";
             return 0;
         }
+        testSampleIntegration();
         testWavetableIntegration();
         testEnvelope();
         testFilterAndVelocity();

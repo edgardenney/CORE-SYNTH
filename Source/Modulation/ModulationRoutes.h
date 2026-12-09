@@ -34,6 +34,12 @@ inline constexpr std::array<const char*, routeCount> auxiliaryDestinationParamet
     "mod_route5_aux_destination", "mod_route6_aux_destination",
     "mod_route7_aux_destination", "mod_route8_aux_destination"
 };
+inline constexpr std::array<const char*, routeCount> sampleDestinationParameterIdsByRoute {
+    "mod_route1_sample_destination", "mod_route2_sample_destination",
+    "mod_route3_sample_destination", "mod_route4_sample_destination",
+    "mod_route5_sample_destination", "mod_route6_sample_destination",
+    "mod_route7_sample_destination", "mod_route8_sample_destination"
+};
 inline constexpr std::array<const char*, routeCount> depthParameterIds {
     "mod_route1_depth", "mod_route2_depth", "mod_route3_depth", "mod_route4_depth",
     "mod_route5_depth", "mod_route6_depth", "mod_route7_depth", "mod_route8_depth"
@@ -98,5 +104,10 @@ inline juce::StringArray destinationNames()
 inline juce::StringArray auxiliaryDestinationNames()
 {
     return { "None", "Sub Level", "Noise Level" };
+}
+
+inline juce::StringArray sampleDestinationNames()
+{
+    return { "None", "OSC 1", "OSC 2", "OSC 3" };
 }
 }

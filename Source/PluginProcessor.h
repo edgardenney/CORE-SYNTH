@@ -3,9 +3,12 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_dsp/juce_dsp.h>
 #include "Engines/Wavetable/WavetableCore.h"
+#include "Engines/Sample/SampleCore.h"
 #include "Modulation/ModulationRoutes.h"
 #include <atomic>
 #include <cstdint>
+#include <mutex>
+#include <thread>
 #include <vector>
 
 class SynthVoice : public juce::SynthesiserVoice
@@ -28,6 +31,7 @@ public:
 
     juce::AudioProcessorValueTreeState* parameters = nullptr;
     const coresynth::modulation::MacroSnapshot* macros = nullptr;
+    const std::array<const core::sample::SampleData*, 3>* sampleBlock = nullptr;
 
 private:
     struct OscillatorSettings
@@ -40,7 +44,7 @@ private:
 
     struct ModulationRoute
     {
-        int source, destination, auxiliaryDestination, macroSource;
+        int source, destination, auxiliaryDestination, sampleDestination, macroSource;
         float depth, macroValue;
     };
 
@@ -48,6 +52,7 @@ private:
     float oscPhase[4] {};
     const core::wavetable::Bank& wavetableBank;
     std::array<juce::SmoothedValue<float>, 3> wavetablePositions;
+    std::array<core::sample::Player, 3> samplePlayers;
     float subPhase = 0.0f;
     std::uint32_t noiseState = 0xA341316Cu;
     float lfoPhase = 0.0f;
@@ -75,7 +80,7 @@ class CORESynthAudioProcessor : public juce::AudioProcessor
 {
 public:
     CORESynthAudioProcessor();
-    ~CORESynthAudioProcessor() override = default;
+    ~CORESynthAudioProcessor() override;
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -105,8 +110,61 @@ public:
     const core::wavetable::Bank& getWavetableBank() const { return *wavetableBank; }
     void loadFactoryPreset(int index);
     float consumeOutputPeak(int channel);
+    juce::Result loadSample(int oscillatorIndex, const juce::File& file);
+    std::shared_ptr<const core::sample::SampleData> getSampleForDisplay(int oscillatorIndex) const;
+    juce::String getSampleError(int oscillatorIndex) const;
+    juce::String getStateError() const;
+    bool isStateRestorePending() const noexcept
+    {
+        const auto snapshot = latestState.load();
+        return (snapshot >> 2) > processedStateSequence.load() || snapshot != latestState.load();
+    }
 
 private:
+#if defined(CORE_SYNTH_TESTING)
+    friend struct CORESynthStateRestoreTestAccess;
+#endif
+    struct SampleAsset
+    {
+        std::shared_ptr<const core::sample::SampleData> sample;
+        juce::MemoryBlock bytes;
+        juce::String name, error, encoded;
+    };
+    struct StateSlot
+    {
+        std::unique_ptr<char[]> bytes;
+        // 0 = unused, 1 = producer owns it, 2 = published.
+        std::atomic<int> state { 0 };
+        std::atomic<int> readers { 0 };
+        std::size_t size = 0;
+        std::uint64_t sequence = 0;
+        std::array<std::uint64_t, 3> sampleVersions {};
+    };
+    static constexpr std::size_t maxSampleBytes = 3 * 1024 * 1024;
+    static constexpr std::size_t maxStateBytes = 16 * 1024 * 1024;
+    std::array<StateSlot, 3> stateSlots;
+    std::atomic<std::uint64_t> latestState { 0 };
+    std::atomic<std::uint64_t> nextStateSequence { 0 }, processedStateSequence { 0 };
+    std::atomic<bool> stateQueueError { false }, stateDecodeError { false }, stopSampleWorker { false };
+    std::thread sampleWorker;
+    mutable std::recursive_mutex stateRestoreMutex;
+    mutable std::mutex sampleMutex;
+    std::array<std::unique_ptr<SampleAsset>, 3> sampleAssets;
+    // At most one retired asset per slot can be pinned by the single audio callback.
+    std::array<std::unique_ptr<SampleAsset>, 3> retiredSamples;
+    std::array<std::atomic<const SampleAsset*>, 3> publishedSamples {}, sampleHazards {};
+    std::array<std::atomic<std::uint64_t>, 3> sampleVersions {};
+    std::array<std::atomic<bool>, 3> sampleRestorePending {};
+    std::array<const core::sample::SampleData*, 3> sampleBlock {};
+
+    void sampleWorkerLoop();
+    bool restoreSamples(const void* data, int size, std::uint64_t sequence,
+                        const std::array<std::uint64_t, 3>& versions);
+    void publishSample(std::size_t index, std::unique_ptr<SampleAsset> asset);
+    void collectRetiredSamples();
+    int acquireLatestState();
+    void releaseState(int slot);
+
     const std::unique_ptr<const core::wavetable::Bank> wavetableBank;
     juce::AudioProcessorValueTreeState apvts;
     coresynth::modulation::MacroSnapshot macroSnapshot;

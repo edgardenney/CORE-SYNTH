@@ -20,11 +20,21 @@ Eksperimentāls 16 balsu polifonisks sintezators. Idejas autors un veidotājs:
   Minimal Techno, Techno, Melodic Techno, Hard Techno, Trance, Progressive
   Trance, Psytrance, Dubstep, Drum & Bass, UK Garage, Breakbeat, Synthwave un
   Ambient EDM.
-- Harmonic ir vienkāršs aditīvs oscilators. Texture A un B ir eksperimentālas
-  viļņformas, nevis sample vai granular dzinēji; audio failu ielāde un īsta
-  wavetable sintēze vēl nav pieejamas. Viļņformas izvēle ietekmē Analog un
-  Texture A režīmus.
+- Harmonic ir vienkāršs aditīvs oscilators; Texture A un B ir eksperimentālas
+  viļņformas, nevis granular dzinēji. OSC 1–3 piedāvā arī wavetable un WAV
+  sample režīmus. WAV saknes nots ir MIDI 60 (C4); pieejama vienreizēja
+  atskaņošana, cilpa un modulējama skenēšanas pozīcija.
 - DAW projekta stāvokļa saglabāšana un atjaunošana.
+
+WAV faila limits ir 3 MiB katram oscilatoram; dati tiek iegulti projekta
+stāvoklī. Stāvokļa atjaunošanas buferi rezervē 48 MiB katrai spraudņa
+instancei, papildus dekodētajiem paraugiem. Maksimālais atjaunojamā stāvokļa
+izmērs ir 16 MiB; lielāks stāvoklis tiek noraidīts ar kļūdu. Parametri tiek
+atjaunoti sinhroni; tāpat kā JUCE stāvokļa saglabāšana, šis izsaukums nav
+reāllaika drošs. Sample dekodēšana notiek atsevišķā pavedienā.
+Ja projekta stāvoklis ir nederīgs vai atjaunošanas rinda ir pilna, parādās
+brīdinājums un tiek saglabāts iepriekšējais stāvoklis. Atjauno derīgu
+projektu, lai ielādētu paredzētās skaņas.
 
 Žanru atzīmes apraksta skaņu dizaina ievirzi, nevis ietver sekvenceru,
 bungas vai sample bibliotēku. Skaņas ir veidotas no sintezatora parametriem,

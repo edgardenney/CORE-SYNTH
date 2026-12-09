@@ -2,15 +2,64 @@
 #include "PluginEditor.h"
 #include "FactoryPresets.h"
 #include "Engines/Analog/AnalogOscillator.h"
+#include <chrono>
+#include <cstring>
 
 namespace
 {
 constexpr const char* wavetableIds[] { "osc1_wavetable", "osc2_wavetable", "osc3_wavetable" };
 constexpr const char* positionIds[] { "osc1_wt_position", "osc2_wt_position", "osc3_wt_position" };
+constexpr const char* sampleEnabledIds[] { "osc1_sample_enabled", "osc2_sample_enabled", "osc3_sample_enabled" };
+constexpr const char* sampleLoopIds[] { "osc1_sample_loop", "osc2_sample_loop", "osc3_sample_loop" };
+constexpr const char* samplePositionIds[] { "osc1_sample_position", "osc2_sample_position", "osc3_sample_position" };
 
 float parameterValue(juce::AudioProcessorValueTreeState& p, const char* id)
 {
     return p.getRawParameterValue(id)->load();
+}
+
+void restoreParameterState(juce::AudioProcessorValueTreeState& parameters, juce::ValueTree state)
+{
+    juce::StringArray missing;
+    for (int i = 1; i <= 4; ++i)
+    {
+        const auto id = "osc" + juce::String(i) + "_pulse_width";
+        if (!state.getChildWithProperty("id", id).isValid())
+            missing.add(id);
+    }
+    for (int i = 1; i <= 3; ++i)
+        for (const auto* suffix : { "_wavetable", "_wt_position", "_sample_enabled",
+                                    "_sample_loop", "_sample_position" })
+        {
+            const auto id = "osc" + juce::String(i) + suffix;
+            if (!state.getChildWithProperty("id", id).isValid())
+                missing.add(id);
+        }
+    for (const auto* id : { "sub_level", "sub_wave", "sub_octave", "noise_level" })
+        if (!state.getChildWithProperty("id", id).isValid())
+            missing.add(id);
+    for (const auto* id : coresynth::modulation::auxiliaryDestinationParameterIdsByRoute)
+        if (!state.getChildWithProperty("id", id).isValid())
+            missing.add(id);
+    for (const auto* id : coresynth::modulation::macroParameterIds)
+        if (!state.getChildWithProperty("id", id).isValid())
+            missing.add(id);
+    for (const auto* id : coresynth::modulation::macroSourceParameterIds)
+        if (!state.getChildWithProperty("id", id).isValid())
+            missing.add(id);
+    for (const auto* id : coresynth::modulation::sampleDestinationParameterIdsByRoute)
+        if (!state.getChildWithProperty("id", id).isValid())
+            missing.add(id);
+    for (int i = 1; i <= 3; ++i)
+    {
+        const auto prefix = "sample" + juce::String(i);
+        state.removeProperty(prefix + "_data", nullptr);
+        state.removeProperty(prefix + "_name", nullptr);
+    }
+    parameters.replaceState(state);
+    for (const auto& id : missing)
+        if (auto* parameter = parameters.getParameter(id))
+            parameter->setValueNotifyingHost(parameter->getDefaultValue());
 }
 
 float routeSourceValue(int source, int macroSource, float macroValue,
@@ -159,6 +208,21 @@ juce::AudioProcessorValueTreeState::ParameterLayout CORESynthAudioProcessor::cre
         parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
             prefix + "_wt_position", "OSC " + juce::String(i) + " Wavetable Position", 0.0f, 1.0f, 0.0f));
     }
+    for (int i = 1; i <= 3; ++i)
+    {
+        const auto prefix = "osc" + juce::String(i);
+        parameters.push_back(std::make_unique<juce::AudioParameterBool>(
+            prefix + "_sample_enabled", "OSC " + juce::String(i) + " Sample", false));
+        parameters.push_back(std::make_unique<juce::AudioParameterBool>(
+            prefix + "_sample_loop", "OSC " + juce::String(i) + " Sample Loop", false));
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+            prefix + "_sample_position", "OSC " + juce::String(i) + " Sample Position", 0.0f, 1.0f, 0.0f));
+    }
+    for (std::size_t i = 0; i < coresynth::modulation::sampleDestinationParameterIdsByRoute.size(); ++i)
+        parameters.push_back(std::make_unique<juce::AudioParameterChoice>(
+            coresynth::modulation::sampleDestinationParameterIdsByRoute[i],
+            "Mod Route " + juce::String(static_cast<int>(i + 1)) + " Sample Destination",
+            coresynth::modulation::sampleDestinationNames(), 0));
 
     return { parameters.begin(), parameters.end() };
 }
@@ -168,6 +232,15 @@ CORESynthAudioProcessor::CORESynthAudioProcessor()
       wavetableBank(std::make_unique<const core::wavetable::Bank>()),
       apvts(*this, nullptr, "PARAMETERS", createParameters())
 {
+    for (auto& slot : stateSlots)
+        slot.bytes.reset(new char[maxStateBytes]);
+    for (std::size_t i = 0; i < sampleBlock.size(); ++i)
+    {
+        publishedSamples[i].store(nullptr);
+        sampleHazards[i].store(nullptr);
+        sampleVersions[i].store(0);
+        sampleRestorePending[i].store(false);
+    }
     for (std::size_t i = 0; i < macroParameters.size(); ++i)
         macroParameters[i] = apvts.getRawParameterValue(coresynth::modulation::macroParameterIds[i]);
     for (std::size_t i = 0; i < macroSourceParameters.size(); ++i)
@@ -177,10 +250,19 @@ CORESynthAudioProcessor::CORESynthAudioProcessor()
         auto* voice = new SynthVoice(*wavetableBank);
         voice->parameters = &apvts;
         voice->macros = &macroSnapshot;
+        voice->sampleBlock = &sampleBlock;
         synthesiser.addVoice(voice);
     }
     synthesiser.addSound(new SynthSound());
     synthesiser.setCurrentPlaybackSampleRate(44100.0);
+    sampleWorker = std::thread([this] { sampleWorkerLoop(); });
+}
+
+CORESynthAudioProcessor::~CORESynthAudioProcessor()
+{
+    stopSampleWorker.store(true);
+    if (sampleWorker.joinable())
+        sampleWorker.join();
 }
 
 void CORESynthAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
@@ -224,11 +306,25 @@ void CORESynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
 {
     juce::ScopedNoDenormals noDenormals;
     buffer.clear();
+    for (std::size_t i = 0; i < sampleBlock.size(); ++i)
+    {
+        const SampleAsset* asset;
+        // Publishing the hazard before rechecking prevents reclamation during this block.
+        do
+        {
+            asset = publishedSamples[i].load();
+            sampleHazards[i].store(asset);
+        }
+        while (asset != publishedSamples[i].load());
+        sampleBlock[i] = asset != nullptr && !sampleRestorePending[i].load() ? asset->sample.get() : nullptr;
+    }
     for (std::size_t i = 0; i < macroParameters.size(); ++i)
         macroSnapshot.values[i] = macroParameters[i]->load(std::memory_order_relaxed);
     for (std::size_t i = 0; i < macroSourceParameters.size(); ++i)
         macroSnapshot.sources[i] = static_cast<int>(macroSourceParameters[i]->load(std::memory_order_relaxed));
     synthesiser.renderNextBlock(buffer, midi, 0, buffer.getNumSamples());
+    for (auto& hazard : sampleHazards)
+        hazard.store(nullptr);
 
     float globalEnvelope = 0.0f;
     float globalVelocity = 0.0f;
@@ -439,6 +535,9 @@ void CORESynthAudioProcessor::loadFactoryPreset(int index)
         {
             set(prefix + "_wavetable", 0.0f);
             set(prefix + "_wt_position", 0.0f);
+            set(prefix + "_sample_enabled", 0.0f);
+            set(prefix + "_sample_loop", 0.0f);
+            set(prefix + "_sample_position", 0.0f);
         }
     }
 
@@ -478,6 +577,8 @@ void CORESynthAudioProcessor::loadFactoryPreset(int index)
         set(id, 0.0f);
     for (const auto* id : coresynth::modulation::macroSourceParameterIds)
         set(id, 0.0f);
+    for (const auto* id : coresynth::modulation::sampleDestinationParameterIdsByRoute)
+        set(id, 0.0f);
     set("fx_drive", bass ? 0.25f + brightness * 0.4f : brightness * 0.45f);
     set("fx_drive_mix", bass ? 0.2f + brightness * 0.35f : brightness * 0.2f);
     set("fx_delay_time", role == coresynth::PresetRole::sequence
@@ -496,49 +597,281 @@ juce::AudioProcessorEditor* CORESynthAudioProcessor::createEditor()
 
 void CORESynthAudioProcessor::getStateInformation(juce::MemoryBlock& destination)
 {
+    const std::lock_guard<std::recursive_mutex> stateLock(stateRestoreMutex);
     auto state = apvts.copyState();
+    const auto pending = acquireLatestState();
+    juce::ValueTree pendingState;
+    const StateSlot* slot = nullptr;
+    if (pending >= 0 && stateSlots[static_cast<std::size_t>(pending)].sequence > processedStateSequence.load())
+    {
+        slot = &stateSlots[static_cast<std::size_t>(pending)];
+        if (auto xml = getXmlFromBinary(slot->bytes.get(), static_cast<int>(slot->size)))
+            pendingState = juce::ValueTree::fromXml(*xml);
+    }
+    {
+        const std::lock_guard<std::mutex> sampleLock(sampleMutex);
+        for (std::size_t i = 0; i < sampleAssets.size(); ++i)
+        {
+            const auto prefix = "sample" + juce::String(static_cast<int>(i + 1));
+            const auto dataId = juce::Identifier(prefix + "_data");
+            const auto nameId = juce::Identifier(prefix + "_name");
+            if (slot != nullptr && pendingState.isValid() && sampleVersions[i].load() == slot->sampleVersions[i])
+            {
+                for (const auto& id : { dataId, nameId })
+                    if (pendingState.hasProperty(id))
+                        state.setProperty(id, pendingState.getProperty(id), nullptr);
+                    else
+                        state.removeProperty(id, nullptr);
+            }
+            else if (const auto* asset = sampleAssets[i].get())
+            {
+                state.setProperty(dataId, asset->encoded, nullptr);
+                state.setProperty(nameId, asset->name, nullptr);
+            }
+            else
+            {
+                state.removeProperty(dataId, nullptr);
+                state.removeProperty(nameId, nullptr);
+            }
+        }
+    }
+    if (pending >= 0)
+        releaseState(pending);
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
     copyXmlToBinary(*xml, destination);
 }
 
 void CORESynthAudioProcessor::setStateInformation(const void* data, int size)
 {
+    const std::lock_guard<std::recursive_mutex> stateLock(stateRestoreMutex);
+    const auto reject = [](std::atomic<bool>& error)
+    {
+        error.store(true);
+    };
+    stateQueueError.store(false);
+    if (data == nullptr || size <= 0 || static_cast<std::size_t>(size) > maxStateBytes)
+    {
+        reject(stateQueueError);
+        return;
+    }
+    auto xml = getXmlFromBinary(data, size);
+    if (xml == nullptr || !xml->hasTagName(apvts.state.getType()))
+    {
+        reject(stateDecodeError);
+        return;
+    }
+    auto parameterState = juce::ValueTree::fromXml(*xml);
+    stateDecodeError.store(false);
+    for (std::size_t i = 0; i < stateSlots.size(); ++i)
+    {
+        const auto current = latestState.load();
+        if (current != 0 && static_cast<std::size_t>((current & 3u) - 1u) == i)
+            continue;
+        auto& slot = stateSlots[i];
+        auto expected = slot.state.load();
+        if (expected == 1 || !slot.state.compare_exchange_strong(expected, 1))
+            continue;
+        const auto afterClaim = latestState.load();
+        if (slot.readers.load() != 0
+            || (afterClaim != 0 && static_cast<std::size_t>((afterClaim & 3u) - 1u) == i))
+        {
+            slot.state.store(expected);
+            continue;
+        }
+        std::memcpy(slot.bytes.get(), data, static_cast<std::size_t>(size));
+        slot.size = static_cast<std::size_t>(size);
+        for (std::size_t j = 0; j < slot.sampleVersions.size(); ++j)
+            slot.sampleVersions[j] = sampleVersions[j].load();
+        slot.sequence = nextStateSequence.fetch_add(1) + 1;
+        // APVTS state callbacks retain JUCE's existing non-realtime limitation.
+        restoreParameterState(apvts, std::move(parameterState));
+        {
+            const std::lock_guard<std::mutex> sampleLock(sampleMutex);
+            for (std::size_t j = 0; j < slot.sampleVersions.size(); ++j)
+                if (sampleVersions[j].load() == slot.sampleVersions[j])
+                    sampleRestorePending[j].store(true);
+        }
+        const auto update = (slot.sequence << 2) | (i + 1);
+        auto latest = latestState.load();
+        while (latest < update && !latestState.compare_exchange_weak(latest, update)) {}
+        slot.state.store(2);
+        return;
+    }
+    reject(stateQueueError);
+}
+
+int CORESynthAudioProcessor::acquireLatestState()
+{
+    for (;;)
+    {
+        const auto latest = latestState.load();
+        if (latest == 0)
+            return -1;
+        const auto index = static_cast<int>((latest & 3u) - 1u);
+        auto& slot = stateSlots[static_cast<std::size_t>(index)];
+        slot.readers.fetch_add(1);
+        if (latest == latestState.load() && slot.state.load() == 2)
+            return index;
+        slot.readers.fetch_sub(1);
+    }
+}
+
+void CORESynthAudioProcessor::releaseState(int slot)
+{
+    stateSlots[static_cast<std::size_t>(slot)].readers.fetch_sub(1);
+}
+
+void CORESynthAudioProcessor::sampleWorkerLoop()
+{
+    while (!stopSampleWorker.load())
+    {
+        const auto index = acquireLatestState();
+        if (index >= 0)
+        {
+            auto& slot = stateSlots[static_cast<std::size_t>(index)];
+            if (slot.sequence > processedStateSequence.load())
+            {
+                const auto valid = restoreSamples(slot.bytes.get(), static_cast<int>(slot.size),
+                                                  slot.sequence, slot.sampleVersions);
+                const std::lock_guard<std::recursive_mutex> stateLock(stateRestoreMutex);
+                if ((latestState.load() >> 2) == slot.sequence)
+                    stateDecodeError.store(!valid);
+                processedStateSequence.store(slot.sequence);
+            }
+            releaseState(index);
+        }
+        {
+            const std::lock_guard<std::mutex> lock(sampleMutex);
+            collectRetiredSamples();
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+}
+
+bool CORESynthAudioProcessor::restoreSamples(const void* data, int size, std::uint64_t sequence,
+                                            const std::array<std::uint64_t, 3>& versions)
+{
     std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, size));
-    if (xml != nullptr && xml->hasTagName(apvts.state.getType()))
+    if (xml != nullptr && xml->hasTagName("PARAMETERS"))
     {
         auto state = juce::ValueTree::fromXml(*xml);
-        juce::StringArray missingParameters;
-        for (int i = 1; i <= 4; ++i)
+        std::array<std::unique_ptr<SampleAsset>, 3> restored;
+        for (std::size_t i = 0; i < restored.size(); ++i)
         {
-            const auto id = "osc" + juce::String(i) + "_pulse_width";
-            if (!state.getChildWithProperty("id", id).isValid())
-                missingParameters.add(id);
-        }
-        for (int i = 1; i <= 3; ++i)
-            for (const auto* suffix : { "_wavetable", "_wt_position" })
+            const auto prefix = "sample" + juce::String(static_cast<int>(i + 1));
+            const auto encoded = state.getProperty(prefix + "_data").toString();
+            if (state.hasProperty(prefix + "_data"))
             {
-                const auto id = "osc" + juce::String(i) + suffix;
-                if (!state.getChildWithProperty("id", id).isValid())
-                    missingParameters.add(id);
+                auto asset = std::make_unique<SampleAsset>();
+                asset->name = state.getProperty(prefix + "_name").toString();
+                asset->encoded = encoded;
+                if (encoded.isEmpty() || encoded.length() > static_cast<int>(maxSampleBytes * 2)
+                    || !asset->bytes.fromBase64Encoding(encoded)
+                    || asset->bytes.getSize() > maxSampleBytes)
+                    asset->error = "Invalid or oversized embedded sample";
+                else
+                {
+                    const auto decoded = core::sample::decodeWav(asset->bytes.getData(), asset->bytes.getSize());
+                    asset->sample = decoded.sample;
+                    asset->error = juce::String(decoded.error);
+                }
+                restored[i] = std::move(asset);
             }
-        for (const auto* id : { "sub_level", "sub_wave", "sub_octave", "noise_level" })
-            if (!state.getChildWithProperty("id", id).isValid())
-                missingParameters.add(id);
-        for (const auto* id : coresynth::modulation::auxiliaryDestinationParameterIdsByRoute)
-            if (!state.getChildWithProperty("id", id).isValid())
-                missingParameters.add(id);
-        for (const auto* id : coresynth::modulation::macroParameterIds)
-            if (!state.getChildWithProperty("id", id).isValid())
-                missingParameters.add(id);
-        for (const auto* id : coresynth::modulation::macroSourceParameterIds)
-            if (!state.getChildWithProperty("id", id).isValid())
-                missingParameters.add(id);
-
-        apvts.replaceState(state);
-        for (const auto& id : missingParameters)
-            if (auto* parameter = apvts.getParameter(id))
-                parameter->setValueNotifyingHost(parameter->getDefaultValue());
+        }
+        const std::lock_guard<std::recursive_mutex> stateLock(stateRestoreMutex);
+        if ((latestState.load() >> 2) != sequence)
+            return true;
+        const std::lock_guard<std::mutex> lock(sampleMutex);
+        for (std::size_t i = 0; i < restored.size(); ++i)
+        {
+            if (sampleVersions[i].load() == versions[i])
+            {
+                publishSample(i, std::move(restored[i]));
+                sampleRestorePending[i].store(false);
+            }
+        }
+        return true;
     }
+    return false;
+}
+
+void CORESynthAudioProcessor::collectRetiredSamples()
+{
+    for (std::size_t i = 0; i < retiredSamples.size(); ++i)
+        if (retiredSamples[i] != nullptr && sampleHazards[i].load() != retiredSamples[i].get())
+            retiredSamples[i].reset();
+}
+
+void CORESynthAudioProcessor::publishSample(std::size_t index, std::unique_ptr<SampleAsset> asset)
+{
+    collectRetiredSamples();
+    auto old = std::move(sampleAssets[index]);
+    sampleAssets[index] = std::move(asset);
+    publishedSamples[index].store(sampleAssets[index].get());
+    if (old != nullptr && sampleHazards[index].load() == old.get())
+    {
+        retiredSamples[index].reset();
+        retiredSamples[index] = std::move(old);
+    }
+}
+
+juce::Result CORESynthAudioProcessor::loadSample(int oscillatorIndex, const juce::File& file)
+{
+    if (oscillatorIndex < 0 || oscillatorIndex >= 3)
+        return juce::Result::fail("Invalid oscillator index");
+    if (!file.existsAsFile())
+        return juce::Result::fail("Sample file does not exist");
+    if (file.getSize() <= 0 || file.getSize() > static_cast<juce::int64>(maxSampleBytes))
+        return juce::Result::fail("Sample file must be between 1 byte and 3 MiB");
+    auto asset = std::make_unique<SampleAsset>();
+    if (!file.loadFileAsData(asset->bytes) || asset->bytes.getSize() > maxSampleBytes)
+        return juce::Result::fail("Could not read sample file");
+    const auto decoded = core::sample::decodeWav(asset->bytes.getData(), asset->bytes.getSize());
+    if (!decoded.sample)
+        return juce::Result::fail(juce::String(decoded.error));
+    asset->sample = decoded.sample;
+    asset->encoded = asset->bytes.toBase64Encoding();
+    asset->name = file.getFileName();
+    const auto index = static_cast<std::size_t>(oscillatorIndex);
+    const std::lock_guard<std::mutex> lock(sampleMutex);
+    sampleVersions[index].fetch_add(1);
+    publishSample(index, std::move(asset));
+    sampleRestorePending[index].store(false);
+    return juce::Result::ok();
+}
+
+std::shared_ptr<const core::sample::SampleData>
+CORESynthAudioProcessor::getSampleForDisplay(int oscillatorIndex) const
+{
+    if (oscillatorIndex < 0 || oscillatorIndex >= 3)
+        return {};
+    const std::lock_guard<std::mutex> lock(sampleMutex);
+    if (sampleRestorePending[static_cast<std::size_t>(oscillatorIndex)].load())
+        return {};
+    const auto* asset = sampleAssets[static_cast<std::size_t>(oscillatorIndex)].get();
+    return asset != nullptr ? asset->sample : nullptr;
+}
+
+juce::String CORESynthAudioProcessor::getStateError() const
+{
+    if (stateQueueError.load())
+        return "State is too large or the restore queue is full";
+    if (stateDecodeError.load())
+        return "Invalid plug-in state";
+    return {};
+}
+
+juce::String CORESynthAudioProcessor::getSampleError(int oscillatorIndex) const
+{
+    if (const auto error = getStateError(); error.isNotEmpty())
+        return error;
+    if (oscillatorIndex < 0 || oscillatorIndex >= 3)
+        return "Invalid oscillator index";
+    const std::lock_guard<std::mutex> lock(sampleMutex);
+    if (sampleRestorePending[static_cast<std::size_t>(oscillatorIndex)].load())
+        return {};
+    const auto* asset = sampleAssets[static_cast<std::size_t>(oscillatorIndex)].get();
+    return asset != nullptr ? asset->error : juce::String("No sample loaded");
 }
 
 SynthVoice::SynthVoice(const core::wavetable::Bank& bank) : wavetableBank(bank)
@@ -602,6 +935,8 @@ void SynthVoice::startNote(int midiNoteNumber, float velocity,
 {
     for (float& phase : oscPhase)
         phase = 0.0f;
+    for (auto& player : samplePlayers)
+        player.reset();
     if (parameters != nullptr)
         for (int i = 0; i < 3; ++i)
             wavetablePositions[static_cast<std::size_t>(i)].setCurrentAndTargetValue(
@@ -702,12 +1037,16 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
             static_cast<int>(parameterValue(*parameters, coresynth::modulation::sourceParameterIds[i])),
             static_cast<int>(parameterValue(*parameters, coresynth::modulation::destinationParameterIdsByRoute[i])),
             static_cast<int>(parameterValue(*parameters, coresynth::modulation::auxiliaryDestinationParameterIdsByRoute[i])),
+            static_cast<int>(parameterValue(*parameters, coresynth::modulation::sampleDestinationParameterIdsByRoute[i])),
             macros != nullptr ? macros->sources[i] : 0,
             parameterValue(*parameters, coresynth::modulation::depthParameterIds[i]),
             macros != nullptr ? selectedMacroValue(*macros, macros->sources[i]) : 0.0f
         };
     }
     OscillatorSettings oscillators[4];
+    bool sampleEnabled[3] {};
+    bool sampleLoop[3] {};
+    float samplePosition[3] {};
     for (int i = 0; i < 4; ++i)
     {
         oscillators[i] = {
@@ -721,8 +1060,13 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
             0.0f
         };
         if (i < 3)
+        {
             wavetablePositions[static_cast<std::size_t>(i)].setTargetValue(
                 parameterValue(*parameters, positionIds[i]));
+            sampleEnabled[i] = parameterValue(*parameters, sampleEnabledIds[i]) >= 0.5f;
+            sampleLoop[i] = parameterValue(*parameters, sampleLoopIds[i]) >= 0.5f;
+            samplePosition[i] = parameterValue(*parameters, samplePositionIds[i]);
+        }
     }
 
     for (int sample = 0; sample < numSamples; ++sample)
@@ -771,6 +1115,7 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
         float routeModulation[static_cast<int>(coresynth::modulation::Destination::count)] {};
         float subLevelModulation = 0.0f;
         float noiseLevelModulation = 0.0f;
+        float sampleModulation[3] {};
         for (const auto& route : routes)
         {
             const auto source = routeSourceValue(route.source, route.macroSource, route.macroValue,
@@ -782,6 +1127,8 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
                 subLevelModulation += source * route.depth;
             else if (route.auxiliaryDestination == 2)
                 noiseLevelModulation += source * route.depth;
+            if (route.sampleDestination >= 1 && route.sampleDestination <= 3)
+                sampleModulation[route.sampleDestination - 1] += source * route.depth;
         }
 
         const float pitchMod = pitchWheelSemitones + lfo * lfoDepth * lfoPitch
@@ -808,11 +1155,28 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
             oscillator.pan += routeModulation[firstDestination + 2];
             oscillator.pulseWidth = juce::jlimit(0.05f, 0.95f,
                 oscillator.pulseWidth + routeModulation[firstDestination + 3] * 0.45f);
-            const auto value = oscValue(i, frequency, oscillator) * oscillator.level;
             const auto pan = juce::jlimit(-1.0f, 1.0f,
                 oscillator.pan + lfo * lfoDepth * lfoPan);
-            mixedLeft += value * std::sqrt(0.5f * (1.0f - pan));
-            mixedRight += value * std::sqrt(0.5f * (1.0f + pan));
+            const auto leftGain = std::sqrt(0.5f * (1.0f - pan));
+            const auto rightGain = std::sqrt(0.5f * (1.0f + pan));
+            if (i < 3 && sampleEnabled[i])
+            {
+                if (sampleBlock != nullptr && (*sampleBlock)[static_cast<std::size_t>(i)] != nullptr)
+                {
+                    const auto ratio = frequency * std::pow(2.0f, oscillator.detune / 12.0f) / 261.6255653005986;
+                    const auto scan = juce::jlimit(0.0f, 1.0f, samplePosition[i] + sampleModulation[i]);
+                    const auto value = samplePlayers[static_cast<std::size_t>(i)].render(
+                        *(*sampleBlock)[static_cast<std::size_t>(i)], sampleRate, ratio, sampleLoop[i], scan);
+                    mixedLeft += (value.left * oscillator.level) * leftGain;
+                    mixedRight += (value.right * oscillator.level) * rightGain;
+                }
+            }
+            else
+            {
+                const auto value = oscValue(i, frequency, oscillator) * oscillator.level;
+                mixedLeft += value * leftGain;
+                mixedRight += value * rightGain;
+            }
         }
         const auto subLevel = juce::jlimit(0.0f, 1.0f,
             baseSubLevel + subLevelModulation);

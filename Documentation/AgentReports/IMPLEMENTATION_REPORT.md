@@ -15,14 +15,20 @@ Inventory of code actually present in the inspected working project:
   position control and antialiased tables shared by sound rendering and its
   model preview. The preview uses a fixed reference pitch, not a live scope.
   Custom table import and wavetable-position modulation remain future work.
+- OSC 1-3 can load mono or stereo WAV samples (up to 3 MiB each), with
+  one-shot or loop playback, pitch tracking from MIDI 60, and scan position
+  controllable through the modulation matrix. WAV data is embedded in host
+  state; decoding on restore runs on a worker. State callbacks still use JUCE
+  locking/allocation and are not realtime-safe, and the restore queue reserves
+  48 MiB per plugin instance.
 - Two serial state-variable filters; ADSR and one LFO.
 - Per-oscillator level/detune/pan, master output, glide, transpose and pitch
   bend; drive, delay and JUCE reverb.
 - The user requested an effects rack with 50 distinct effect types and up to
   eight simultaneous active modules. The current drive/delay/reverb controls
   are fixed effects, not that rack.
-- A separately tested rack core provides eight ordered slots and a saturator;
-  it is not connected to the plugin or its existing effects, and has no
+- A separately tested rack core provides eight ordered slots, a saturator and
+  a stereo delay; it is not connected to the plugin or its existing effects, and has no
   host state, smoothing, oversampling or full effect catalog yet.
 - Analog pulse width is now a host parameter with an OSC-page control and a
   shared waveform implementation.
@@ -45,11 +51,11 @@ Inventory of code actually present in the inspected working project:
   defines 200 named/genre-tagged presets and generates parameters
   algorithmically from metadata.
 - The 50-effect rack, rack ordering/bypass controls and rack presets are future
-  work; none of the 50-effect catalog is implemented yet.
+  work; the standalone effects are not exposed in the plugin yet.
 - APVTS state save/restore and a Windows x64 VST3 build workflow.
 
 Not implemented: five independently selectable complete engines, user
-wavetable/sample/granular loading, FM/PM/AM routing, spectral FFT processing,
+wavetable or granular loading, FM/PM/AM routing, spectral FFT processing,
 8 LFOs/envelopes, MSEG, step sequencer, random/S&H sources, aftertouch,
 drag-and-drop matrix, modulation of discrete engine/waveform/filter choices or
 envelope timing, favorites/user preset management, preset library migration,

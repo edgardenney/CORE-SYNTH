@@ -41,6 +41,8 @@ target_sources(CORESynth PRIVATE
     Source/Engines/Analog/AnalogOscillator.h
     Source/Engines/Wavetable/WavetableCore.cpp
     Source/Engines/Wavetable/WavetableCore.h
+    Source/Engines/Sample/SampleCore.cpp
+    Source/Engines/Sample/SampleCore.h
     Source/FactoryPresets.cpp
     Source/FactoryPresets.h
     Source/PluginEditor.cpp
@@ -64,6 +66,7 @@ target_link_libraries(CORESynth
 option(CORE_SYNTH_BUILD_TESTS "Build CORE//SYNTH tests" OFF)
 if(CORE_SYNTH_BUILD_TESTS)
     enable_testing()
+    target_compile_definitions(CORESynth PUBLIC CORE_SYNTH_TESTING=1)
     juce_add_console_app(CORESynthTests PRODUCT_NAME "CORE_SYNTH_Tests")
     target_sources(CORESynthTests PRIVATE Tests/SynthTests.cpp)
     target_link_libraries(CORESynthTests PRIVATE CORESynth juce::juce_audio_utils juce::juce_dsp)
@@ -73,8 +76,13 @@ if(CORE_SYNTH_BUILD_TESTS)
     target_compile_features(CORESynthWavetableTests PRIVATE cxx_std_17)
     add_executable(CORESynthEffectsRackTests Tests/EffectsRackCoreTests.cpp)
     target_compile_features(CORESynthEffectsRackTests PRIVATE cxx_std_17)
-    add_dependencies(CORESynthTests CORESynthWavetableTests CORESynthEffectsRackTests)
+    add_executable(CORESynthSampleTests
+        Source/Engines/Sample/SampleCore.cpp
+        Tests/SampleCoreTests.cpp)
+    target_compile_features(CORESynthSampleTests PRIVATE cxx_std_17)
+    add_dependencies(CORESynthTests CORESynthWavetableTests CORESynthEffectsRackTests CORESynthSampleTests)
     add_test(NAME CORESynthTests COMMAND CORESynthTests)
     add_test(NAME CORESynthWavetableTests COMMAND CORESynthWavetableTests)
     add_test(NAME CORESynthEffectsRackTests COMMAND CORESynthEffectsRackTests)
+    add_test(NAME CORESynthSampleTests COMMAND CORESynthSampleTests)
 endif()

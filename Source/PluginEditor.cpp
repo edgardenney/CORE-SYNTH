@@ -164,6 +164,13 @@ void CORESynthAudioProcessorEditor::MasterMeter::timerCallback()
         const auto incomingPeak = processor.consumeOutputPeak(channel);
         peaks[channel] = juce::jmax(incomingPeak, peaks[channel] * 0.84f);
     }
+    const auto error = processor.getStateError();
+    if (error != lastStateError)
+    {
+        lastStateError = error;
+        if (auto* parent = getParentComponent())
+            parent->repaint();
+    }
     repaint();
 }
 
@@ -219,9 +226,13 @@ CORESynthAudioProcessorEditor::WaveDisplay::WaveDisplay(juce::ComboBox& engineCh
                                                         juce::Slider& pulseWidthControl,
                                                         juce::Button* wavetableControl,
                                                         juce::Slider* positionControl,
-                                                        const core::wavetable::Bank& wavetableBank)
+                                                        const core::wavetable::Bank& wavetableBank,
+                                                        CORESynthAudioProcessor& p, int index,
+                                                        juce::Button* sampleControl,
+                                                        juce::Slider* samplePositionControl)
     : engine(engineChoice), waveform(waveChoice), pulseWidth(pulseWidthControl),
-      wavetable(wavetableControl), position(positionControl), bank(wavetableBank)
+      wavetable(wavetableControl), position(positionControl), bank(wavetableBank),
+      processor(p), oscillatorIndex(index), sample(sampleControl), samplePosition(samplePositionControl)
 {
     engine.addListener(this);
     waveform.addListener(this);
@@ -230,8 +241,14 @@ CORESynthAudioProcessorEditor::WaveDisplay::WaveDisplay(juce::ComboBox& engineCh
         wavetable->addListener(this);
     if (position != nullptr)
         position->addListener(this);
-    setInterceptsMouseClicks(false, false);
+    if (sample != nullptr)
+        sample->addListener(this);
+    if (samplePosition != nullptr)
+        samplePosition->addListener(this);
+    setInterceptsMouseClicks(sample != nullptr, false);
     setName("Oscillator waveform model, 440 Hz at 44.1 kHz");
+    if (sample != nullptr)
+        startTimerHz(5);
 }
 
 CORESynthAudioProcessorEditor::WaveDisplay::~WaveDisplay()
@@ -243,6 +260,10 @@ CORESynthAudioProcessorEditor::WaveDisplay::~WaveDisplay()
         wavetable->removeListener(this);
     if (position != nullptr)
         position->removeListener(this);
+    if (sample != nullptr)
+        sample->removeListener(this);
+    if (samplePosition != nullptr)
+        samplePosition->removeListener(this);
 }
 
 void CORESynthAudioProcessorEditor::WaveDisplay::comboBoxChanged(juce::ComboBox*)
@@ -260,6 +281,88 @@ void CORESynthAudioProcessorEditor::WaveDisplay::buttonClicked(juce::Button*)
     repaint();
 }
 
+void CORESynthAudioProcessorEditor::WaveDisplay::timerCallback()
+{
+    if (isShowing() && sample != nullptr && sample->getToggleState())
+    {
+        refreshSamplePreview();
+        repaint();
+    }
+}
+
+void CORESynthAudioProcessorEditor::WaveDisplay::refreshSamplePreview()
+{
+    restoringSample = processor.isStateRestorePending();
+    previewError = processor.getSampleError(oscillatorIndex);
+    if (previewError == "No sample loaded" || previewError == processor.getStateError())
+        previewError.clear();
+    auto current = processor.getSampleForDisplay(oscillatorIndex);
+    if (current == previewSample)
+        return;
+    previewSample = std::move(current);
+    previewPeaks.clear();
+    if (previewSample == nullptr)
+        return;
+    constexpr std::size_t bins = 240;
+    previewPeaks.reserve(bins);
+    const auto frames = previewSample->numFrames();
+    for (std::size_t bin = 0; bin < bins; ++bin)
+    {
+        const auto first = bin * frames / bins;
+        const auto last = juce::jmax(first + 1, (bin + 1) * frames / bins);
+        float low = 0.0f, high = 0.0f;
+        for (auto frame = first; frame < juce::jmin(last, frames); ++frame)
+            for (int channel = 0; channel < previewSample->numChannels(); ++channel)
+            {
+                const auto value = previewSample->channelData(channel)[frame];
+                low = juce::jmin(low, value);
+                high = juce::jmax(high, value);
+            }
+        previewPeaks.emplace_back(low, high);
+    }
+}
+
+bool CORESynthAudioProcessorEditor::WaveDisplay::isInterestedInFileDrag(const juce::StringArray& files)
+{
+    return sample != nullptr && files.size() == 1
+        && juce::File(files[0]).hasFileExtension("wav");
+}
+
+void CORESynthAudioProcessorEditor::WaveDisplay::filesDropped(const juce::StringArray& files, int, int)
+{
+    if (isInterestedInFileDrag(files))
+        loadFile(juce::File(files[0]));
+}
+
+void CORESynthAudioProcessorEditor::WaveDisplay::mouseUp(const juce::MouseEvent&)
+{
+    if (sample == nullptr)
+        return;
+    fileChooser = std::make_unique<juce::FileChooser>("Choose a WAV sample", juce::File(), "*.wav");
+    juce::Component::SafePointer<WaveDisplay> safeThis(this);
+    fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                             [safeThis](const juce::FileChooser& chooser)
+    {
+        if (safeThis != nullptr && chooser.getResult() != juce::File())
+            safeThis->loadFile(chooser.getResult());
+    });
+}
+
+void CORESynthAudioProcessorEditor::WaveDisplay::loadFile(const juce::File& file)
+{
+    const auto result = processor.loadSample(oscillatorIndex, file);
+    if (result.failed())
+    {
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                                               "Sample loading failed", result.getErrorMessage(), "OK", this);
+        return;
+    }
+    if (sample != nullptr)
+        sample->setToggleState(true, juce::sendNotificationSync);
+    refreshSamplePreview();
+    repaint();
+}
+
 void CORESynthAudioProcessorEditor::WaveDisplay::paint(juce::Graphics& g)
 {
     const auto area = getLocalBounds().toFloat();
@@ -272,8 +375,13 @@ void CORESynthAudioProcessorEditor::WaveDisplay::paint(juce::Graphics& g)
     const int typeIndex = juce::jlimit(0, 3, waveform.getSelectedId() - 1);
     const juce::StringArray waveNames { "SINE", "SAW", "SQUARE", "TRIANGLE" };
     juce::String title;
-    const bool showWavetable = wavetable != nullptr && wavetable->getToggleState();
-    if (showWavetable)
+    const bool showSample = sample != nullptr && sample->getToggleState();
+    const bool showWavetable = !showSample && wavetable != nullptr && wavetable->getToggleState();
+    if (showSample)
+        title = restoringSample ? "RESTORING SAMPLE..."
+              : previewError.isNotEmpty() ? "SAMPLE ERROR"
+              : previewSample != nullptr ? "SAMPLE / WAV" : "DROP WAV OR CLICK TO LOAD";
+    else if (showWavetable)
         title = "WAVETABLE / SINE - SAW";
     else switch (engineIndex)
     {
@@ -297,6 +405,37 @@ void CORESynthAudioProcessorEditor::WaveDisplay::paint(juce::Graphics& g)
     {
         const auto y = plot.getY() + plot.getHeight() * static_cast<float>(i) / 2.0f;
         g.drawHorizontalLine(juce::roundToInt(y), plot.getX(), plot.getRight());
+    }
+
+    if (showSample)
+    {
+        if (previewError.isNotEmpty() && !restoringSample)
+        {
+            g.setColour(amber);
+            g.setFont(juce::Font(juce::FontOptions(10.0f)));
+            g.drawFittedText(previewError, plot.toNearestInt(), juce::Justification::centred, 2);
+            return;
+        }
+        if (!previewPeaks.empty())
+        {
+            g.setColour(mint);
+            for (std::size_t i = 0; i < previewPeaks.size(); ++i)
+            {
+                const auto x = plot.getX() + plot.getWidth() * static_cast<float>(i)
+                               / static_cast<float>(previewPeaks.size() - 1);
+                const auto peak = previewPeaks[i];
+                const auto top = plot.getCentreY() - juce::jlimit(-1.0f, 1.0f, peak.second) * plot.getHeight() * 0.46f;
+                const auto bottom = plot.getCentreY() - juce::jlimit(-1.0f, 1.0f, peak.first) * plot.getHeight() * 0.46f;
+                g.drawVerticalLine(juce::roundToInt(x), top, juce::jmax(top + 1.0f, bottom));
+            }
+            if (samplePosition != nullptr)
+            {
+                const auto x = plot.getX() + plot.getWidth() * static_cast<float>(samplePosition->getValue());
+                g.setColour(amber);
+                g.drawVerticalLine(juce::roundToInt(x), plot.getY(), plot.getBottom());
+            }
+        }
+        return;
     }
 
     if (showWavetable && position != nullptr)
@@ -331,7 +470,7 @@ void CORESynthAudioProcessorEditor::WaveDisplay::paint(juce::Graphics& g)
         const auto t = static_cast<float>(i) / static_cast<float>(points);
         const auto phase = juce::jmin(t, 0.999999f);
         const auto x = plot.getX() + t * plot.getWidth();
-        const auto y = plot.getCentreY() - previewSample(
+        const auto y = plot.getCentreY() - ::previewSample(
             engineIndex, typeIndex, phase, static_cast<float>(pulseWidth.getValue()))
                                             * plot.getHeight() * 0.46f;
         if (i == 0) wave.startNewSubPath(x, y);
@@ -521,8 +660,12 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
         auto* pulseWidth = knobs.getLast();
         auto* pulseLabel = labels.getLast();
         juce::TextButton* wavetableButton = nullptr;
+        juce::TextButton* sampleButton = nullptr;
+        juce::TextButton* loopButton = nullptr;
         juce::Slider* position = nullptr;
         juce::Label* positionLabel = nullptr;
+        juce::Slider* samplePosition = nullptr;
+        juce::Label* samplePositionLabel = nullptr;
         if (i < 3)
         {
             addKnob(prefix + "_wt_position", "POSITION", { x + 184, 280, 72, 72 }, violet);
@@ -539,32 +682,80 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
             addAndMakeVisible(wavetableButton);
             wavetableAttachments.add(new juce::AudioProcessorValueTreeState::ButtonAttachment(
                 processor.getAPVTS(), prefix + "_wavetable", *wavetableButton));
+            addKnob(prefix + "_sample_position", "SCAN", { x + 184, 280, 72, 72 }, violet);
+            samplePosition = knobs.getLast();
+            samplePositionLabel = labels.getLast();
+            sampleButton = sampleButtons.add(new juce::TextButton("SAMPLE"));
+            sampleButton->setComponentID(prefix + "_sample_enabled");
+            sampleButton->setTooltip("Use an audio sample in this oscillator");
+            sampleButton->setClickingTogglesState(true);
+            sampleButton->setColour(juce::TextButton::buttonColourId, panel);
+            sampleButton->setColour(juce::TextButton::buttonOnColourId, juce::Colour::fromRGB(37, 76, 78));
+            sampleButton->setColour(juce::TextButton::textColourOffId, muted);
+            sampleButton->setColour(juce::TextButton::textColourOnId, mint);
+            addAndMakeVisible(sampleButton);
+            sampleAttachments.add(new juce::AudioProcessorValueTreeState::ButtonAttachment(
+                processor.getAPVTS(), prefix + "_sample_enabled", *sampleButton));
+            loopButton = sampleLoopButtons.add(new juce::TextButton("LOOP"));
+            loopButton->setComponentID(prefix + "_sample_loop");
+            loopButton->setTooltip("Loop sample; turn off for one-shot");
+            loopButton->setClickingTogglesState(true);
+            loopButton->setColour(juce::TextButton::buttonColourId, panel);
+            loopButton->setColour(juce::TextButton::buttonOnColourId, juce::Colour::fromRGB(37, 76, 78));
+            loopButton->setColour(juce::TextButton::textColourOffId, muted);
+            loopButton->setColour(juce::TextButton::textColourOnId, mint);
+            addAndMakeVisible(loopButton);
+            sampleAttachments.add(new juce::AudioProcessorValueTreeState::ButtonAttachment(
+                processor.getAPVTS(), prefix + "_sample_loop", *loopButton));
+            loopButton->onStateChange = [loopButton]
+            {
+                loopButton->setButtonText(loopButton->getToggleState() ? "LOOP" : "ONE SHOT");
+            };
+            loopButton->onStateChange();
         }
         const auto updateOscillator = [this, i, engine, waveform, pulseWidth, pulseLabel,
-                                       wavetableButton, position, positionLabel]
+                                       wavetableButton, position, positionLabel, sampleButton,
+                                       samplePosition, samplePositionLabel, loopButton]
         {
+            const bool sampleOn = sampleButton != nullptr && sampleButton->getToggleState();
             const bool wavetableOn = wavetableButton != nullptr && wavetableButton->getToggleState();
             const bool supportsWaveform = engine->getSelectedId() == 1 || engine->getSelectedId() == 3;
             const bool controlsOnPage = (currentPage == Page::oscillator && i < 3)
                                      || (currentPage == Page::mix && i == 3);
-            engine->setEnabled(!wavetableOn);
-            waveform->setEnabled(!wavetableOn && supportsWaveform);
-            pulseWidth->setEnabled(!wavetableOn && supportsWaveform && waveform->getSelectedId() == 3);
-            pulseWidth->setVisible(controlsOnPage && !wavetableOn);
-            pulseLabel->setVisible(controlsOnPage && !wavetableOn);
+            engine->setVisible(controlsOnPage && !sampleOn && !wavetableOn);
+            waveform->setVisible(controlsOnPage && !sampleOn && !wavetableOn && supportsWaveform);
+            engine->setEnabled(!sampleOn && !wavetableOn);
+            waveform->setEnabled(!sampleOn && !wavetableOn && supportsWaveform);
+            pulseWidth->setEnabled(!sampleOn && !wavetableOn && supportsWaveform && waveform->getSelectedId() == 3);
+            pulseWidth->setVisible(controlsOnPage && !sampleOn && !wavetableOn
+                                   && supportsWaveform && waveform->getSelectedId() == 3);
+            pulseLabel->setVisible(pulseWidth->isVisible());
             if (position != nullptr && positionLabel != nullptr)
             {
-                position->setVisible(controlsOnPage && wavetableOn);
-                positionLabel->setVisible(controlsOnPage && wavetableOn);
+                position->setVisible(controlsOnPage && !sampleOn && wavetableOn);
+                positionLabel->setVisible(controlsOnPage && !sampleOn && wavetableOn);
             }
+            if (samplePosition != nullptr && samplePositionLabel != nullptr)
+            {
+                samplePosition->setVisible(controlsOnPage && sampleOn);
+                samplePositionLabel->setVisible(controlsOnPage && sampleOn);
+            }
+            if (loopButton != nullptr)
+                loopButton->setVisible(controlsOnPage && sampleOn);
+            if (wavetableButton != nullptr)
+                wavetableButton->setVisible(controlsOnPage && !sampleOn);
+            repaint();
         };
         engine->onChange = updateOscillator;
         waveform->onChange = updateOscillator;
         if (wavetableButton != nullptr)
             wavetableButton->onClick = updateOscillator;
+        if (sampleButton != nullptr)
+            sampleButton->onClick = updateOscillator;
         updateOscillator();
         auto* display = waveDisplays.add(new WaveDisplay(*engine, *waveform, *pulseWidth,
-                                                           wavetableButton, position, processor.getWavetableBank()));
+                                                           wavetableButton, position, processor.getWavetableBank(),
+                                                           processor, i, sampleButton, samplePosition));
         display->setComponentID(prefix + "_display");
         display->setBounds(x + 18, 110, 238, 68);
         addAndMakeVisible(display);
@@ -623,6 +814,8 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
                   coresynth::modulation::destinationNames(), {});
         addChoice(prefix + "_aux_destination", "Route " + juce::String(i) + " additional target",
                   { "None", "Sub", "Noise" }, {});
+        addChoice(prefix + "_sample_destination", "Route " + juce::String(i) + " sample scan target",
+                  { "None", "OSC 1", "OSC 2", "OSC 3" }, {});
         addChoice(prefix + "_macro_source", "Route " + juce::String(i) + " macro source overrides source",
                   { "None", "Macro 1", "Macro 2", "Macro 3", "Macro 4",
                     "Macro 5", "Macro 6", "Macro 7", "Macro 8" }, {});
@@ -656,6 +849,14 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
     g.drawHorizontalLine(58, 20.0f, 1140.0f);
     g.drawHorizontalLine(104, 20.0f, 1140.0f);
 
+    if (const auto error = processor.getStateError(); error.isNotEmpty())
+    {
+        g.setColour(amber);
+        g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+        g.drawFittedText("STATE ERROR: " + error, 20, 688, 1120, 20,
+                         juce::Justification::centredLeft, 1);
+    }
+
     switch (currentPage)
     {
         case Page::oscillator:
@@ -664,8 +865,30 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
                 const int x = 20 + i * 282;
                 drawPanel(g, { static_cast<float>(x), 112.0f, 272.0f, 262.0f },
                           "OSCILLATOR  /  0" + juce::String(i + 1), {}, mint);
-                caption(g, "ENGINE", x + 16, 212, 116);
-                caption(g, "WAVEFORM", x + 140, 212, 116);
+                const auto prefix = "osc" + juce::String(i + 1);
+                const bool sampleOn = processor.getAPVTS().getRawParameterValue(prefix + "_sample_enabled")->load() >= 0.5f;
+                const bool wavetableOn = processor.getAPVTS().getRawParameterValue(prefix + "_wavetable")->load() >= 0.5f;
+                if (sampleOn)
+                {
+                    caption(g, "PLAYBACK MODE", x + 16, 212, 170);
+                    caption(g, "SAMPLE ON", x + 140, 227, 116);
+                    caption(g, "TURN OFF TO EXIT", x + 140, 241, 116);
+                }
+                else if (wavetableOn)
+                {
+                    caption(g, "WAVETABLE MODE", x + 16, 212, 170);
+                    caption(g, "TURN WT OFF FOR ENGINE SELECT", x + 16, 234, 240);
+                }
+                else
+                {
+                    caption(g, "ENGINE", x + 16, 212, 116);
+                    const auto engineType = static_cast<int>(
+                        processor.getAPVTS().getRawParameterValue(prefix + "_engine")->load());
+                    if (engineType == 0 || engineType == 2)
+                        caption(g, "WAVEFORM", x + 140, 212, 116);
+                    else
+                        caption(g, "FIXED WAVE", x + 140, 234, 116);
+                }
             }
             drawPanel(g, { 866.0f, 112.0f, 274.0f, 166.0f }, "SUB", "WAVEFORM  /  OCTAVE", mint);
             drawPanel(g, { 866.0f, 280.0f, 274.0f, 94.0f }, "NOISE", "WHITE NOISE", amber);
@@ -699,6 +922,9 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
             caption(g, "EXTRA", 837, 365, 80);
             caption(g, "MACRO", 923, 365, 78);
             caption(g, "DEPTH", 1006, 365, 68);
+            for (int i = 0; i < coresynth::modulation::routeCount; ++i)
+                caption(g, "SCAN TARGET", (i < 4 ? 44 : 590) + 145,
+                        382 + (i % 4) * 76 + 37, 100);
             break;
         case Page::global:
             drawPanel(g, { 20.0f, 130.0f, 1120.0f, 230.0f }, "AMPLITUDE ENVELOPE", "ADSR", violet);
@@ -755,9 +981,14 @@ void CORESynthAudioProcessorEditor::resized()
         setKnob(prefix + "_level", { x + 100, 280, 72, 72 });
         setKnob(prefix + "_pulse_width", { x + 184, 280, 72, 72 });
         setKnob(prefix + "_wt_position", { x + 184, 280, 72, 72 });
+        setKnob(prefix + "_sample_position", { x + 184, 280, 72, 72 });
         setKnob(prefix + "_pan", { x + 152, 260, 90, 90 });
         if (i < wavetableButtons.size())
-            wavetableButtons[i]->setBounds(x + 195, 117, 61, 25);
+        {
+            wavetableButtons[i]->setBounds(x + 146, 117, 44, 25);
+            sampleButtons[i]->setBounds(x + 194, 117, 62, 25);
+            sampleLoopButtons[i]->setBounds(x + 16, 229, 116, 27);
+        }
         for (auto* display : waveDisplays)
             if (display->getComponentID() == prefix + "_display")
                 display->setBounds(x + 16, 148, 240, 62);
@@ -770,6 +1001,7 @@ void CORESynthAudioProcessorEditor::resized()
         setChoice(prefix + "_source", { columnX, rowY, 90, 28 });
         setChoice(prefix + "_destination", { columnX + 96, rowY, 145, 28 });
         setChoice(prefix + "_aux_destination", { columnX + 247, rowY, 80, 28 });
+        setChoice(prefix + "_sample_destination", { columnX + 247, rowY + 31, 80, 28 });
         setChoice(prefix + "_macro_source", { columnX + 333, rowY, 78, 28 });
         setKnob(prefix + "_depth", { columnX + 416, rowY - 5, 68, 55 });
     }
@@ -869,6 +1101,8 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
         choice->setVisible(isVisibleOnPage(choice->getComponentID(), page));
     for (auto* button : wavetableButtons)
         button->setVisible(page == Page::oscillator);
+    for (auto* button : sampleButtons)
+        button->setVisible(page == Page::oscillator);
     for (auto* display : waveDisplays)
     {
         const auto legacy = display->getComponentID() == "osc4_display";
@@ -892,6 +1126,7 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
             moveKnob(prefix + "_detune", { x + 16, mix ? 460 : 280, 72, 72 });
             moveKnob(prefix + "_pulse_width", { x + 184, mix ? 460 : 280, 72, 72 });
             moveKnob(prefix + "_wt_position", { x + 184, mix ? 460 : 280, 72, 72 });
+            moveKnob(prefix + "_sample_position", { x + 184, mix ? 460 : 280, 72, 72 });
             moveChoice(prefix + "_engine", { x + 16, mix ? 280 : 229, 116, 27 });
             moveChoice(prefix + "_type", { x + 140, mix ? 280 : 229, 116, 27 });
             for (auto* display : waveDisplays)

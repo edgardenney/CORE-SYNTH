@@ -3,6 +3,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
 #include "Engines/Wavetable/WavetableCore.h"
+#include "Engines/Sample/SampleCore.h"
 
 class CORESynthAudioProcessorEditor : public juce::AudioProcessorEditor
 {
@@ -43,19 +44,30 @@ private:
         void timerCallback() override;
         CORESynthAudioProcessor& processor;
         float peaks[2] {};
+        juce::String lastStateError;
     };
 
-    class WaveDisplay : public juce::Component, private juce::ComboBox::Listener,
-                        private juce::Slider::Listener, private juce::Button::Listener
+    class WaveDisplay : public juce::Component, public juce::FileDragAndDropTarget,
+                        private juce::ComboBox::Listener,
+                        private juce::Slider::Listener, private juce::Button::Listener,
+                        private juce::Timer
     {
     public:
         WaveDisplay(juce::ComboBox& engineChoice, juce::ComboBox& waveChoice,
                     juce::Slider& pulseWidthControl, juce::Button* wavetableControl,
-                    juce::Slider* positionControl, const core::wavetable::Bank& wavetableBank);
+                    juce::Slider* positionControl, const core::wavetable::Bank& wavetableBank,
+                    CORESynthAudioProcessor& processor, int oscillatorIndex,
+                    juce::Button* sampleControl, juce::Slider* samplePositionControl);
         ~WaveDisplay() override;
         void paint(juce::Graphics&) override;
+        bool isInterestedInFileDrag(const juce::StringArray&) override;
+        void filesDropped(const juce::StringArray&, int, int) override;
+        void mouseUp(const juce::MouseEvent&) override;
 
     private:
+        void loadFile(const juce::File&);
+        void refreshSamplePreview();
+        void timerCallback() override;
         void comboBoxChanged(juce::ComboBox*) override;
         void sliderValueChanged(juce::Slider*) override;
         void buttonClicked(juce::Button*) override;
@@ -65,6 +77,15 @@ private:
         juce::Button* wavetable;
         juce::Slider* position;
         const core::wavetable::Bank& bank;
+        CORESynthAudioProcessor& processor;
+        int oscillatorIndex;
+        juce::Button* sample;
+        juce::Slider* samplePosition;
+        std::unique_ptr<juce::FileChooser> fileChooser;
+        std::shared_ptr<const core::sample::SampleData> previewSample;
+        std::vector<std::pair<float, float>> previewPeaks;
+        juce::String previewError;
+        bool restoringSample = false;
     };
 
     CORESynthAudioProcessor& processor;
@@ -75,11 +96,14 @@ private:
     juce::OwnedArray<juce::Label> labels;
     juce::OwnedArray<juce::ComboBox> choices;
     juce::OwnedArray<juce::TextButton> wavetableButtons;
+    juce::OwnedArray<juce::TextButton> sampleButtons;
+    juce::OwnedArray<juce::TextButton> sampleLoopButtons;
     juce::OwnedArray<WaveDisplay> waveDisplays;
     juce::OwnedArray<juce::TextButton> tabs;
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>> attachments;
     juce::OwnedArray<juce::AudioProcessorValueTreeState::ComboBoxAttachment> choiceAttachments;
     juce::OwnedArray<juce::AudioProcessorValueTreeState::ButtonAttachment> wavetableAttachments;
+    juce::OwnedArray<juce::AudioProcessorValueTreeState::ButtonAttachment> sampleAttachments;
     juce::ComboBox presetChoice;
     juce::ComboBox presetFamilyFilter;
     juce::ComboBox presetGenreFilter;
