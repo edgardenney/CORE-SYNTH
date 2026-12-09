@@ -5,6 +5,9 @@
 
 namespace
 {
+constexpr const char* wavetableIds[] { "osc1_wavetable", "osc2_wavetable", "osc3_wavetable" };
+constexpr const char* positionIds[] { "osc1_wt_position", "osc2_wt_position", "osc3_wt_position" };
+
 float parameterValue(juce::AudioProcessorValueTreeState& p, const char* id)
 {
     return p.getRawParameterValue(id)->load();
@@ -148,11 +151,21 @@ juce::AudioProcessorValueTreeState::ParameterLayout CORESynthAudioProcessor::cre
             "Mod Route " + juce::String(static_cast<int>(i + 1)) + " Macro Source",
             coresynth::modulation::macroSourceNames(), 0));
 
+    for (int i = 1; i <= 3; ++i)
+    {
+        const auto prefix = "osc" + juce::String(i);
+        parameters.push_back(std::make_unique<juce::AudioParameterBool>(
+            prefix + "_wavetable", "OSC " + juce::String(i) + " Wavetable", false));
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+            prefix + "_wt_position", "OSC " + juce::String(i) + " Wavetable Position", 0.0f, 1.0f, 0.0f));
+    }
+
     return { parameters.begin(), parameters.end() };
 }
 
 CORESynthAudioProcessor::CORESynthAudioProcessor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+      wavetableBank(std::make_unique<const core::wavetable::Bank>()),
       apvts(*this, nullptr, "PARAMETERS", createParameters())
 {
     for (std::size_t i = 0; i < macroParameters.size(); ++i)
@@ -161,7 +174,7 @@ CORESynthAudioProcessor::CORESynthAudioProcessor()
         macroSourceParameters[i] = apvts.getRawParameterValue(coresynth::modulation::macroSourceParameterIds[i]);
     for (int i = 0; i < 16; ++i)
     {
-        auto* voice = new SynthVoice();
+        auto* voice = new SynthVoice(*wavetableBank);
         voice->parameters = &apvts;
         voice->macros = &macroSnapshot;
         synthesiser.addVoice(voice);
@@ -422,6 +435,11 @@ void CORESynthAudioProcessor::loadFactoryPreset(int index)
         set(prefix + "_detune", (i == 0 ? 0.0f : (i % 2 == 0 ? detune : -detune))
                                + (variation - 4.5f) * 0.12f);
         set(prefix + "_pan", pans[i] * (0.4f + brightness * 0.5f));
+        if (i < 3)
+        {
+            set(prefix + "_wavetable", 0.0f);
+            set(prefix + "_wt_position", 0.0f);
+        }
     }
 
     set("filter1_type", bass ? 0.0f : static_cast<float>(preset.variation % 3u));
@@ -496,6 +514,13 @@ void CORESynthAudioProcessor::setStateInformation(const void* data, int size)
             if (!state.getChildWithProperty("id", id).isValid())
                 missingParameters.add(id);
         }
+        for (int i = 1; i <= 3; ++i)
+            for (const auto* suffix : { "_wavetable", "_wt_position" })
+            {
+                const auto id = "osc" + juce::String(i) + suffix;
+                if (!state.getChildWithProperty("id", id).isValid())
+                    missingParameters.add(id);
+            }
         for (const auto* id : { "sub_level", "sub_wave", "sub_octave", "noise_level" })
             if (!state.getChildWithProperty("id", id).isValid())
                 missingParameters.add(id);
@@ -516,7 +541,7 @@ void CORESynthAudioProcessor::setStateInformation(const void* data, int size)
     }
 }
 
-SynthVoice::SynthVoice()
+SynthVoice::SynthVoice(const core::wavetable::Bank& bank) : wavetableBank(bank)
 {
     static std::atomic<std::uint32_t> nextNoiseSeed { 0xA341316Cu };
     noiseState = nextNoiseSeed.fetch_add(0x9E3779B9u, std::memory_order_relaxed);
@@ -531,6 +556,9 @@ float SynthVoice::oscValue(int index, float baseFrequency, const OscillatorSetti
     oscPhase[index] += phaseIncrement;
     if (oscPhase[index] >= 1.0f)
         oscPhase[index] -= 1.0f;
+
+    if (settings.wavetable)
+        return wavetableBank.sample(oscPhase[index], settings.position, phaseIncrement);
 
     const float analogValue = coresynth::analog::renderWaveform(
         settings.type, oscPhase[index], phaseIncrement, settings.pulseWidth);
@@ -557,6 +585,8 @@ float SynthVoice::oscValue(int index, float baseFrequency, const OscillatorSetti
 void SynthVoice::prepareToPlay(double newSampleRate)
 {
     sampleRate = newSampleRate;
+    for (auto& position : wavetablePositions)
+        position.reset(newSampleRate, 0.02);
     juce::dsp::ProcessSpec spec { newSampleRate, 2, 1 };
     filter1.prepare(spec);
     filter2.prepare(spec);
@@ -572,6 +602,10 @@ void SynthVoice::startNote(int midiNoteNumber, float velocity,
 {
     for (float& phase : oscPhase)
         phase = 0.0f;
+    if (parameters != nullptr)
+        for (int i = 0; i < 3; ++i)
+            wavetablePositions[static_cast<std::size_t>(i)].setCurrentAndTargetValue(
+                parameterValue(*parameters, positionIds[i]));
     subPhase = 0.0f;
     envelope = 0.0f;
     noteVelocity = velocity;
@@ -682,8 +716,13 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
             parameterValue(*parameters, panIds[i]),
             parameterValue(*parameters, pulseWidthIds[i]),
             static_cast<int>(parameterValue(*parameters, typeIds[i])),
-            static_cast<int>(parameterValue(*parameters, engineIds[i]))
+            static_cast<int>(parameterValue(*parameters, engineIds[i])),
+            i < 3 && parameterValue(*parameters, wavetableIds[i]) >= 0.5f,
+            0.0f
         };
+        if (i < 3)
+            wavetablePositions[static_cast<std::size_t>(i)].setTargetValue(
+                parameterValue(*parameters, positionIds[i]));
     }
 
     for (int sample = 0; sample < numSamples; ++sample)
@@ -760,6 +799,8 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
         for (int i = 0; i < 4; ++i)
         {
             auto oscillator = oscillators[i];
+            if (i < 3)
+                oscillator.position = wavetablePositions[static_cast<std::size_t>(i)].getNextValue();
             const auto firstDestination = 1 + i * 4;
             oscillator.level = juce::jlimit(0.0f, 1.0f,
                 oscillator.level + routeModulation[firstDestination]);

@@ -216,12 +216,20 @@ void CORESynthAudioProcessorEditor::MasterMeter::paint(juce::Graphics& g)
 
 CORESynthAudioProcessorEditor::WaveDisplay::WaveDisplay(juce::ComboBox& engineChoice,
                                                         juce::ComboBox& waveChoice,
-                                                        juce::Slider& pulseWidthControl)
-    : engine(engineChoice), waveform(waveChoice), pulseWidth(pulseWidthControl)
+                                                        juce::Slider& pulseWidthControl,
+                                                        juce::Button* wavetableControl,
+                                                        juce::Slider* positionControl,
+                                                        const core::wavetable::Bank& wavetableBank)
+    : engine(engineChoice), waveform(waveChoice), pulseWidth(pulseWidthControl),
+      wavetable(wavetableControl), position(positionControl), bank(wavetableBank)
 {
     engine.addListener(this);
     waveform.addListener(this);
     pulseWidth.addListener(this);
+    if (wavetable != nullptr)
+        wavetable->addListener(this);
+    if (position != nullptr)
+        position->addListener(this);
     setInterceptsMouseClicks(false, false);
     setName("Oscillator waveform model, 440 Hz at 44.1 kHz");
 }
@@ -231,6 +239,10 @@ CORESynthAudioProcessorEditor::WaveDisplay::~WaveDisplay()
     engine.removeListener(this);
     waveform.removeListener(this);
     pulseWidth.removeListener(this);
+    if (wavetable != nullptr)
+        wavetable->removeListener(this);
+    if (position != nullptr)
+        position->removeListener(this);
 }
 
 void CORESynthAudioProcessorEditor::WaveDisplay::comboBoxChanged(juce::ComboBox*)
@@ -239,6 +251,11 @@ void CORESynthAudioProcessorEditor::WaveDisplay::comboBoxChanged(juce::ComboBox*
 }
 
 void CORESynthAudioProcessorEditor::WaveDisplay::sliderValueChanged(juce::Slider*)
+{
+    repaint();
+}
+
+void CORESynthAudioProcessorEditor::WaveDisplay::buttonClicked(juce::Button*)
 {
     repaint();
 }
@@ -255,7 +272,10 @@ void CORESynthAudioProcessorEditor::WaveDisplay::paint(juce::Graphics& g)
     const int typeIndex = juce::jlimit(0, 3, waveform.getSelectedId() - 1);
     const juce::StringArray waveNames { "SINE", "SAW", "SQUARE", "TRIANGLE" };
     juce::String title;
-    switch (engineIndex)
+    const bool showWavetable = wavetable != nullptr && wavetable->getToggleState();
+    if (showWavetable)
+        title = "WAVETABLE / SINE - SAW";
+    else switch (engineIndex)
     {
         case 1: title = "HARMONIC / 3 PARTIALS"; break;
         case 2: title = "EXPERIMENTAL / TEXTURE A / " + waveNames[typeIndex]; break;
@@ -277,6 +297,31 @@ void CORESynthAudioProcessorEditor::WaveDisplay::paint(juce::Graphics& g)
     {
         const auto y = plot.getY() + plot.getHeight() * static_cast<float>(i) / 2.0f;
         g.drawHorizontalLine(juce::roundToInt(y), plot.getX(), plot.getRight());
+    }
+
+    if (showWavetable && position != nullptr)
+    {
+        const auto drawFrame = [this, &g, &plot](float tablePosition, float offset, juce::Colour colour)
+        {
+            juce::Path frame;
+            constexpr int points = 160;
+            for (int i = 0; i <= points; ++i)
+            {
+                const auto t = static_cast<float>(i) / static_cast<float>(points);
+                const auto x = plot.getX() + 10.0f + t * (plot.getWidth() - 20.0f) + offset;
+                const auto y = plot.getCentreY() - offset * 0.35f
+                    - bank.sample(t, tablePosition, previewIncrement) * plot.getHeight() * 0.36f;
+                if (i == 0) frame.startNewSubPath(x, y);
+                else frame.lineTo(x, y);
+            }
+            g.setColour(colour);
+            g.strokePath(frame, juce::PathStrokeType(1.0f));
+        };
+        for (int i = 0; i < 5; ++i)
+            drawFrame(static_cast<float>(i) / 4.0f, static_cast<float>(i - 2) * 3.0f,
+                      mint.withAlpha(0.25f));
+        drawFrame(static_cast<float>(position->getValue()), 0.0f, mint);
+        return;
     }
 
     juce::Path wave;
@@ -474,20 +519,52 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
         auto* waveform = choices.getLast();
         addKnob(prefix + "_pulse_width", "PW", { x + 18, 300, 64, 58 }, amber);
         auto* pulseWidth = knobs.getLast();
-        engine->onChange = [engine, waveform, pulseWidth]
+        auto* pulseLabel = labels.getLast();
+        juce::TextButton* wavetableButton = nullptr;
+        juce::Slider* position = nullptr;
+        juce::Label* positionLabel = nullptr;
+        if (i < 3)
         {
-            const auto supportsWaveform = engine->getSelectedId() == 1 || engine->getSelectedId() == 3;
-            waveform->setEnabled(supportsWaveform);
-            pulseWidth->setEnabled(supportsWaveform && waveform->getSelectedId() == 3);
-        };
-        waveform->onChange = [engine, waveform, pulseWidth]
+            addKnob(prefix + "_wt_position", "POSITION", { x + 184, 280, 72, 72 }, violet);
+            position = knobs.getLast();
+            positionLabel = labels.getLast();
+            wavetableButton = wavetableButtons.add(new juce::TextButton("WT"));
+            wavetableButton->setComponentID(prefix + "_wavetable");
+            wavetableButton->setTooltip("Enable wavetable synthesis");
+            wavetableButton->setClickingTogglesState(true);
+            wavetableButton->setColour(juce::TextButton::buttonColourId, panel);
+            wavetableButton->setColour(juce::TextButton::buttonOnColourId, juce::Colour::fromRGB(37, 76, 78));
+            wavetableButton->setColour(juce::TextButton::textColourOffId, muted);
+            wavetableButton->setColour(juce::TextButton::textColourOnId, mint);
+            addAndMakeVisible(wavetableButton);
+            wavetableAttachments.add(new juce::AudioProcessorValueTreeState::ButtonAttachment(
+                processor.getAPVTS(), prefix + "_wavetable", *wavetableButton));
+        }
+        const auto updateOscillator = [this, i, engine, waveform, pulseWidth, pulseLabel,
+                                       wavetableButton, position, positionLabel]
         {
-            pulseWidth->setEnabled((engine->getSelectedId() == 1 || engine->getSelectedId() == 3)
-                                   && waveform->getSelectedId() == 3);
+            const bool wavetableOn = wavetableButton != nullptr && wavetableButton->getToggleState();
+            const bool supportsWaveform = engine->getSelectedId() == 1 || engine->getSelectedId() == 3;
+            const bool controlsOnPage = (currentPage == Page::oscillator && i < 3)
+                                     || (currentPage == Page::mix && i == 3);
+            engine->setEnabled(!wavetableOn);
+            waveform->setEnabled(!wavetableOn && supportsWaveform);
+            pulseWidth->setEnabled(!wavetableOn && supportsWaveform && waveform->getSelectedId() == 3);
+            pulseWidth->setVisible(controlsOnPage && !wavetableOn);
+            pulseLabel->setVisible(controlsOnPage && !wavetableOn);
+            if (position != nullptr && positionLabel != nullptr)
+            {
+                position->setVisible(controlsOnPage && wavetableOn);
+                positionLabel->setVisible(controlsOnPage && wavetableOn);
+            }
         };
-        engine->onChange();
-        waveform->onChange();
-        auto* display = waveDisplays.add(new WaveDisplay(*engine, *waveform, *pulseWidth));
+        engine->onChange = updateOscillator;
+        waveform->onChange = updateOscillator;
+        if (wavetableButton != nullptr)
+            wavetableButton->onClick = updateOscillator;
+        updateOscillator();
+        auto* display = waveDisplays.add(new WaveDisplay(*engine, *waveform, *pulseWidth,
+                                                           wavetableButton, position, processor.getWavetableBank()));
         display->setComponentID(prefix + "_display");
         display->setBounds(x + 18, 110, 238, 68);
         addAndMakeVisible(display);
@@ -677,7 +754,10 @@ void CORESynthAudioProcessorEditor::resized()
         setKnob(prefix + "_detune", { x + 16, 280, 72, 72 });
         setKnob(prefix + "_level", { x + 100, 280, 72, 72 });
         setKnob(prefix + "_pulse_width", { x + 184, 280, 72, 72 });
+        setKnob(prefix + "_wt_position", { x + 184, 280, 72, 72 });
         setKnob(prefix + "_pan", { x + 152, 260, 90, 90 });
+        if (i < wavetableButtons.size())
+            wavetableButtons[i]->setBounds(x + 195, 117, 61, 25);
         for (auto* display : waveDisplays)
             if (display->getComponentID() == prefix + "_display")
                 display->setBounds(x + 16, 148, 240, 62);
@@ -787,6 +867,8 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
     }
     for (auto* choice : choices)
         choice->setVisible(isVisibleOnPage(choice->getComponentID(), page));
+    for (auto* button : wavetableButtons)
+        button->setVisible(page == Page::oscillator);
     for (auto* display : waveDisplays)
     {
         const auto legacy = display->getComponentID() == "osc4_display";
@@ -809,6 +891,7 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
             moveKnob(prefix + "_pan", { x + 170, 335, 72, 72 });
             moveKnob(prefix + "_detune", { x + 16, mix ? 460 : 280, 72, 72 });
             moveKnob(prefix + "_pulse_width", { x + 184, mix ? 460 : 280, 72, 72 });
+            moveKnob(prefix + "_wt_position", { x + 184, mix ? 460 : 280, 72, 72 });
             moveChoice(prefix + "_engine", { x + 16, mix ? 280 : 229, 116, 27 });
             moveChoice(prefix + "_type", { x + 140, mix ? 280 : 229, 116, 27 });
             for (auto* display : waveDisplays)
@@ -833,6 +916,10 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
         moveKnob("lfo_rate", { 38, 190, 72, 72 });
         moveKnob("lfo_depth", { 138, 190, 72, 72 });
     }
+    for (auto* choice : choices)
+        if (choice->getComponentID().startsWith("osc")
+            && choice->getComponentID().endsWith("_engine") && choice->onChange)
+            choice->onChange();
     presetFamilyFilter.setVisible(page == Page::presets);
     presetGenreFilter.setVisible(page == Page::presets);
     presetSearch.setVisible(page == Page::presets);

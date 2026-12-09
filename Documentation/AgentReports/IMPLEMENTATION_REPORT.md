@@ -11,15 +11,19 @@ Inventory of code actually present in the inspected working project:
   and editable on MIX for compatibility with existing projects.
 - Harmonic is a fixed small additive sum. Texture A/B are experimental formulas,
   not general spectral, wavetable, sample or granular engines.
-- A standalone wavetable DSP core with two built-in frames and antialias
-  tables has focused tests, but is not yet connected to the plugin's
-  oscillator controls, sound rendering or visual display.
+- OSC 1-3 can opt into a two-frame built-in wavetable engine, with a
+  position control and antialiased tables shared by sound rendering and its
+  model preview. The preview uses a fixed reference pitch, not a live scope.
+  Custom table import and wavetable-position modulation remain future work.
 - Two serial state-variable filters; ADSR and one LFO.
 - Per-oscillator level/detune/pan, master output, glide, transpose and pitch
   bend; drive, delay and JUCE reverb.
 - The user requested an effects rack with 50 distinct effect types and up to
   eight simultaneous active modules. The current drive/delay/reverb controls
   are fixed effects, not that rack.
+- A separately tested rack core provides eight ordered slots and a saturator;
+  it is not connected to the plugin or its existing effects, and has no
+  host state, smoothing, oversampling or full effect catalog yet.
 - Analog pulse width is now a host parameter with an OSC-page control and a
   shared waveform implementation.
 - Eight assignable modulation routes support LFO, envelope and velocity
@@ -44,7 +48,7 @@ Inventory of code actually present in the inspected working project:
   work; none of the 50-effect catalog is implemented yet.
 - APVTS state save/restore and a Windows x64 VST3 build workflow.
 
-Not implemented: five independently selectable complete engines, true
+Not implemented: five independently selectable complete engines, user
 wavetable/sample/granular loading, FM/PM/AM routing, spectral FFT processing,
 8 LFOs/envelopes, MSEG, step sequencer, random/S&H sources, aftertouch,
 drag-and-drop matrix, modulation of discrete engine/waveform/filter choices or

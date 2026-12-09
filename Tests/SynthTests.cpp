@@ -84,6 +84,194 @@ juce::AudioBuffer<float> render(CORESynthAudioProcessor& synth, int samples,
     return buffer;
 }
 
+void testWavetableIntegration()
+{
+    constexpr const char* enableIds[] { "osc1_wavetable", "osc2_wavetable", "osc3_wavetable" };
+    constexpr const char* positionIds[] { "osc1_wt_position", "osc2_wt_position", "osc3_wt_position" };
+    CORESynthAudioProcessor source, restored;
+    for (int i = 0; i < 3; ++i)
+    {
+        require(source.getAPVTS().getParameter(enableIds[i])->getDefaultValue() == 0.0f
+                && source.getAPVTS().getParameter(positionIds[i])->getDefaultValue() == 0.0f,
+                "Wavetable parameters must default off and at frame zero");
+        set(source, enableIds[i], 1.0f);
+        set(source, positionIds[i], 0.25f * static_cast<float>(i + 1));
+    }
+    juce::MemoryBlock state;
+    source.getStateInformation(state);
+    restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    for (int i = 0; i < 3; ++i)
+        require(restored.getAPVTS().getRawParameterValue(enableIds[i])->load() == 1.0f
+                && std::abs(restored.getAPVTS().getRawParameterValue(positionIds[i])->load()
+                            - 0.25f * static_cast<float>(i + 1)) < 0.00001f,
+                "Wavetable settings must round-trip");
+
+    auto oldState = source.getAPVTS().copyState();
+    for (int i = 0; i < 3; ++i)
+    {
+        oldState.removeChild(oldState.getChildWithProperty("id", enableIds[i]), nullptr);
+        oldState.removeChild(oldState.getChildWithProperty("id", positionIds[i]), nullptr);
+    }
+    juce::MemoryBlock oldData;
+    auto xml = oldState.createXml();
+    juce::AudioProcessor::copyXmlToBinary(*xml, oldData);
+    restored.setStateInformation(oldData.getData(), static_cast<int>(oldData.getSize()));
+    for (int i = 0; i < 3; ++i)
+        require(restored.getAPVTS().getRawParameterValue(enableIds[i])->load() == 0.0f
+                && restored.getAPVTS().getRawParameterValue(positionIds[i])->load() == 0.0f,
+                "Old state must reset missing wavetable settings");
+    source.loadFactoryPreset(0);
+    for (int i = 0; i < 3; ++i)
+        require(source.getAPVTS().getRawParameterValue(enableIds[i])->load() == 0.0f
+                && source.getAPVTS().getRawParameterValue(positionIds[i])->load() == 0.0f,
+                "Factory presets must reset wavetable settings");
+
+    for (int engine = 0; engine < 4; ++engine)
+    {
+        auto* parameter = source.getAPVTS().getParameter("osc1_engine");
+        parameter->setValueNotifyingHost(static_cast<float>(engine) / 3.0f);
+        require(source.getAPVTS().getRawParameterValue("osc1_engine")->load() == static_cast<float>(engine),
+                "Legacy engine automation normalization must remain unchanged");
+    }
+
+    for (int oscillator = 1; oscillator <= 3; ++oscillator)
+    {
+        for (int engine = 0; engine < 4; ++engine)
+        {
+            CORESynthAudioProcessor legacy, disabled, table;
+            for (auto* synth : { &legacy, &disabled, &table })
+            {
+                init(*synth, 48000.0);
+                set(*synth, "osc1_level", 0.0f);
+                const auto prefix = "osc" + juce::String(oscillator);
+                set(*synth, (prefix + "_level").toRawUTF8(), 1.0f);
+                set(*synth, (prefix + "_engine").toRawUTF8(), static_cast<float>(engine));
+                set(*synth, "sustain", 1.0f);
+            }
+            set(disabled, positionIds[oscillator - 1], 1.0f);
+            set(table, enableIds[oscillator - 1], 1.0f);
+            set(table, positionIds[oscillator - 1], 1.0f);
+            const auto a = render(legacy, 6000, 69, 1.0f);
+            const auto b = render(disabled, 6000, 69, 1.0f);
+            const auto c = render(table, 6000, 69, 1.0f);
+            double difference = 0.0;
+            for (int i = 0; i < 6000; ++i)
+            {
+                require(a.getSample(0, i) == b.getSample(0, i),
+                        "Disabled wavetable must preserve legacy audio exactly");
+                difference += std::abs(a.getSample(0, i) - c.getSample(0, i));
+            }
+            require(rms(c, 3000, 6000) > 0.01f && difference > 5.0,
+                    "Wavetable override must produce audible non-legacy audio for every engine");
+        }
+    }
+
+    {
+        CORESynthAudioProcessor legacy, changed;
+        for (auto* synth : { &legacy, &changed })
+        {
+            init(*synth, 48000.0);
+            set(*synth, "osc1_level", 0.0f);
+            set(*synth, "osc4_level", 1.0f);
+            set(*synth, "osc4_engine", 3.0f);
+        }
+        for (int i = 0; i < 3; ++i)
+        {
+            set(changed, enableIds[i], 1.0f);
+            set(changed, positionIds[i], 1.0f);
+        }
+        const auto a = render(legacy, 6000, 69, 1.0f);
+        const auto b = render(changed, 6000, 69, 1.0f);
+        for (int i = 0; i < 6000; ++i)
+            require(a.getSample(0, i) == b.getSample(0, i),
+                    "The fourth oscillator must remain unaffected by wavetable overrides");
+    }
+
+    for (const double rate : { 8000.0, 11025.0, 44100.0, 48000.0, 96000.0 })
+    {
+        CORESynthAudioProcessor sine, saw;
+        for (auto* synth : { &sine, &saw })
+        {
+            init(*synth, rate);
+            set(*synth, "osc1_wavetable", 1.0f);
+            set(*synth, "sustain", 1.0f);
+        }
+        set(saw, "osc1_wt_position", 1.0f);
+        const auto a = render(sine, 12000, 69, 1.0f);
+        const auto b = render(saw, 12000, 69, 1.0f);
+        require(rms(a, 3000, 12000) > 0.01f && rms(b, 3000, 12000) > 0.01f,
+                "Wavetable audio must stay finite and audible at supported rates");
+        double diff = 0.0;
+        for (int i = 3000; i < 12000; ++i)
+            diff += std::abs(a.getSample(0, i) - b.getSample(0, i));
+        require(diff > 5.0, "Frame position must change the waveform");
+        // The fundamental of both frames is identical, so their phase and pitch
+        // can be compared independently of the saw frame's extra zero crossings.
+        double sinA = 0.0, cosA = 0.0, sinB = 0.0, cosB = 0.0;
+        for (int i = 3000; i < 12000; ++i)
+        {
+            const auto angle = juce::MathConstants<double>::twoPi * 440.0 * i / rate;
+            sinA += a.getSample(0, i) * std::sin(angle);
+            cosA += a.getSample(0, i) * std::cos(angle);
+            sinB += b.getSample(0, i) * std::sin(angle);
+            cosB += b.getSample(0, i) * std::cos(angle);
+        }
+        require(std::abs(std::atan2(cosA, sinA) - std::atan2(cosB, sinB)) < 0.02,
+                "Frame position must not change fundamental pitch or phase");
+    }
+
+    {
+        CORESynthAudioProcessor synth;
+        init(synth, 48000.0);
+        set(synth, "sustain", 1.0f);
+        set(synth, "osc1_wavetable", 1.0f);
+        render(synth, 2400, 69, 1.0f);
+        set(synth, "osc1_wt_position", 1.0f);
+        juce::AudioBuffer<float> audio(2, 1440);
+        juce::MidiBuffer midi;
+        synth.processBlock(audio, midi);
+        float phase = 0.0f;
+        constexpr float increment = 440.0f / 48000.0f;
+        for (int i = 0; i < 3840; ++i)
+        {
+            phase += increment;
+            if (phase >= 1.0f)
+                phase -= 1.0f;
+            if (i >= 2400)
+            {
+                const auto position = std::min(1.0f, static_cast<float>(i - 2399) / 960.0f);
+                const auto expected = synth.getWavetableBank().sample(phase, position, increment)
+                                    * 0.25f * std::sqrt(0.5f);
+                require(std::abs(audio.getSample(0, i - 2400) - expected) < 0.00002f,
+                        "Held-note position changes must use the shared bank, preserve phase and smooth over 20 ms");
+            }
+        }
+
+        {
+            CORESynthAudioProcessor synth;
+            init(synth, 48000.0);
+            set(synth, "osc1_wavetable", 1.0f);
+            set(synth, "osc1_level", 0.0f);
+            set(synth, "osc1_pan", 1.0f);
+            set(synth, "osc1_detune", 12.0f);
+            set(synth, "sustain", 1.0f);
+            set(synth, "mod_route1_source", static_cast<float>(coresynth::modulation::Source::velocity));
+            set(synth, "mod_route1_destination", static_cast<float>(coresynth::modulation::Destination::osc1Level));
+            set(synth, "mod_route1_depth", 1.0f);
+            const auto audio = render(synth, 9600, 69, 1.0f);
+            require(channelRms(audio, 0, 3000, 9600) < 0.000001f
+                    && channelRms(audio, 1, 3000, 9600) > 0.01f,
+                    "Wavetable must honor oscillator pan and level modulation");
+            int crossings = 0;
+            for (int i = 4801; i < 9600; ++i)
+                if (audio.getSample(1, i - 1) <= 0.0f && audio.getSample(1, i) > 0.0f)
+                    ++crossings;
+            require(crossings >= 87 && crossings <= 89,
+                    "Wavetable must honor oscillator detune");
+        }
+    }
+}
+
 void testEnvelope()
 {
     CORESynthAudioProcessor synth;
@@ -850,6 +1038,8 @@ void testEditor()
         sliders.add(prefix + "_pulse_width");
         combos.add(prefix + "_engine");
         combos.add(prefix + "_type");
+        if (i <= 3)
+            sliders.add(prefix + "_wt_position");
     }
     for (int i = 1; i <= coresynth::modulation::routeCount; ++i)
     {
@@ -931,6 +1121,13 @@ void testEditor()
                 "Oscillator waveform display must be readable");
         checkLayout(*displays[i], id);
     }
+    for (int i = 1; i <= 3; ++i)
+    {
+        const auto id = "osc" + juce::String(i) + "_wavetable";
+        auto* button = findComponent(*editor, id);
+        require(button != nullptr && button->isVisible(), "Wavetable controls must be visible");
+        checkLayout(*button, id);
+    }
 
     const auto displayImage = [](juce::Component& component)
     {
@@ -947,8 +1144,25 @@ void testEditor()
     auto* engine = dynamic_cast<juce::ComboBox*>(findComponent(*editor, "osc1_engine"));
     auto* waveform = dynamic_cast<juce::ComboBox*>(findComponent(*editor, "osc1_type"));
     auto* pulseWidthControl = dynamic_cast<juce::Slider*>(findComponent(*editor, "osc1_pulse_width"));
-    require(engine != nullptr && waveform != nullptr && pulseWidthControl != nullptr,
-            "Oscillator selectors and pulse-width control must exist");
+    auto* wavetableToggle = dynamic_cast<juce::Button*>(findComponent(*editor, "osc1_wavetable"));
+    auto* wavetablePosition = dynamic_cast<juce::Slider*>(findComponent(*editor, "osc1_wt_position"));
+    require(engine != nullptr && waveform != nullptr && pulseWidthControl != nullptr
+            && wavetableToggle != nullptr && wavetablePosition != nullptr,
+            "Oscillator selectors, pulse-width and wavetable controls must exist");
+    require(!wavetablePosition->isVisible(), "Wavetable position must be hidden in legacy mode");
+    wavetableToggle->setToggleState(true, juce::sendNotificationSync);
+    require(wavetablePosition->isVisible() && !pulseWidthControl->isVisible()
+            && !engine->isEnabled() && !waveform->isEnabled()
+            && synth.getAPVTS().getRawParameterValue("osc1_wavetable")->load() > 0.5f,
+            "Wavetable mode must expose position and override legacy selectors");
+    wavetablePosition->setValue(0.0, juce::sendNotificationSync);
+    const auto firstTableFrame = displayImage(*displays[0]);
+    wavetablePosition->setValue(1.0, juce::sendNotificationSync);
+    require(displayImage(*displays[0]) != firstTableFrame,
+            "Wavetable display must follow the actual selected frame");
+    set(synth, "osc1_wavetable", 0.0f);
+    require(!wavetablePosition->isVisible() && pulseWidthControl->isVisible() && engine->isEnabled(),
+            "Host automation must restore legacy controls when wavetable is disabled");
     require(!pulseWidthControl->isEnabled(), "Pulse width must be inactive for nonsquare waves");
     const auto analogSine = displayImage(*displays[0]);
     waveform->setSelectedItemIndex(1, juce::sendNotificationSync);
@@ -1103,6 +1317,7 @@ int main(int argc, char* argv[])
             std::cout << "CORE//SYNTH editor tests passed\n";
             return 0;
         }
+        testWavetableIntegration();
         testEnvelope();
         testFilterAndVelocity();
         testPitchWheel();

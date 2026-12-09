@@ -18,14 +18,16 @@ than copying its exact interface.
 The user confirmed three main oscillator modules plus separate sub and noise.
 Keep the existing fourth oscillator and its parameter semantics for older
 projects; expose its controls in MIX as a legacy oscillator. Wavetable and
-granular engines remain future work until implemented and tested.
+granular engines require real DSP: a built-in two-frame wavetable is now
+available, while sample loading and granular synthesis remain future work.
 The user also requested filter panels the same size as the OSC panels, freeing
 room for useful functions. The current compact layout places the existing
 ADSR and LFO controls beside the filters.
 The later OSC display reference shows stacked wavetable frames, sampled-audio
 waveforms and noise visualization. Implement original graphics driven by the
-actual table/sample/noise data and selected position; do not present the
-existing fixed waveform preview as a working wavetable or sample display.
+actual table/sample/noise data and selected position. The wavetable view uses
+the same table bank as the audio engine at a fixed reference pitch; sample and
+granular displays remain future work.
 
 ## User-provided modulation reference
 

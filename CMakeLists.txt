@@ -39,6 +39,8 @@ target_sources(CORESynth PRIVATE
     Source/PluginProcessor.h
     Source/Engines/Analog/AnalogOscillator.cpp
     Source/Engines/Analog/AnalogOscillator.h
+    Source/Engines/Wavetable/WavetableCore.cpp
+    Source/Engines/Wavetable/WavetableCore.h
     Source/FactoryPresets.cpp
     Source/FactoryPresets.h
     Source/PluginEditor.cpp
@@ -69,7 +71,10 @@ if(CORE_SYNTH_BUILD_TESTS)
         Source/Engines/Wavetable/WavetableCore.cpp
         Tests/WavetableCoreTests.cpp)
     target_compile_features(CORESynthWavetableTests PRIVATE cxx_std_17)
-    add_dependencies(CORESynthTests CORESynthWavetableTests)
+    add_executable(CORESynthEffectsRackTests Tests/EffectsRackCoreTests.cpp)
+    target_compile_features(CORESynthEffectsRackTests PRIVATE cxx_std_17)
+    add_dependencies(CORESynthTests CORESynthWavetableTests CORESynthEffectsRackTests)
     add_test(NAME CORESynthTests COMMAND CORESynthTests)
     add_test(NAME CORESynthWavetableTests COMMAND CORESynthWavetableTests)
+    add_test(NAME CORESynthEffectsRackTests COMMAND CORESynthEffectsRackTests)
 endif()

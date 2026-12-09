@@ -2,6 +2,7 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
+#include "Engines/Wavetable/WavetableCore.h"
 
 class CORESynthAudioProcessorEditor : public juce::AudioProcessorEditor
 {
@@ -45,20 +46,25 @@ private:
     };
 
     class WaveDisplay : public juce::Component, private juce::ComboBox::Listener,
-                        private juce::Slider::Listener
+                        private juce::Slider::Listener, private juce::Button::Listener
     {
     public:
         WaveDisplay(juce::ComboBox& engineChoice, juce::ComboBox& waveChoice,
-                    juce::Slider& pulseWidthControl);
+                    juce::Slider& pulseWidthControl, juce::Button* wavetableControl,
+                    juce::Slider* positionControl, const core::wavetable::Bank& wavetableBank);
         ~WaveDisplay() override;
         void paint(juce::Graphics&) override;
 
     private:
         void comboBoxChanged(juce::ComboBox*) override;
         void sliderValueChanged(juce::Slider*) override;
+        void buttonClicked(juce::Button*) override;
         juce::ComboBox& engine;
         juce::ComboBox& waveform;
         juce::Slider& pulseWidth;
+        juce::Button* wavetable;
+        juce::Slider* position;
+        const core::wavetable::Bank& bank;
     };
 
     CORESynthAudioProcessor& processor;
@@ -68,10 +74,12 @@ private:
     juce::OwnedArray<juce::Slider> knobs;
     juce::OwnedArray<juce::Label> labels;
     juce::OwnedArray<juce::ComboBox> choices;
+    juce::OwnedArray<juce::TextButton> wavetableButtons;
     juce::OwnedArray<WaveDisplay> waveDisplays;
     juce::OwnedArray<juce::TextButton> tabs;
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>> attachments;
     juce::OwnedArray<juce::AudioProcessorValueTreeState::ComboBoxAttachment> choiceAttachments;
+    juce::OwnedArray<juce::AudioProcessorValueTreeState::ButtonAttachment> wavetableAttachments;
     juce::ComboBox presetChoice;
     juce::ComboBox presetFamilyFilter;
     juce::ComboBox presetGenreFilter;

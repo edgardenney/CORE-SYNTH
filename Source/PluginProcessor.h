@@ -2,6 +2,7 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_dsp/juce_dsp.h>
+#include "Engines/Wavetable/WavetableCore.h"
 #include "Modulation/ModulationRoutes.h"
 #include <atomic>
 #include <cstdint>
@@ -10,7 +11,7 @@
 class SynthVoice : public juce::SynthesiserVoice
 {
 public:
-    SynthVoice();
+    explicit SynthVoice(const core::wavetable::Bank& bank);
     void prepareToPlay(double sampleRate);
     bool canPlaySound(juce::SynthesiserSound* sound) override;
     void startNote(int midiNoteNumber, float velocity,
@@ -33,6 +34,8 @@ private:
     {
         float level, detune, pan, pulseWidth;
         int type, engine;
+        bool wavetable;
+        float position;
     };
 
     struct ModulationRoute
@@ -43,6 +46,8 @@ private:
 
     enum class EnvelopeStage { idle, attack, decay, sustain, release };
     float oscPhase[4] {};
+    const core::wavetable::Bank& wavetableBank;
+    std::array<juce::SmoothedValue<float>, 3> wavetablePositions;
     float subPhase = 0.0f;
     std::uint32_t noiseState = 0xA341316Cu;
     float lfoPhase = 0.0f;
@@ -97,10 +102,12 @@ public:
     void setStateInformation(const void*, int) override;
 
     juce::AudioProcessorValueTreeState& getAPVTS() { return apvts; }
+    const core::wavetable::Bank& getWavetableBank() const { return *wavetableBank; }
     void loadFactoryPreset(int index);
     float consumeOutputPeak(int channel);
 
 private:
+    const std::unique_ptr<const core::wavetable::Bank> wavetableBank;
     juce::AudioProcessorValueTreeState apvts;
     coresynth::modulation::MacroSnapshot macroSnapshot;
     std::array<std::atomic<float>*, coresynth::modulation::macroCount> macroParameters {};
