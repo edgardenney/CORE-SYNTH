@@ -2075,7 +2075,7 @@ void testMacroParametersAndState()
                 && auxiliary != nullptr && auxiliary->choices.size() == 3
                 && macroSource != nullptr && macroSource->choices.size() == 9 && macroSource->getIndex() == 0,
                 "Macro selector must be separate and preserve all legacy choice ranges");
-        legacySource->setValueNotifyingHost(2.0f / 3.0f);
+        legacySource->setValueNotifyingHost(2.0f / 7.0f);
         legacyDestination->setValueNotifyingHost(15.0f / 29.0f);
         auxiliary->setValueNotifyingHost(0.5f);
         require(legacySource->getIndex() == 2 && legacyDestination->getIndex() == 15

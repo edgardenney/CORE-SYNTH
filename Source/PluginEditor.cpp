@@ -146,6 +146,26 @@ void drawHardwareKnob(juce::Graphics& g, float cx, float cy, float radius, float
     g.setColour(juce::Colours::black.withAlpha(0.6f * alpha));
     g.fillEllipse(bodyRect.translated(0.0f, 3.0f).expanded(1.0f));
 
+    if (style == 11)
+    {
+        g.setColour(juce::Colours::black.withAlpha(0.45f * alpha));
+        g.fillEllipse(bodyRect.translated(0.0f, 3.0f));
+        g.setGradientFill(juce::ColourGradient(juce::Colour::fromRGB(52, 54, 58).withMultipliedAlpha(alpha),
+                                               cx, cy - body, juce::Colour::fromRGB(10, 10, 12).withMultipliedAlpha(alpha),
+                                               cx, cy + body, false));
+        g.fillEllipse(bodyRect);
+        const auto cap = bodyRect.reduced(body * 0.24f);
+        g.setGradientFill(juce::ColourGradient(juce::Colour::fromRGB(40, 41, 45).withMultipliedAlpha(alpha),
+                                               cx, cap.getY(), juce::Colour::fromRGB(18, 18, 20).withMultipliedAlpha(alpha),
+                                               cx, cap.getBottom(), false));
+        g.fillEllipse(cap);
+        g.setColour(juce::Colours::white.withAlpha(0.08f * alpha));
+        g.drawEllipse(cap, 1.0f);
+        g.setColour(juce::Colours::white.withAlpha(0.92f * alpha));
+        g.drawLine(juce::Line<float>(onCircle(angle, body * 0.08f), onCircle(angle, body * 0.96f)), 1.8f);
+        return;
+    }
+
     if (style == 10)
     {
         g.setColour(juce::Colours::black.withAlpha(0.35f * alpha));
@@ -2469,6 +2489,28 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
             for (int i = 0; i < coresynth::modulation::routeCount; ++i)
                 caption(g, "SCAN TARGET", (i < 4 ? 44 : 590) + 145,
                         382 + (i % 4) * 76 + 37, 100);
+            for (int column = 0; column < 2; ++column)
+            {
+                // ATOM-style patch bus: a thick black rail with S-links joining each depth knob.
+                const auto knobX = static_cast<float>((column == 0 ? 44 : 590) + 414 + 36);
+                const auto railX = knobX + 44.0f;
+                const auto firstY = 382.0f + 14.0f;
+                const auto lastY = firstY + 3.0f * 76.0f;
+                g.setColour(juce::Colour::fromRGB(6, 6, 7));
+                g.drawLine(railX, firstY - 14.0f, railX, lastY + 14.0f, 5.0f);
+                for (int row = 0; row < 4; ++row)
+                {
+                    const auto y = firstY + static_cast<float>(row) * 76.0f;
+                    juce::Path link;
+                    link.startNewSubPath(knobX + 18.0f, y);
+                    link.cubicTo(knobX + 32.0f, y, railX - 14.0f, y + (row % 2 == 0 ? 10.0f : -10.0f), railX, y);
+                    g.strokePath(link, juce::PathStrokeType(3.0f, juce::PathStrokeType::curved,
+                                                            juce::PathStrokeType::rounded));
+                    g.setColour(juce::Colour::fromRGB(150, 152, 156));
+                    g.drawEllipse(railX - 4.0f, y - 4.0f, 8.0f, 8.0f, 1.4f);
+                    g.setColour(juce::Colour::fromRGB(6, 6, 7));
+                }
+            }
             break;
         case Page::global:
             drawPanel(g, { 20.0f, 130.0f, 1120.0f, 230.0f }, "AMPLITUDE ENVELOPE", "ADSR", violet);
@@ -2487,7 +2529,8 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
 
     for (auto* knob : knobs)
     {
-        if (!knob->isVisible() || static_cast<int>(knob->getProperties().getWithDefault("knobStyle", 0)) <= 0)
+        if (!knob->isVisible() || static_cast<int>(knob->getProperties().getWithDefault("knobStyle", 0)) <= 0
+            || static_cast<int>(knob->getProperties().getWithDefault("knobStyle", 0)) == 11)
             continue;
         const auto bounds = knob->getBounds().toFloat();
         const auto rotaryHeight = bounds.getHeight() - 18.0f;
@@ -2563,7 +2606,7 @@ void CORESynthAudioProcessorEditor::resized()
         setChoice(prefix + "_aux_destination", { columnX + 247, rowY, 80, 28 });
         setChoice(prefix + "_sample_destination", { columnX + 247, rowY + 31, 80, 28 });
         setChoice(prefix + "_macro_source", { columnX + 333, rowY, 78, 28 });
-        setKnob(prefix + "_depth", { columnX + 416, rowY - 5, 68, 55 });
+        setKnob(prefix + "_depth", { columnX + 414, rowY - 7, 72, 60 });
     }
     for (int i = 0; i < 2; ++i)
     {
@@ -2864,6 +2907,8 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
         else if (id == "glide" || id == "transpose" || id == "bend_range"
                  || (id.startsWith("macro") && id.length() <= 6))
             knob->getProperties().set("knobStyle", 10);
+        else if (id.startsWith("mod_route") || id.startsWith("mx_"))
+            knob->getProperties().set("knobStyle", 11);
     }
     for (auto* label : labels)
     {
