@@ -5,6 +5,10 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <new>
+#include <stdexcept>
+#include <utility>
+#include <vector>
 
 namespace coresynth::effects
 {
@@ -18,6 +22,11 @@ namespace coresynth::effects
 // outputGain * lerp(dry, serialSlotOutput, mix). Thus an empty or bypassed rack
 // passes inputGain * outputGain * input regardless of rack mix.
 // All gains are linear [0,4], mixes [0,1], drive [0,20], bias [-1,1].
+// The stereo delay has a common time in milliseconds [1,2000] and independent
+// channel feedback [-0.95,0.95]. Preparing resets all tails and allocates for
+// rates up to 384 kHz; changing an effect type clears that slot's delay tail.
+// Disabled delay slots advance their tails silently without accepting input;
+// zero slot/rack mix still runs the delay and feeds it normally.
 // Finite out-of-range values are clamped; non-finite configurations are
 // rejected without changing the existing slot or levels.
 // Non-finite input samples become zero and overflowing output is saturated to
@@ -28,7 +37,7 @@ public:
     static constexpr std::size_t slotCount = 8;
     using Order = std::array<std::size_t, slotCount>;
 
-    enum class Effect { none, saturator };
+    enum class Effect { none, saturator, delay };
 
     struct Slot
     {
@@ -37,6 +46,8 @@ public:
         float mix = 1.0f;
         float drive = 1.0f;
         float bias = 0.0f;
+        float delayMs = 250.0f;
+        float feedback = 0.35f;
     };
 
     struct Levels
@@ -49,8 +60,32 @@ public:
     // Invalid preparation disables processing until a valid call to prepare.
     bool prepare(double sampleRate) noexcept
     {
-        prepared = std::isfinite(sampleRate) && sampleRate > 0.0;
-        return prepared;
+        prepared = false;
+        if (!std::isfinite(sampleRate) || sampleRate <= 0.0 || sampleRate > 384000.0)
+            return false;
+        try
+        {
+            std::array<DelayState, slotCount> fresh;
+            const auto length = std::max<std::size_t>(
+                2, static_cast<std::size_t>(std::ceil(sampleRate * 2.0)) + 1);
+            for (auto& state : fresh)
+            {
+                state.left.assign(length, 0.0f);
+                state.right.assign(length, 0.0f);
+            }
+            delayStates = std::move(fresh);
+            rate = sampleRate;
+            prepared = true;
+            return true;
+        }
+        catch (const std::bad_alloc&)
+        {
+            return false;
+        }
+        catch (const std::length_error&)
+        {
+            return false;
+        }
     }
 
     bool isPrepared() const noexcept { return prepared; }
@@ -58,12 +93,23 @@ public:
     // Slot IDs are fixed array indices, independent of their processing order.
     bool setSlot(std::size_t id, Slot slot) noexcept
     {
-        if (id >= slotCount || (slot.effect != Effect::none && slot.effect != Effect::saturator)
-            || !std::isfinite(slot.mix) || !std::isfinite(slot.drive) || !std::isfinite(slot.bias))
+        if (id >= slotCount || (slot.effect != Effect::none && slot.effect != Effect::saturator
+                                && slot.effect != Effect::delay)
+            || !std::isfinite(slot.mix) || !std::isfinite(slot.drive) || !std::isfinite(slot.bias)
+            || !std::isfinite(slot.delayMs) || !std::isfinite(slot.feedback))
             return false;
         slot.mix = std::clamp(slot.mix, 0.0f, 1.0f);
         slot.drive = std::clamp(slot.drive, 0.0f, 20.0f);
         slot.bias = std::clamp(slot.bias, -1.0f, 1.0f);
+        slot.delayMs = std::clamp(slot.delayMs, 1.0f, 2000.0f);
+        slot.feedback = std::clamp(slot.feedback, -0.95f, 0.95f);
+        if (slots[id].effect != slot.effect)
+        {
+            auto& state = delayStates[id];
+            std::fill(state.left.begin(), state.left.end(), 0.0f);
+            std::fill(state.right.begin(), state.right.end(), 0.0f);
+            state.position = 0;
+        }
         slots[id] = slot;
         return true;
     }
@@ -113,34 +159,73 @@ public:
             return false;
         for (std::size_t i = 0; i < count; ++i)
         {
-            left[i] = processSample(left[i]);
-            right[i] = processSample(right[i]);
+            processSample(left[i], right[i]);
         }
         return true;
     }
 
 private:
-    float processSample(float input) const noexcept
+    struct DelayState
     {
-        const double dry = (std::isfinite(input) ? static_cast<double>(input) : 0.0)
-                           * levels.inputGain;
-        double wet = dry;
+        std::vector<float> left, right;
+        std::size_t position = 0;
+    };
+
+    static float bounded(double value) noexcept
+    {
+        constexpr double limit = std::numeric_limits<float>::max();
+        return static_cast<float>(std::clamp(value, -limit, limit));
+    }
+
+    void processSample(float& left, float& right) const noexcept
+    {
+        const double dryLeft = (std::isfinite(left) ? static_cast<double>(left) : 0.0)
+                               * levels.inputGain;
+        const double dryRight = (std::isfinite(right) ? static_cast<double>(right) : 0.0)
+                                * levels.inputGain;
+        double wetLeft = dryLeft, wetRight = dryRight;
         for (const auto id : order)
         {
             const auto& slot = slots[id];
             if (slot.enabled && slot.effect == Effect::saturator && slot.mix > 0.0f)
             {
                 const double bias = slot.bias;
-                const double effected = std::tanh(wet * slot.drive + bias) - std::tanh(bias);
-                wet = wet * (1.0 - slot.mix) + effected * slot.mix;
+                const auto saturate = [&](double wet)
+                {
+                    const double effected = std::tanh(wet * slot.drive + bias) - std::tanh(bias);
+                    return wet * (1.0 - slot.mix) + effected * slot.mix;
+                };
+                wetLeft = saturate(wetLeft);
+                wetRight = saturate(wetRight);
+            }
+            else if (slot.effect == Effect::delay)
+            {
+                auto& state = delayStates[id];
+                const auto length = state.left.size();
+                const auto delay = std::clamp<std::size_t>(
+                    static_cast<std::size_t>(std::round(rate * slot.delayMs / 1000.0)),
+                    1, length - 1);
+                const auto read = (state.position + length - delay) % length;
+                const double delayedLeft = state.left[read], delayedRight = state.right[read];
+                state.left[state.position] = bounded((slot.enabled ? wetLeft : 0.0)
+                                                     + delayedLeft * slot.feedback);
+                state.right[state.position] = bounded((slot.enabled ? wetRight : 0.0)
+                                                      + delayedRight * slot.feedback);
+                state.position = (state.position + 1) % length;
+                if (slot.enabled)
+                {
+                    wetLeft = wetLeft * (1.0 - slot.mix) + delayedLeft * slot.mix;
+                    wetRight = wetRight * (1.0 - slot.mix) + delayedRight * slot.mix;
+                }
             }
         }
-        const double output = (dry * (1.0 - levels.mix) + wet * levels.mix) * levels.outputGain;
-        constexpr double limit = std::numeric_limits<float>::max();
-        return static_cast<float>(std::clamp(output, -limit, limit));
+        left = bounded((dryLeft * (1.0 - levels.mix) + wetLeft * levels.mix) * levels.outputGain);
+        right = bounded((dryRight * (1.0 - levels.mix) + wetRight * levels.mix) * levels.outputGain);
     }
 
     bool prepared = false;
+    double rate = 0.0;
+    mutable std::array<DelayState, slotCount> delayStates {};
     std::array<Slot, slotCount> slots {};
     Order order { 0, 1, 2, 3, 4, 5, 6, 7 };
     Levels levels {};

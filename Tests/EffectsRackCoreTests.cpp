@@ -31,6 +31,165 @@ Rack::Slot saturator(float drive, float bias, float mix = 1.0f)
     return { Rack::Effect::saturator, true, mix, drive, bias };
 }
 
+Rack::Slot delay(float milliseconds, float feedback, float mix = 1.0f)
+{
+    Rack::Slot slot;
+    slot.effect = Rack::Effect::delay;
+    slot.enabled = true;
+    slot.mix = mix;
+    slot.delayMs = milliseconds;
+    slot.feedback = feedback;
+    return slot;
+}
+
+void testStereoDelayAndTails()
+{
+    Rack rack;
+    require(rack.prepare(1000.0) && rack.setSlot(0, delay(2.0f, 0.5f)),
+            "Delay setup failed");
+    std::array<float, 7> left { 1.0f }, right { -0.5f };
+    require(rack.process(left.data(), right.data(), 1)
+            && rack.process(left.data() + 1, right.data() + 1, 6), "Delay processing failed");
+    const std::array<float, 7> expected { 0, 0, 1, 0, 0.5f, 0, 0.25f };
+    for (std::size_t i = 0; i < left.size(); ++i)
+        require(near(left[i], expected[i]) && near(right[i], -0.5 * expected[i]),
+                "Stereo delay or feedback tail incorrect across blocks");
+
+    require(rack.prepare(1000.0) && rack.setSlot(0, delay(2.0f, 0.0f, 0.25f)),
+            "Delay mix setup failed");
+    left = { 1.0f };
+    right = {};
+    rack.process(left.data(), right.data(), left.size());
+    require(near(left[0], 0.75) && near(left[2], 0.25) && right[2] == 0.0f,
+            "Delay wet/dry mix or channel independence incorrect");
+
+    require(rack.prepare(1000.0) && rack.setSlot(0, delay(2.0f, 0.5f, 0.0f)),
+            "Dry delay setup failed");
+    float l = 1.0f, r = 0.0f;
+    rack.process(&l, &r, 1);
+    require(l == 1.0f, "Zero slot mix did not bypass");
+    rack.setSlot(0, delay(2.0f, 0.5f));
+    l = r = 0.0f;
+    rack.process(&l, &r, 1);
+    rack.process(&l, &r, 1);
+    require(near(l, 1.0), "Zero slot mix failed to maintain delay state");
+
+    require(rack.prepare(1000.0), "Delay reset failed");
+    rack.setLevels({ 1, 1, 0 });
+    l = 1.0f; r = 0.0f;
+    rack.process(&l, &r, 1);
+    require(l == 1.0f, "Zero rack mix did not bypass");
+    rack.setLevels({ 1, 1, 1 });
+    l = r = 0.0f;
+    rack.process(&l, &r, 1);
+    rack.process(&l, &r, 1);
+    require(near(l, 1.0), "Zero rack mix failed to maintain delay state");
+}
+
+void testDelayConfigurationAndReset()
+{
+    Rack rack;
+    require(rack.prepare(1000.0) && rack.setSlot(1, delay(2.0f, 0.5f)),
+            "Delay configuration failed");
+    for (float invalid : { std::numeric_limits<float>::quiet_NaN(),
+                           std::numeric_limits<float>::infinity(),
+                           -std::numeric_limits<float>::infinity() })
+    {
+        require(!rack.setSlot(1, delay(invalid, 0.5f))
+                && !rack.setSlot(1, delay(2.0f, invalid))
+                && rack.getSlot(1)->delayMs == 2.0f && rack.getSlot(1)->feedback == 0.5f,
+                "Invalid delay parameters accepted or changed slot");
+    }
+    require(rack.setSlot(1, delay(-5.0f, 2.0f))
+            && rack.getSlot(1)->delayMs == 1.0f && near(rack.getSlot(1)->feedback, 0.95),
+            "Delay lower time or feedback upper bound incorrect");
+    require(rack.setSlot(1, delay(3000.0f, -2.0f))
+            && rack.getSlot(1)->delayMs == 2000.0f && near(rack.getSlot(1)->feedback, -0.95),
+            "Delay upper time or feedback lower bound incorrect");
+
+    rack.setSlot(1, delay(2.0f, 0.5f));
+    float l = 1, r = 0;
+    rack.process(&l, &r, 1);
+    require(rack.prepare(2000.0), "Sample-rate change rejected");
+    std::array<float, 6> left { 1 }, right {};
+    rack.process(left.data(), right.data(), left.size());
+    require(left[2] == 0.0f && near(left[4], 1.0),
+            "Sample-rate change failed to reset tail or update delay time");
+    require(!rack.prepare(384001.0) && !rack.isPrepared()
+            && !rack.process(left.data(), right.data(), left.size()),
+            "Unsupported sample rate must disable processing");
+
+    require(rack.prepare(1000.0), "Valid reprepare failed");
+    l = 1; r = 0;
+    rack.process(&l, &r, 1);
+    rack.setSlot(1, saturator(1, 0));
+    rack.setSlot(1, delay(2.0f, 0.5f));
+    left = {}; right = {};
+    rack.process(left.data(), right.data(), left.size());
+    for (float sample : left)
+        require(sample == 0.0f, "Changing effect type retained a stale tail");
+}
+
+void testDelayBypassAndFeedbackBounds()
+{
+    Rack rack;
+    rack.prepare(1000.0);
+    auto slot = delay(1.0f, 0.5f);
+    rack.setSlot(0, slot);
+    float l = 1, r = 0;
+    rack.process(&l, &r, 1);
+    slot.enabled = false;
+    rack.setSlot(0, slot);
+    l = 0.25f; r = -0.25f;
+    rack.process(&l, &r, 1);
+    require(l == 0.25f && r == -0.25f, "Disabled delay did not bypass");
+    slot.enabled = true;
+    rack.setSlot(0, slot);
+    l = r = 0;
+    rack.process(&l, &r, 1);
+    require(near(l, 0.5) && r == 0, "Disabled delay did not decay silently");
+
+    rack.prepare(1000.0);
+    rack.setSlot(0, delay(1.0f, 100.0f));
+    l = std::numeric_limits<float>::max(); r = -l;
+    rack.setLevels({ 4, 4, 1 });
+    rack.process(&l, &r, 1);
+    for (int i = 0; i < 200; ++i)
+    {
+        l = r = 0;
+        rack.process(&l, &r, 1);
+        require(std::isfinite(l) && std::isfinite(r), "Delay feedback overflowed");
+    }
+}
+
+void testMultipleDelaysAndInvalidAudio()
+{
+    Rack rack;
+    require(rack.prepare(1000.0), "Delay preparation failed");
+    for (std::size_t id = 0; id < Rack::slotCount; ++id)
+        require(rack.setSlot(id, delay(1.0f, 0.0f)), "Delay slot setup failed");
+    require(rack.setOrder({ 7, 6, 5, 4, 3, 2, 1, 0 }), "Delay reorder failed");
+    std::array<float, 10> left { 1 }, right { -0.5f };
+    require(!rack.process(left.data(), nullptr, 1), "Invalid delay buffers accepted");
+    rack.process(left.data(), right.data(), left.size());
+    for (std::size_t i = 0; i < left.size(); ++i)
+        require(near(left[i], i == 8 ? 1.0 : 0.0)
+                && near(right[i], i == 8 ? -0.5 : 0.0),
+                "Eight serial delay slots or failure handling incorrect");
+
+    rack.prepare(1000.0);
+    for (std::size_t id = 1; id < Rack::slotCount; ++id)
+        rack.setSlot(id, {});
+    rack.setSlot(0, delay(1.0f, -0.5f));
+    left = { 1, std::numeric_limits<float>::quiet_NaN() };
+    right = { std::numeric_limits<float>::infinity() };
+    rack.process(left.data(), right.data(), left.size());
+    require(near(left[1], 1.0) && near(left[2], -0.5) && near(left[3], 0.25),
+            "Negative feedback or non-finite input handling incorrect");
+    for (float sample : right)
+        require(sample == 0.0f, "Non-finite input contaminated delay state");
+}
+
 void testPreparationAndBypass()
 {
     Rack rack;
@@ -235,6 +394,10 @@ int main()
         testBlockLengthsAndChannels();
         testAllEightSlots();
         testFiniteAndBounds();
+        testStereoDelayAndTails();
+        testDelayConfigurationAndReset();
+        testDelayBypassAndFeedbackBounds();
+        testMultipleDelaysAndInvalidAudio();
         std::cout << "EffectsRackCore tests passed\n";
         return 0;
     }
