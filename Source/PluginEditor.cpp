@@ -336,9 +336,9 @@ void CORESynthAudioProcessorEditor::addKnob(const juce::String& id, const juce::
     label->setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
     label->setColour(juce::Label::textColourId, muted);
     label->setJustificationType(juce::Justification::centred);
-    const bool oscillatorControl = id.startsWith("osc");
-    label->setBounds(bounds.getX() - (oscillatorControl ? 0 : 27), bounds.getBottom(),
-                     bounds.getWidth() + (oscillatorControl ? 0 : 54), 17);
+    const bool compactControl = id.startsWith("osc") || id.startsWith("macro");
+    label->setBounds(bounds.getX() - (compactControl ? 0 : 27), bounds.getBottom(),
+                     bounds.getWidth() + (compactControl ? 0 : 54), 17);
     addAndMakeVisible(label);
     attachments.push_back(std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
         processor.getAPVTS(), id, *knob));
@@ -519,6 +519,9 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
 
     addKnob("lfo_rate", "LFO RATE", { 795, 410, 68, 68 }, amber);
     addKnob("lfo_depth", "LFO DEPTH", { 898, 410, 68, 68 }, amber);
+    for (int i = 1; i <= 8; ++i)
+        addKnob("macro" + juce::String(i), "MACRO " + juce::String(i),
+                { 285 + (i - 1) * 100, 190, 72, 72 }, mint);
     addKnob("master", "MASTER", { 1030, 410, 68, 68 }, mint);
     addKnob("glide", "GLIDE", { 1030, 500, 68, 68 }, mint);
     addKnob("transpose", "TRANSPOSE", { 850, 500, 68, 68 }, mint);
@@ -538,10 +541,20 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
         const auto prefix = "mod_route" + juce::String(i);
         addChoice(prefix + "_source", "Route " + juce::String(i) + " source",
                   coresynth::modulation::sourceNames(), {});
+        auto* routeSource = choices.getLast();
         addChoice(prefix + "_destination", "Route " + juce::String(i) + " destination",
                   coresynth::modulation::destinationNames(), {});
         addChoice(prefix + "_aux_destination", "Route " + juce::String(i) + " additional target",
-                  { "None", "Sub Level", "Noise Level" }, {});
+                  { "None", "Sub", "Noise" }, {});
+        addChoice(prefix + "_macro_source", "Route " + juce::String(i) + " macro source overrides source",
+                  { "None", "Macro 1", "Macro 2", "Macro 3", "Macro 4",
+                    "Macro 5", "Macro 6", "Macro 7", "Macro 8" }, {});
+        auto* macroSource = choices.getLast();
+        macroSource->onChange = [routeSource, macroSource]
+        {
+            routeSource->setEnabled(macroSource->getSelectedItemIndex() == 0);
+        };
+        macroSource->onChange();
         addKnob(prefix + "_depth", "DEPTH", { 0, 0, 68, 55 }, violet);
     }
 
@@ -596,16 +609,19 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
             drawPanel(g, { 790.0f, 150.0f, 330.0f, 470.0f }, "REVERB", "ROOM  /  DAMPING  /  MIX", violet);
             break;
         case Page::matrix:
-            drawPanel(g, { 20.0f, 130.0f, 1120.0f, 180.0f }, "LOW FREQUENCY OSCILLATOR", "CYCLIC MODULATION SOURCE", amber);
+            drawPanel(g, { 20.0f, 130.0f, 1120.0f, 180.0f }, "MODULATION SOURCES",
+                      "LFO  /  MACRO SELECTION OVERRIDES ROUTE SOURCE", amber);
             drawPanel(g, { 20.0f, 330.0f, 1120.0f, 350.0f }, "MODULATION MATRIX", {}, mint);
-            caption(g, "SOURCE", 44, 365, 105);
-            caption(g, "DESTINATION", 156, 365, 162);
-            caption(g, "ADDITIONAL", 326, 365, 95);
-            caption(g, "DEPTH", 434, 365, 68);
-            caption(g, "SOURCE", 590, 365, 105);
-            caption(g, "DESTINATION", 702, 365, 162);
-            caption(g, "ADDITIONAL", 872, 365, 95);
-            caption(g, "DEPTH", 980, 365, 68);
+            caption(g, "SOURCE", 44, 365, 90);
+            caption(g, "DESTINATION", 140, 365, 145);
+            caption(g, "EXTRA", 291, 365, 80);
+            caption(g, "MACRO", 377, 365, 78);
+            caption(g, "DEPTH", 460, 365, 68);
+            caption(g, "SOURCE", 590, 365, 90);
+            caption(g, "DESTINATION", 686, 365, 145);
+            caption(g, "EXTRA", 837, 365, 80);
+            caption(g, "MACRO", 923, 365, 78);
+            caption(g, "DEPTH", 1006, 365, 68);
             break;
         case Page::global:
             drawPanel(g, { 20.0f, 130.0f, 1120.0f, 230.0f }, "AMPLITUDE ENVELOPE", "ADSR", violet);
@@ -671,10 +687,11 @@ void CORESynthAudioProcessorEditor::resized()
         const auto prefix = "mod_route" + juce::String(i + 1);
         const int columnX = i < 4 ? 44 : 590;
         const int rowY = 382 + (i % 4) * 76;
-        setChoice(prefix + "_source", { columnX, rowY, 105, 28 });
-        setChoice(prefix + "_destination", { columnX + 112, rowY, 162, 28 });
-        setChoice(prefix + "_aux_destination", { columnX + 282, rowY, 95, 28 });
-        setKnob(prefix + "_depth", { columnX + 390, rowY - 5, 68, 55 });
+        setChoice(prefix + "_source", { columnX, rowY, 90, 28 });
+        setChoice(prefix + "_destination", { columnX + 96, rowY, 145, 28 });
+        setChoice(prefix + "_aux_destination", { columnX + 247, rowY, 80, 28 });
+        setChoice(prefix + "_macro_source", { columnX + 333, rowY, 78, 28 });
+        setKnob(prefix + "_depth", { columnX + 416, rowY - 5, 68, 55 });
     }
     for (int i = 0; i < 2; ++i)
     {
@@ -733,7 +750,8 @@ bool CORESynthAudioProcessorEditor::isVisibleOnPage(const juce::String& id, Page
         case Page::effects:
             return id.startsWith("fx_");
         case Page::matrix:
-            return id.startsWith("mx_") || id.startsWith("lfo_") || id.startsWith("mod_route");
+            return id.startsWith("mx_") || id.startsWith("lfo_")
+                || id.startsWith("macro") || id.startsWith("mod_route");
         case Page::global:
             return id == "attack" || id == "decay" || id == "sustain" || id == "release"
                 || id == "glide" || id == "transpose" || id == "bend_range" || id == "master";
@@ -812,8 +830,8 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
         const juce::StringArray envIds { "attack", "decay", "sustain", "release" };
         for (int i = 0; i < envIds.size(); ++i)
             moveKnob(envIds[i], { 125 + i * 235, 220, 90, 90 });
-        moveKnob("lfo_rate", { 438, 190, 90, 90 });
-        moveKnob("lfo_depth", { 623, 190, 90, 90 });
+        moveKnob("lfo_rate", { 38, 190, 72, 72 });
+        moveKnob("lfo_depth", { 138, 190, 72, 72 });
     }
     presetFamilyFilter.setVisible(page == Page::presets);
     presetGenreFilter.setVisible(page == Page::presets);

@@ -65,5 +65,11 @@ if(CORE_SYNTH_BUILD_TESTS)
     juce_add_console_app(CORESynthTests PRODUCT_NAME "CORE_SYNTH_Tests")
     target_sources(CORESynthTests PRIVATE Tests/SynthTests.cpp)
     target_link_libraries(CORESynthTests PRIVATE CORESynth juce::juce_audio_utils juce::juce_dsp)
+    add_executable(CORESynthWavetableTests
+        Source/Engines/Wavetable/WavetableCore.cpp
+        Tests/WavetableCoreTests.cpp)
+    target_compile_features(CORESynthWavetableTests PRIVATE cxx_std_17)
+    add_dependencies(CORESynthTests CORESynthWavetableTests)
     add_test(NAME CORESynthTests COMMAND CORESynthTests)
+    add_test(NAME CORESynthWavetableTests COMMAND CORESynthWavetableTests)
 endif()

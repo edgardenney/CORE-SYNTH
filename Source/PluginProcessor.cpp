@@ -10,6 +10,27 @@ float parameterValue(juce::AudioProcessorValueTreeState& p, const char* id)
     return p.getRawParameterValue(id)->load();
 }
 
+float routeSourceValue(int source, int macroSource, float macroValue,
+                       float lfo, float envelope, float velocity)
+{
+    if (macroSource != 0)
+        return macroValue;
+    switch (static_cast<coresynth::modulation::Source>(source))
+    {
+        case coresynth::modulation::Source::lfo: return lfo;
+        case coresynth::modulation::Source::envelope: return envelope;
+        case coresynth::modulation::Source::velocity: return velocity;
+        case coresynth::modulation::Source::none: break;
+    }
+    return 0.0f;
+}
+
+float selectedMacroValue(const coresynth::modulation::MacroSnapshot& macros, int source)
+{
+    return source > 0 && source <= coresynth::modulation::macroCount
+        ? macros.values[static_cast<std::size_t>(source - 1)] : 0.0f;
+}
+
 void publishPeak(std::atomic<float>& destination, float peak)
 {
     auto current = destination.load(std::memory_order_relaxed);
@@ -117,6 +138,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout CORESynthAudioProcessor::cre
             "Mod Route " + juce::String(static_cast<int>(i + 1)) + " Additional Destination",
             coresynth::modulation::auxiliaryDestinationNames(), 0));
 
+    for (std::size_t i = 0; i < coresynth::modulation::macroParameterIds.size(); ++i)
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+            coresynth::modulation::macroParameterIds[i], "Macro " + juce::String(static_cast<int>(i + 1)),
+            0.0f, 1.0f, 0.0f));
+    for (std::size_t i = 0; i < coresynth::modulation::macroSourceParameterIds.size(); ++i)
+        parameters.push_back(std::make_unique<juce::AudioParameterChoice>(
+            coresynth::modulation::macroSourceParameterIds[i],
+            "Mod Route " + juce::String(static_cast<int>(i + 1)) + " Macro Source",
+            coresynth::modulation::macroSourceNames(), 0));
+
     return { parameters.begin(), parameters.end() };
 }
 
@@ -124,10 +155,15 @@ CORESynthAudioProcessor::CORESynthAudioProcessor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       apvts(*this, nullptr, "PARAMETERS", createParameters())
 {
+    for (std::size_t i = 0; i < macroParameters.size(); ++i)
+        macroParameters[i] = apvts.getRawParameterValue(coresynth::modulation::macroParameterIds[i]);
+    for (std::size_t i = 0; i < macroSourceParameters.size(); ++i)
+        macroSourceParameters[i] = apvts.getRawParameterValue(coresynth::modulation::macroSourceParameterIds[i]);
     for (int i = 0; i < 16; ++i)
     {
         auto* voice = new SynthVoice();
         voice->parameters = &apvts;
+        voice->macros = &macroSnapshot;
         synthesiser.addVoice(voice);
     }
     synthesiser.addSound(new SynthSound());
@@ -175,6 +211,10 @@ void CORESynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
 {
     juce::ScopedNoDenormals noDenormals;
     buffer.clear();
+    for (std::size_t i = 0; i < macroParameters.size(); ++i)
+        macroSnapshot.values[i] = macroParameters[i]->load(std::memory_order_relaxed);
+    for (std::size_t i = 0; i < macroSourceParameters.size(); ++i)
+        macroSnapshot.sources[i] = static_cast<int>(macroSourceParameters[i]->load(std::memory_order_relaxed));
     synthesiser.renderNextBlock(buffer, midi, 0, buffer.getNumSamples());
 
     float globalEnvelope = 0.0f;
@@ -191,8 +231,8 @@ void CORESynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
 
     struct Route
     {
-        int source, destination, auxiliaryDestination;
-        float depth;
+        int source, destination, auxiliaryDestination, macroSource;
+        float depth, macroValue;
     };
     Route routes[coresynth::modulation::routeCount];
     for (std::size_t i = 0; i < coresynth::modulation::sourceParameterIds.size(); ++i)
@@ -201,7 +241,9 @@ void CORESynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
             static_cast<int>(parameterValue(apvts, coresynth::modulation::sourceParameterIds[i])),
             static_cast<int>(parameterValue(apvts, coresynth::modulation::destinationParameterIdsByRoute[i])),
             static_cast<int>(parameterValue(apvts, coresynth::modulation::auxiliaryDestinationParameterIdsByRoute[i])),
-            parameterValue(apvts, coresynth::modulation::depthParameterIds[i])
+            macroSnapshot.sources[i],
+            parameterValue(apvts, coresynth::modulation::depthParameterIds[i]),
+            selectedMacroValue(macroSnapshot, macroSnapshot.sources[i])
         };
     }
 
@@ -210,19 +252,12 @@ void CORESynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         std::array<float, static_cast<int>(coresynth::modulation::Destination::count)> result {};
         for (const auto& route : routes)
         {
-            if (route.source == static_cast<int>(coresynth::modulation::Source::none)
-                || route.destination <= static_cast<int>(coresynth::modulation::Destination::none)
+            if (route.destination <= static_cast<int>(coresynth::modulation::Destination::none)
                 || route.destination >= static_cast<int>(coresynth::modulation::Destination::count))
                 continue;
 
-            float source = 0.0f;
-            switch (static_cast<coresynth::modulation::Source>(route.source))
-            {
-                case coresynth::modulation::Source::lfo: source = lfo; break;
-                case coresynth::modulation::Source::envelope: source = globalEnvelope; break;
-                case coresynth::modulation::Source::velocity: source = globalVelocity; break;
-                case coresynth::modulation::Source::none: break;
-            }
+            const auto source = routeSourceValue(route.source, route.macroSource, route.macroValue,
+                                                 lfo, globalEnvelope, globalVelocity);
             result[static_cast<std::size_t>(route.destination)] += source * route.depth;
         }
         for (auto& value : result)
@@ -421,6 +456,10 @@ void CORESynthAudioProcessor::loadFactoryPreset(int index)
     set("noise_level", 0.0f);
     for (const auto* id : coresynth::modulation::auxiliaryDestinationParameterIdsByRoute)
         set(id, 0.0f);
+    for (const auto* id : coresynth::modulation::macroParameterIds)
+        set(id, 0.0f);
+    for (const auto* id : coresynth::modulation::macroSourceParameterIds)
+        set(id, 0.0f);
     set("fx_drive", bass ? 0.25f + brightness * 0.4f : brightness * 0.45f);
     set("fx_drive_mix", bass ? 0.2f + brightness * 0.35f : brightness * 0.2f);
     set("fx_delay_time", role == coresynth::PresetRole::sequence
@@ -461,6 +500,12 @@ void CORESynthAudioProcessor::setStateInformation(const void* data, int size)
             if (!state.getChildWithProperty("id", id).isValid())
                 missingParameters.add(id);
         for (const auto* id : coresynth::modulation::auxiliaryDestinationParameterIdsByRoute)
+            if (!state.getChildWithProperty("id", id).isValid())
+                missingParameters.add(id);
+        for (const auto* id : coresynth::modulation::macroParameterIds)
+            if (!state.getChildWithProperty("id", id).isValid())
+                missingParameters.add(id);
+        for (const auto* id : coresynth::modulation::macroSourceParameterIds)
             if (!state.getChildWithProperty("id", id).isValid())
                 missingParameters.add(id);
 
@@ -623,7 +668,9 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
             static_cast<int>(parameterValue(*parameters, coresynth::modulation::sourceParameterIds[i])),
             static_cast<int>(parameterValue(*parameters, coresynth::modulation::destinationParameterIdsByRoute[i])),
             static_cast<int>(parameterValue(*parameters, coresynth::modulation::auxiliaryDestinationParameterIdsByRoute[i])),
-            parameterValue(*parameters, coresynth::modulation::depthParameterIds[i])
+            macros != nullptr ? macros->sources[i] : 0,
+            parameterValue(*parameters, coresynth::modulation::depthParameterIds[i]),
+            macros != nullptr ? selectedMacroValue(*macros, macros->sources[i]) : 0.0f
         };
     }
     OscillatorSettings oscillators[4];
@@ -687,17 +734,8 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
         float noiseLevelModulation = 0.0f;
         for (const auto& route : routes)
         {
-            if (route.source == static_cast<int>(coresynth::modulation::Source::none))
-                continue;
-
-            float source = 0.0f;
-            switch (static_cast<coresynth::modulation::Source>(route.source))
-            {
-                case coresynth::modulation::Source::lfo: source = lfo; break;
-                case coresynth::modulation::Source::envelope: source = envelope; break;
-                case coresynth::modulation::Source::velocity: source = noteVelocity; break;
-                case coresynth::modulation::Source::none: break;
-            }
+            const auto source = routeSourceValue(route.source, route.macroSource, route.macroValue,
+                                                 lfo, envelope, noteVelocity);
             if (route.destination > static_cast<int>(coresynth::modulation::Destination::none)
                 && route.destination < static_cast<int>(coresynth::modulation::Destination::count))
                 routeModulation[route.destination] += source * route.depth;

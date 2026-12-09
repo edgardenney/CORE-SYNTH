@@ -26,6 +26,7 @@ public:
     float getVelocityForModulation() const { return noteVelocity; }
 
     juce::AudioProcessorValueTreeState* parameters = nullptr;
+    const coresynth::modulation::MacroSnapshot* macros = nullptr;
 
 private:
     struct OscillatorSettings
@@ -36,8 +37,8 @@ private:
 
     struct ModulationRoute
     {
-        int source, destination, auxiliaryDestination;
-        float depth;
+        int source, destination, auxiliaryDestination, macroSource;
+        float depth, macroValue;
     };
 
     enum class EnvelopeStage { idle, attack, decay, sustain, release };
@@ -101,6 +102,9 @@ public:
 
 private:
     juce::AudioProcessorValueTreeState apvts;
+    coresynth::modulation::MacroSnapshot macroSnapshot;
+    std::array<std::atomic<float>*, coresynth::modulation::macroCount> macroParameters {};
+    std::array<std::atomic<float>*, coresynth::modulation::routeCount> macroSourceParameters {};
     juce::Synthesiser synthesiser;
     juce::SmoothedValue<float> masterGain;
     juce::dsp::Reverb reverb;

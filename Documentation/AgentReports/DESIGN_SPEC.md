@@ -22,6 +22,10 @@ granular engines remain future work until implemented and tested.
 The user also requested filter panels the same size as the OSC panels, freeing
 room for useful functions. The current compact layout places the existing
 ADSR and LFO controls beside the filters.
+The later OSC display reference shows stacked wavetable frames, sampled-audio
+waveforms and noise visualization. Implement original graphics driven by the
+actual table/sample/noise data and selected position; do not present the
+existing fixed waveform preview as a working wavetable or sample display.
 
 ## User-provided modulation reference
 
@@ -34,9 +38,9 @@ destinations; routes need editable depth and clear assignment feedback.
 Implement an original, readable layout and behavior rather than copying the
 reference's exact graphics or arrangement.
 
-The current build only has one LFO, one ADSR envelope, velocity, and eight
-assignable routes. Multiple LFOs/envelopes, custom MSEG, and an assignable
-macro bank remain future work; do not imply they are already present.
+The current build has one LFO, one ADSR envelope, velocity, eight assignable
+routes and eight macros. Multiple LFOs/envelopes and custom MSEG remain future
+work; do not imply they are already present.
 The user's later references also depict an on-screen keyboard, clip/arp,
 transpose, scale, swing, and portamento controls. These are references for
 future functional design, not claims that a sequencer, arpeggiator, scale

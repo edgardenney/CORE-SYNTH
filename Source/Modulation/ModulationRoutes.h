@@ -6,6 +6,20 @@
 namespace coresynth::modulation
 {
 inline constexpr int routeCount = 8;
+inline constexpr int macroCount = 8;
+inline constexpr std::array<const char*, macroCount> macroParameterIds {
+    "macro1", "macro2", "macro3", "macro4", "macro5", "macro6", "macro7", "macro8"
+};
+inline constexpr std::array<const char*, routeCount> macroSourceParameterIds {
+    "mod_route1_macro_source", "mod_route2_macro_source", "mod_route3_macro_source", "mod_route4_macro_source",
+    "mod_route5_macro_source", "mod_route6_macro_source", "mod_route7_macro_source", "mod_route8_macro_source"
+};
+
+struct MacroSnapshot
+{
+    std::array<float, macroCount> values {};
+    std::array<int, routeCount> sources {};
+};
 inline constexpr std::array<const char*, routeCount> sourceParameterIds {
     "mod_route1_source", "mod_route2_source", "mod_route3_source", "mod_route4_source",
     "mod_route5_source", "mod_route6_source", "mod_route7_source", "mod_route8_source"
@@ -59,6 +73,12 @@ inline constexpr std::array<const char*, static_cast<int>(Destination::count)> d
 inline juce::StringArray sourceNames()
 {
     return { "Off", "LFO", "Envelope", "Velocity" };
+}
+
+inline juce::StringArray macroSourceNames()
+{
+    return { "None", "Macro 1", "Macro 2", "Macro 3", "Macro 4",
+             "Macro 5", "Macro 6", "Macro 7", "Macro 8" };
 }
 
 inline juce::StringArray destinationNames()

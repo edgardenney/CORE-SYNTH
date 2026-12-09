@@ -11,6 +11,9 @@ Inventory of code actually present in the inspected working project:
   and editable on MIX for compatibility with existing projects.
 - Harmonic is a fixed small additive sum. Texture A/B are experimental formulas,
   not general spectral, wavetable, sample or granular engines.
+- A standalone wavetable DSP core with two built-in frames and antialias
+  tables has focused tests, but is not yet connected to the plugin's
+  oscillator controls, sound rendering or visual display.
 - Two serial state-variable filters; ADSR and one LFO.
 - Per-oscillator level/detune/pan, master output, glide, transpose and pitch
   bend; drive, delay and JUCE reverb.
@@ -29,9 +32,11 @@ Inventory of code actually present in the inspected working project:
 - The user clarified that mapping means internal modulation assignment. The
   reference additionally requests an assignable macro bank, multiple
   LFO/envelope sources, custom path/MSEG shapes and performance sources. The
-  current implementation remains one LFO, one ADSR, velocity and eight routes;
-  the expanded modulation system is not yet implemented. External MIDI Learn
-  was a misinterpretation and is not in the confirmed scope.
+  current implementation has one LFO, one ADSR, velocity, eight macros and
+  eight routes. A selected macro overrides that route's legacy source and may
+  control multiple destinations via multiple routes. Multiple LFOs/envelopes
+  and MSEG remain future work. External MIDI Learn was a misinterpretation and
+  is not in the confirmed scope.
 - OSC, MIX, FX, MATRIX, GLOBAL and PRESETS UI pages; the factory catalog
   defines 200 named/genre-tagged presets and generates parameters
   algorithmically from metadata.

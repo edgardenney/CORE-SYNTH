@@ -423,7 +423,170 @@ void testSubAndNoiseModulation()
                 && rms(routedAudio, 3000, 7000) > 0.005f,
                 "Auxiliary modulation destination must control its dedicated generator");
     }
+}
 
+void testMacroModulation()
+    {
+        CORESynthAudioProcessor reference, routed, zeroMacro;
+        for (auto* synth : { &reference, &routed, &zeroMacro })
+        {
+            init(*synth, 48000.0);
+            set(*synth, "osc1_level", 0.0f);
+            set(*synth, "sustain", 1.0f);
+        }
+        set(reference, "osc1_level", 0.5f);
+        set(reference, "sub_level", 0.5f);
+        set(reference, "master", 0.5f);
+        for (auto* synth : { &routed, &zeroMacro })
+        {
+            set(*synth, "mod_route1_source", 3.0f);
+            set(*synth, "mod_route1_macro_source", 8.0f);
+            set(*synth, "mod_route1_destination", 1.0f);
+            set(*synth, "mod_route1_aux_destination", 1.0f);
+            set(*synth, "mod_route1_depth", 1.0f);
+            set(*synth, "mod_route2_source", 0.0f);
+            set(*synth, "mod_route2_macro_source", 8.0f);
+            set(*synth, "mod_route2_destination", static_cast<float>(coresynth::modulation::Destination::master));
+            set(*synth, "mod_route2_depth", -1.0f);
+        }
+        set(routed, "macro8", 0.5f);
+        const auto expected = render(reference, 8000, 69, 1.0f);
+        const auto actual = render(routed, 8000, 69, 1.0f);
+        const auto silent = render(zeroMacro, 8000, 69, 1.0f);
+        require(rms(expected, 3000, 7000) > 0.01f && rms(silent, 3000, 7000) < 0.000001f,
+                "A selected zero macro must override the legacy source for voice and auxiliary destinations");
+        for (int channel = 0; channel < 2; ++channel)
+            for (int i = 0; i < actual.getNumSamples(); ++i)
+                require(std::abs(actual.getSample(channel, i) - expected.getSample(channel, i)) < 0.00001f,
+                        "One macro must drive voice, auxiliary and global master routes with signed depth");
+        require(std::abs(routed.getAPVTS().getRawParameterValue("osc1_level")->load()) < 0.000001f
+                && std::abs(routed.getAPVTS().getRawParameterValue("sub_level")->load()) < 0.000001f
+                && std::abs(routed.getAPVTS().getRawParameterValue("master")->load() - 1.0f) < 0.000001f,
+                "Macro modulation must not mutate target parameters");
+
+        CORESynthAudioProcessor noiseOn, noiseOff;
+        for (auto* synth : { &noiseOn, &noiseOff })
+        {
+            init(*synth, 48000.0);
+            silenceOscillators(*synth);
+            set(*synth, "noise_level", 0.5f);
+            set(*synth, "mod_route1_macro_source", 1.0f);
+            set(*synth, "mod_route1_aux_destination", 2.0f);
+            set(*synth, "mod_route1_depth", -1.0f);
+        }
+        set(noiseOff, "macro1", 0.5f);
+        const auto audibleNoise = render(noiseOn, 8000, 69, 1.0f);
+        const auto mutedNoise = render(noiseOff, 8000, 69, 1.0f);
+        require(rms(audibleNoise, 3000, 7000) > 0.005f && rms(mutedNoise, 3000, 7000) < 0.000001f,
+                "Negative macro depth must attenuate the noise auxiliary destination");
+
+        CORESynthAudioProcessor directFx, routedFx, legacy;
+        for (auto* synth : { &directFx, &routedFx, &legacy })
+        {
+            init(*synth, 48000.0);
+            set(*synth, "fx_drive_mix", 1.0f);
+            set(*synth, "sustain", 1.0f);
+        }
+        set(directFx, "fx_drive", 0.5f);
+        set(routedFx, "macro1", 0.5f);
+        for (auto* synth : { &routedFx, &legacy })
+        {
+            set(*synth, "mod_route1_source", 3.0f);
+            set(*synth, "mod_route1_destination", static_cast<float>(coresynth::modulation::Destination::drive));
+            set(*synth, "mod_route1_depth", 1.0f);
+        }
+        set(routedFx, "mod_route1_macro_source", 1.0f);
+        const auto directAudio = render(directFx, 8000, 69, 1.0f);
+        const auto routedAudio = render(routedFx, 8000, 69, 1.0f);
+        const auto legacyAudio = render(legacy, 8000, 69, 1.0f);
+        double legacyDifference = 0.0;
+        for (int i = 3000; i < 7000; ++i)
+        {
+            require(std::abs(directAudio.getSample(0, i) - routedAudio.getSample(0, i)) < 0.00001f,
+                    "Macro override must control global effect destinations");
+            legacyDifference += std::abs(directAudio.getSample(0, i) - legacyAudio.getSample(0, i));
+        }
+        require(legacyDifference > 1.0, "None macro source must retain legacy velocity modulation");
+    }
+
+void testMacroParametersAndState()
+    {
+        CORESynthAudioProcessor source, restored;
+        auto* legacySource = dynamic_cast<juce::AudioParameterChoice*>(source.getAPVTS().getParameter("mod_route1_source"));
+        auto* legacyDestination = dynamic_cast<juce::AudioParameterChoice*>(source.getAPVTS().getParameter("mod_route1_destination"));
+        auto* auxiliary = dynamic_cast<juce::AudioParameterChoice*>(source.getAPVTS().getParameter("mod_route1_aux_destination"));
+        auto* macroSource = dynamic_cast<juce::AudioParameterChoice*>(source.getAPVTS().getParameter("mod_route1_macro_source"));
+        require(legacySource != nullptr && legacySource->choices.size() == 4
+                && legacyDestination != nullptr && legacyDestination->choices.size() == 30
+                && auxiliary != nullptr && auxiliary->choices.size() == 3
+                && macroSource != nullptr && macroSource->choices.size() == 9 && macroSource->getIndex() == 0,
+                "Macro selector must be separate and preserve all legacy choice ranges");
+        legacySource->setValueNotifyingHost(2.0f / 3.0f);
+        legacyDestination->setValueNotifyingHost(15.0f / 29.0f);
+        auxiliary->setValueNotifyingHost(0.5f);
+        require(legacySource->getIndex() == 2 && legacyDestination->getIndex() == 15
+                && auxiliary->getIndex() == 1, "Existing normalized choice automation must retain its indices");
+
+        for (std::size_t i = 0; i < coresynth::modulation::macroParameterIds.size(); ++i)
+        {
+            const auto* valueId = coresynth::modulation::macroParameterIds[i];
+            const auto* choiceId = coresynth::modulation::macroSourceParameterIds[i];
+            require(std::abs(source.getAPVTS().getRawParameterValue(valueId)->load()) < 0.000001f
+                    && std::abs(source.getAPVTS().getRawParameterValue(choiceId)->load()) < 0.000001f,
+                    "All macro values and selectors must default to zero");
+            set(source, valueId, static_cast<float>(i + 1) / 10.0f);
+            set(source, choiceId, static_cast<float>(i + 1));
+            set(restored, valueId, 1.0f);
+            set(restored, choiceId, 8.0f);
+        }
+        juce::MemoryBlock state;
+        source.getStateInformation(state);
+        restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+        for (std::size_t i = 0; i < coresynth::modulation::macroParameterIds.size(); ++i)
+            require(std::abs(restored.getAPVTS().getRawParameterValue(coresynth::modulation::macroParameterIds[i])->load()
+                             - static_cast<float>(i + 1) / 10.0f) < 0.00001f
+                    && std::abs(restored.getAPVTS().getRawParameterValue(coresynth::modulation::macroSourceParameterIds[i])->load()
+                                - static_cast<float>(i + 1)) < 0.000001f,
+                    "Macro values and selectors must round-trip in state");
+
+        auto oldState = source.getAPVTS().copyState();
+        for (const auto* id : coresynth::modulation::macroParameterIds)
+            oldState.removeChild(oldState.getChildWithProperty("id", id), nullptr);
+        for (const auto* id : coresynth::modulation::macroSourceParameterIds)
+            oldState.removeChild(oldState.getChildWithProperty("id", id), nullptr);
+        juce::MemoryBlock oldData;
+        if (auto xml = oldState.createXml())
+            juce::AudioProcessor::copyXmlToBinary(*xml, oldData);
+        restored.setStateInformation(oldData.getData(), static_cast<int>(oldData.getSize()));
+        for (std::size_t i = 0; i < coresynth::modulation::macroParameterIds.size(); ++i)
+        {
+            require(std::abs(restored.getAPVTS().getRawParameterValue(coresynth::modulation::macroParameterIds[i])->load()) < 0.000001f
+                    && std::abs(restored.getAPVTS().getRawParameterValue(coresynth::modulation::macroSourceParameterIds[i])->load()) < 0.000001f,
+                    "Missing macro parameters must reset when restoring an older state");
+        }
+        auto partialState = source.getAPVTS().copyState();
+        partialState.removeChild(partialState.getChildWithProperty("id", "macro1"), nullptr);
+        partialState.removeChild(partialState.getChildWithProperty("id", "mod_route2_macro_source"), nullptr);
+        set(restored, "macro1", 1.0f);
+        set(restored, "mod_route2_macro_source", 8.0f);
+        juce::MemoryBlock partialData;
+        if (auto xml = partialState.createXml())
+            juce::AudioProcessor::copyXmlToBinary(*xml, partialData);
+        restored.setStateInformation(partialData.getData(), static_cast<int>(partialData.getSize()));
+        require(std::abs(restored.getAPVTS().getRawParameterValue("macro1")->load()) < 0.000001f
+                && std::abs(restored.getAPVTS().getRawParameterValue("mod_route2_macro_source")->load()) < 0.000001f
+                && std::abs(restored.getAPVTS().getRawParameterValue("macro2")->load() - 0.2f) < 0.000001f
+                && std::abs(restored.getAPVTS().getRawParameterValue("mod_route1_macro_source")->load() - 1.0f) < 0.000001f,
+                "Partially missing macro state must reset only missing parameters");
+        source.loadFactoryPreset(0);
+        for (std::size_t i = 0; i < coresynth::modulation::macroParameterIds.size(); ++i)
+            require(std::abs(source.getAPVTS().getRawParameterValue(coresynth::modulation::macroParameterIds[i])->load()) < 0.000001f
+                    && std::abs(source.getAPVTS().getRawParameterValue(coresynth::modulation::macroSourceParameterIds[i])->load()) < 0.000001f,
+                    "Factory preset loading must reset all macro values and selectors");
+    }
+
+void testSubAndNoiseSimultaneousModulation()
+{
     CORESynthAudioProcessor legacyOnly, auxiliaryOnly, simultaneous;
     for (auto* synth : { &legacyOnly, &auxiliaryOnly, &simultaneous })
     {
@@ -691,9 +854,11 @@ void testEditor()
     for (int i = 1; i <= coresynth::modulation::routeCount; ++i)
     {
         const auto prefix = "mod_route" + juce::String(i);
+        sliders.add("macro" + juce::String(i));
         combos.add(prefix + "_source");
         combos.add(prefix + "_destination");
         combos.add(prefix + "_aux_destination");
+        combos.add(prefix + "_macro_source");
     }
 
     std::vector<std::pair<juce::String, juce::Rectangle<int>>> visibleControls;
@@ -855,18 +1020,33 @@ void testEditor()
             "Modulation route source, destination and depth controls must be visible");
     visibleControls.clear();
     for (int i = 1; i <= coresynth::modulation::routeCount; ++i)
-        for (const auto* suffix : { "_source", "_destination", "_aux_destination", "_depth" })
+        for (const auto* suffix : { "_source", "_destination", "_aux_destination", "_macro_source", "_depth" })
         {
             const auto id = "mod_route" + juce::String(i) + suffix;
             auto* control = findComponent(*editor, id);
             require(control != nullptr && control->isVisible(), "Modulation controls must be visible");
             checkLayout(*control, id);
         }
-    require(lfoRate->isVisible() && lfoRate->getX() == 438,
+    require(lfoRate->isVisible() && lfoRate->getX() == 38,
             "LFO controls must return to the modulation page layout");
+    for (int i = 1; i <= coresynth::modulation::macroCount; ++i)
+    {
+        const auto id = "macro" + juce::String(i);
+        auto* macro = findComponent(*editor, id);
+        require(macro != nullptr && macro->isVisible(), "Macro controls must be visible");
+        checkLayout(*macro, id);
+    }
     routeSource->setSelectedItemIndex(3, juce::sendNotificationSync);
     routeDestination->setSelectedItemIndex(1, juce::sendNotificationSync);
     routeAux->setSelectedItemIndex(2, juce::sendNotificationSync);
+    auto* routeMacro = dynamic_cast<juce::ComboBox*>(findComponent(*editor, "mod_route1_macro_source"));
+    require(routeMacro != nullptr, "Macro source selector must exist");
+    routeMacro->setSelectedItemIndex(1, juce::sendNotificationSync);
+    require(!routeSource->isEnabled()
+            && std::abs(synth.getAPVTS().getRawParameterValue("mod_route1_macro_source")->load() - 1.0f) < 0.001f,
+            "Selecting a macro must override and disable the legacy source selector");
+    routeMacro->setSelectedItemIndex(0, juce::sendNotificationSync);
+    require(routeSource->isEnabled(), "Legacy source selector must reactivate when macro is disabled");
     routeDepth->setValue(-0.5, juce::sendNotificationSync);
     require(synth.getAPVTS().getRawParameterValue("mod_route1_source")->load() == 3.0f
             && synth.getAPVTS().getRawParameterValue("mod_route1_destination")->load() == 1.0f
@@ -931,6 +1111,9 @@ int main(int argc, char* argv[])
         testAssignableModulationRoute();
         testSubAndNoiseGenerators();
         testSubAndNoiseModulation();
+        testSubAndNoiseSimultaneousModulation();
+        testMacroModulation();
+        testMacroParametersAndState();
         testMasterOutputMeter();
         testSampleRatesAndState();
         testMixAndEffects();
