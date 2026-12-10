@@ -1687,6 +1687,93 @@ void testPulseWidth()
             "Pulse width must support asymmetric square waves");
 }
 
+void testHaloModulator()
+{
+    using namespace coresynth::modulation;
+    require(haloQuantise(3.4f, 0) == 3.4f && haloQuantise(3.4f, 1) == 3.0f
+                && haloQuantise(4.0f, 3) == 3.0f && haloQuantise(13.0f, 2) == 12.0f
+                && haloQuantise(6.0f, 4) == 5.0f,
+            "HALO quantiser must snap to the selected scale");
+
+    HaloSequencer::Settings settings;
+    settings.range = 0;
+    settings.stages = 3;
+    settings.loopStage = 2;
+    for (int i = 0; i < haloStageCount; ++i)
+    {
+        settings.times[static_cast<std::size_t>(i)] = 0.0f;
+        settings.levels[static_cast<std::size_t>(i)] = static_cast<float>(i) * 0.25f;
+    }
+    HaloSequencer sequencer;
+    sequencer.noteOn(settings);
+    std::array<int, haloStageCount> visits {};
+    for (int i = 0; i < 4800; ++i)
+    {
+        const auto value = sequencer.process(settings, 48000.0);
+        ++visits[static_cast<std::size_t>(sequencer.getStage())];
+        require(std::abs(value - settings.levels[static_cast<std::size_t>(sequencer.getStage())]) < 1.0e-6f,
+                "Unslewed HALO output must equal the current stage level");
+    }
+    require(visits[0] > 0 && visits[0] < 600 && visits[1] > 1500 && visits[2] > 1500 && visits[3] == 0,
+            "HALO loop must play stage 1 once, then cycle from the LOOP stage within STAGES");
+
+    settings.mode = 1;
+    sequencer.noteOn(settings);
+    for (int i = 0; i < 4800; ++i)
+        sequencer.process(settings, 48000.0);
+    require(sequencer.getStage() == 2 && sequencer.getValue() == 0.5f,
+            "HALO once mode must hold the last stage");
+
+    settings.mode = 0;
+    settings.slew = 1.0f;
+    settings.levels[0] = 0.0f;
+    settings.levels[1] = 1.0f;
+    sequencer.noteOn(settings);
+    bool between = false;
+    for (int i = 0; i < 960; ++i)
+    {
+        const auto value = sequencer.process(settings, 48000.0);
+        between = between || (sequencer.getStage() == 1 && value > 0.1f && value < 0.9f);
+    }
+    require(between, "HALO slew must glide between stage levels");
+
+    const auto zeroCrossings = [](const juce::AudioBuffer<float>& audio, int start, int end)
+    {
+        int count = 0;
+        for (int i = start + 1; i < end; ++i)
+            if ((audio.getSample(0, i - 1) < 0.0f) != (audio.getSample(0, i) < 0.0f))
+                ++count;
+        return count;
+    };
+    const auto prepare = [](CORESynthAudioProcessor& synth)
+    {
+        init(synth, 48000.0);
+        set(synth, "sustain", 1.0f);
+        set(synth, "halo_range", 0.0f);
+        for (int i = 0; i < haloStageCount; ++i)
+            set(synth, haloLevelId(i).toRawUTF8(), 1.0f);
+    };
+    CORESynthAudioProcessor dry, pitched, gated;
+    prepare(dry);
+    prepare(pitched);
+    prepare(gated);
+    set(pitched, "halo_pitch", 12.0f);
+    set(pitched, "halo_quantise", 0.0f);
+    set(gated, "halo_amp", 1.0f);
+    for (int i = 0; i < haloStageCount; ++i)
+        set(gated, haloLevelId(i).toRawUTF8(), 0.0f);
+    const auto dryAudio = render(dry, 9600, 57, 1.0f);
+    const auto pitchedAudio = render(pitched, 9600, 57, 1.0f);
+    const auto gatedAudio = render(gated, 9600, 57, 1.0f);
+    const auto dryCrossings = zeroCrossings(dryAudio, 2400, 9600);
+    const auto pitchedCrossings = zeroCrossings(pitchedAudio, 2400, 9600);
+    require(pitchedCrossings > dryCrossings * 18 / 10 && pitchedCrossings < dryCrossings * 22 / 10,
+            "HALO PITCH output must transpose the voice by its depth");
+    require(rms(dryAudio, 2400, 9600) > 0.01f && rms(gatedAudio, 2400, 9600) < rms(dryAudio, 2400, 9600) * 0.01f,
+            "HALO VCA output must close the voice on zero-level stages");
+    require(dry.getHaloDisplayStage() >= 0, "HALO display must report the playing stage");
+}
+
 void testAssignableModulationRoute()
 {
     CORESynthAudioProcessor dry, modulated;
@@ -2912,6 +2999,36 @@ void testEditor()
     require(findComponent(*editor, "lfo_shape")->isVisible() == false
             && findComponent(*editor, "lfo2_rate")->isVisible() == false,
             "MOD-only LFO controls must not appear on the matrix page");
+    auto* modularTab = dynamic_cast<juce::Button*>(findComponent(*editor, "tab_modular"));
+    require(modularTab != nullptr, "MODULAR page must exist");
+    modularTab->onClick();
+    require(!routeSource->isVisible() && master->isVisible(),
+            "MODULAR page must hide matrix controls and keep the master volume");
+    visibleControls.clear();
+    {
+        auto haloIds = coresynth::modulation::haloParameterIds();
+        haloIds.add("halo_display");
+        for (const auto& id : haloIds)
+        {
+            auto* control = findComponent(*editor, id);
+            require(control != nullptr && control->isVisible(),
+                    ("HALO-16 control must be visible: " + id).toStdString().c_str());
+            checkLayout(*control, id);
+        }
+        auto* level = dynamic_cast<juce::Slider*>(findComponent(*editor, "halo_v5"));
+        require(level != nullptr, "HALO level must be a knob");
+        level->setValue(0.9, juce::sendNotificationSync);
+        require(std::abs(synth.getAPVTS().getRawParameterValue("halo_v5")->load() - 0.9f) < 0.001f,
+                "HALO level knob must update its parameter");
+        auto* mode = dynamic_cast<juce::ComboBox*>(findComponent(*editor, "halo_mode"));
+        require(mode != nullptr, "HALO mode must be a selector");
+        mode->setSelectedItemIndex(2, juce::sendNotificationSync);
+        require(synth.getAPVTS().getRawParameterValue("halo_mode")->load() == 2.0f,
+                "HALO mode selector must update its parameter");
+    }
+    matrixTab->onClick();
+    require(!findComponent(*editor, "halo_v1")->isVisible() && !findComponent(*editor, "halo_display")->isVisible(),
+            "HALO-16 controls must only appear on the MODULAR page");
     auto* globalTab = dynamic_cast<juce::Button*>(findComponent(*editor, "tab_global"));
     require(globalTab != nullptr, "Global page must exist");
     globalTab->onClick();
@@ -3320,6 +3437,7 @@ int main(int argc, char* argv[])
         testSawAntialiasing();
         testPulseWidth();
         testAssignableModulationRoute();
+        testHaloModulator();
         testModulationSources();
         testSubAndNoiseGenerators();
         testSubAndNoiseModulation();

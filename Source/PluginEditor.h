@@ -19,7 +19,24 @@ private:
 #if defined(CORE_SYNTH_TESTING)
     friend struct CORESynthEditorTestAccess;
 #endif
-    enum class Page { oscillator, mix, effects, matrix, global, presets, rack, modulation };
+    enum class Page { oscillator, mix, effects, matrix, global, presets, rack, modulation, modular };
+
+    class HaloDisplay : public juce::Component, private juce::Timer
+    {
+    public:
+        explicit HaloDisplay(CORESynthAudioProcessor&);
+        void paint(juce::Graphics&) override;
+        void visibilityChanged() override;
+        std::function<void(int previousStage, int stage)> onStageChanged;
+
+    private:
+        void timerCallback() override;
+        float parameter(const juce::String& id) const;
+        CORESynthAudioProcessor& processor;
+        int lastStage = -2;
+        float lastValue = -1.0f;
+        float lastParameterHash = 0.0f;
+    };
 
     class ModulationDisplay : public juce::Component, private juce::Timer
     {
@@ -157,6 +174,7 @@ private:
     juce::OwnedArray<juce::TextButton> lfoSyncButtons;
     juce::OwnedArray<ModulationDisplay> modulationDisplays;
     std::unique_ptr<SamplerDisplay> samplerDisplay;
+    std::unique_ptr<HaloDisplay> haloDisplay;
     juce::TextButton samplerLoopButton { "LOOP" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> samplerLoopAttachment;
     std::vector<Page> tabPages;

@@ -109,6 +109,67 @@ void caption(juce::Graphics& g, const juce::String& s, int x, int y, int width)
     g.drawText(s, x, y, width, 15, juce::Justification::centredLeft);
 }
 
+// HALO-16 ring geometry on the MODULAR page: stage 1 sits at twelve o'clock and
+// the stages run clockwise. LEVEL knobs form the outer ring, TIME knobs the inner.
+constexpr float haloCentreX = 352.0f;
+constexpr float haloCentreY = 404.0f;
+constexpr float haloPlateRadius = 256.0f;
+constexpr float haloLevelRadius = 210.0f;
+constexpr float haloTimeRadius = 140.0f;
+constexpr float haloLedRadius = 176.0f;
+constexpr int haloLevelKnobSize = 46;
+constexpr int haloTimeKnobSize = 36;
+const auto haloInk = juce::Colour::fromRGB(26, 40, 78);
+
+juce::Point<float> haloPoint(int stage, float radius)
+{
+    const auto angle = juce::MathConstants<float>::twoPi * static_cast<float>(stage) / 16.0f;
+    return { haloCentreX + std::sin(angle) * radius, haloCentreY - std::cos(angle) * radius };
+}
+
+juce::Rectangle<int> haloKnobBounds(int stage, bool level)
+{
+    const auto size = level ? haloLevelKnobSize : haloTimeKnobSize;
+    const auto centre = haloPoint(stage, level ? haloLevelRadius : haloTimeRadius);
+    return juce::Rectangle<int>(size, size).withCentre(centre.roundToInt());
+}
+
+void drawHaloLed(juce::Graphics& g, int stage, bool lit)
+{
+    const auto p = haloPoint(stage, haloLedRadius);
+    if (lit)
+    {
+        g.setColour(juce::Colour::fromRGB(255, 120, 30).withAlpha(0.35f));
+        g.fillEllipse(p.x - 8.0f, p.y - 8.0f, 16.0f, 16.0f);
+    }
+    g.setColour(juce::Colour::fromRGB(40, 30, 28));
+    g.fillEllipse(p.x - 4.5f, p.y - 4.5f, 9.0f, 9.0f);
+    g.setColour(lit ? juce::Colour::fromRGB(255, 150, 60) : juce::Colour::fromRGB(90, 40, 30));
+    g.fillEllipse(p.x - 3.2f, p.y - 3.2f, 6.4f, 6.4f);
+}
+
+// Brushed light-aluminium faceplate for the MODULAR page modules.
+void drawAluminiumPlate(juce::Graphics& g, juce::Rectangle<float> area, float corner)
+{
+    g.setGradientFill(juce::ColourGradient(juce::Colour::fromRGB(222, 226, 230), area.getX(), area.getY(),
+                                           juce::Colour::fromRGB(176, 182, 190), area.getRight(), area.getBottom(),
+                                           false));
+    g.fillRoundedRectangle(area, corner);
+    juce::Graphics::ScopedSaveState state(g);
+    juce::Path clip;
+    clip.addRoundedRectangle(area, corner);
+    g.reduceClipRegion(clip);
+    juce::Random random(1976);
+    for (auto y = area.getY(); y < area.getBottom(); y += 1.0f)
+    {
+        g.setColour((random.nextBool() ? juce::Colours::white : juce::Colours::black)
+                        .withAlpha(0.025f + random.nextFloat() * 0.03f));
+        g.drawHorizontalLine(static_cast<int>(y), area.getX(), area.getRight());
+    }
+    g.setColour(juce::Colours::black.withAlpha(0.35f));
+    g.drawRoundedRectangle(area.reduced(0.5f), corner, 1.0f);
+}
+
 // Each oscillator is styled like a different hardware module: 1 = skirted knob with an
 // aluminium cap, 2 = matte knob with a wide white pointer, 3 = scalloped knob with a dot.
 void drawHardwareKnob(juce::Graphics& g, float cx, float cy, float radius, float angle,
@@ -121,6 +182,51 @@ void drawHardwareKnob(juce::Graphics& g, float cx, float cy, float radius, float
     };
 
     const bool compact = radius < 22.0f;
+    if (style == 13)
+    {
+        // Cobalt cap on a brushed light plate: dark navy ticks, amber value arc.
+        const auto ink = juce::Colour::fromRGB(28, 44, 86);
+        g.setColour(ink.withAlpha(0.75f * alpha));
+        for (int tick = 0; tick <= 10; ++tick)
+        {
+            const auto a = startAngle + (endAngle - startAngle) * static_cast<float>(tick) / 10.0f;
+            const bool major = tick == 0 || tick == 5 || tick == 10;
+            g.drawLine(juce::Line<float>(onCircle(a, radius - (major ? 3.5f : 2.0f)), onCircle(a, radius)),
+                       major ? 1.3f : 0.8f);
+        }
+        const auto capRadius = radius - 5.0f;
+        if (capRadius < 4.0f)
+            return;
+        const auto arcStart = bipolar ? (startAngle + endAngle) * 0.5f : startAngle;
+        if (std::abs(angle - arcStart) > 0.001f)
+        {
+            juce::Path value;
+            value.addCentredArc(cx, cy, radius - 2.2f, radius - 2.2f, 0.0f,
+                                juce::jmin(arcStart, angle), juce::jmax(arcStart, angle), true);
+            g.setColour(juce::Colour::fromRGB(255, 132, 36).withMultipliedAlpha(alpha));
+            g.strokePath(value, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved,
+                                                     juce::PathStrokeType::rounded));
+        }
+        const auto cap = juce::Rectangle<float>(capRadius * 2.0f, capRadius * 2.0f).withCentre({ cx, cy });
+        g.setColour(juce::Colours::black.withAlpha(0.35f * alpha));
+        g.fillEllipse(cap.translated(1.5f, 3.0f));
+        g.setColour(juce::Colour::fromRGB(14, 18, 30).withMultipliedAlpha(alpha));
+        g.fillEllipse(cap);
+        const auto top = cap.reduced(capRadius * 0.16f);
+        juce::ColourGradient cobalt(juce::Colour::fromRGB(92, 150, 232).withMultipliedAlpha(alpha),
+                                    top.getX() + top.getWidth() * 0.3f, top.getY(),
+                                    juce::Colour::fromRGB(18, 56, 140).withMultipliedAlpha(alpha),
+                                    top.getRight(), top.getBottom(), true);
+        g.setGradientFill(cobalt);
+        g.fillEllipse(top);
+        g.setColour(juce::Colours::white.withAlpha(0.28f * alpha));
+        g.fillEllipse(top.getX() + top.getWidth() * 0.2f, top.getY() + top.getHeight() * 0.1f,
+                      top.getWidth() * 0.4f, top.getHeight() * 0.22f);
+        g.setColour(juce::Colour::fromRGB(240, 244, 250).withMultipliedAlpha(alpha));
+        g.drawLine(juce::Line<float>(onCircle(angle, capRadius * 0.2f), onCircle(angle, capRadius * 0.92f)),
+                   compact ? 2.0f : 2.6f);
+        return;
+    }
     g.setColour(juce::Colours::white.withAlpha(0.34f * alpha));
     for (int tick = 0; tick <= 10; ++tick)
     {
@@ -1385,6 +1491,150 @@ void CORESynthAudioProcessorEditor::WaveDisplay::paint(juce::Graphics& g)
     glowStroke(g, wave, mint, 1.5f);
 }
 
+CORESynthAudioProcessorEditor::HaloDisplay::HaloDisplay(CORESynthAudioProcessor& p) : processor(p)
+{
+    setComponentID("halo_display");
+    setInterceptsMouseClicks(false, false);
+}
+
+float CORESynthAudioProcessorEditor::HaloDisplay::parameter(const juce::String& id) const
+{
+    const auto* value = processor.getAPVTS().getRawParameterValue(id);
+    return value != nullptr ? value->load(std::memory_order_relaxed) : 0.0f;
+}
+
+void CORESynthAudioProcessorEditor::HaloDisplay::visibilityChanged()
+{
+    if (isShowing())
+        startTimerHz(30);
+    else
+        stopTimer();
+}
+
+void CORESynthAudioProcessorEditor::HaloDisplay::timerCallback()
+{
+    using namespace coresynth::modulation;
+    const auto stage = processor.getHaloDisplayStage();
+    const auto value = processor.getHaloDisplayValue();
+    float hash = 0.0f;
+    for (const auto& id : haloParameterIds())
+        hash = hash * 1.3f + parameter(id);
+    if (stage != lastStage && onStageChanged)
+        onStageChanged(lastStage, stage);
+    if (stage != lastStage || std::abs(value - lastValue) > 0.002f || hash != lastParameterHash)
+    {
+        lastStage = stage;
+        lastValue = value;
+        lastParameterHash = hash;
+        repaint();
+    }
+}
+
+void CORESynthAudioProcessorEditor::HaloDisplay::paint(juce::Graphics& g)
+{
+    using namespace coresynth::modulation;
+    const auto bounds = getLocalBounds().toFloat();
+    g.setColour(juce::Colour::fromRGB(150, 156, 166));
+    g.fillRoundedRectangle(bounds, 9.0f);
+    const auto glass = bounds.reduced(3.0f);
+    g.setGradientFill(juce::ColourGradient(juce::Colour::fromRGB(10, 26, 30), glass.getX(), glass.getY(),
+                                           juce::Colour::fromRGB(3, 8, 11), glass.getX(), glass.getBottom(), false));
+    g.fillRoundedRectangle(glass, 7.0f);
+
+    const auto stages = juce::jlimit(1, haloStageCount, juce::roundToInt(parameter("halo_stages")));
+    const auto loopStage = juce::jlimit(1, stages, juce::roundToInt(parameter("halo_loop"))) - 1;
+    const auto slew = parameter("halo_slew");
+    const auto mode = juce::jlimit(0, 2, juce::roundToInt(parameter("halo_mode")));
+    const auto range = juce::jlimit(0, 3, juce::roundToInt(parameter("halo_range")));
+    const auto activeStage = processor.getHaloDisplayStage();
+
+    g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)).withExtraKerningFactor(0.12f));
+    g.setColour(mint.withAlpha(0.9f));
+    g.drawText("HALO-16", glass.reduced(8.0f, 4.0f).withHeight(14.0f), juce::Justification::centredLeft);
+    g.setColour(muted);
+    g.drawText(haloModeNames()[mode].toUpperCase() + "  " + haloRangeNames()[range].toUpperCase(),
+               glass.reduced(8.0f, 4.0f).withHeight(14.0f), juce::Justification::centredRight);
+
+    const auto plot = glass.reduced(9.0f).withTrimmedTop(14.0f).withTrimmedBottom(14.0f);
+    g.setColour(mint.withAlpha(0.07f));
+    for (int i = 1; i < 4; ++i)
+        g.drawHorizontalLine(juce::roundToInt(plot.getY() + plot.getHeight() * static_cast<float>(i) / 4.0f),
+                             plot.getX(), plot.getRight());
+
+    std::array<float, haloStageCount + 1> edges {};
+    float total = 0.0f;
+    for (int i = 0; i < stages; ++i)
+    {
+        edges[static_cast<std::size_t>(i)] = total;
+        total += 0.2f + parameter(haloTimeId(i));
+    }
+    edges[static_cast<std::size_t>(stages)] = total;
+    const auto xAt = [&](float t) { return plot.getX() + plot.getWidth() * t / total; };
+    const auto yAt = [&](float level) { return plot.getBottom() - plot.getHeight() * juce::jlimit(0.0f, 1.0f, level); };
+
+    if (activeStage >= 0 && activeStage < stages)
+    {
+        const auto x0 = xAt(edges[static_cast<std::size_t>(activeStage)]);
+        const auto x1 = xAt(edges[static_cast<std::size_t>(activeStage + 1)]);
+        g.setColour(amber.withAlpha(0.16f));
+        g.fillRect(juce::Rectangle<float>(x0, plot.getY(), x1 - x0, plot.getHeight()));
+    }
+
+    juce::Path curve;
+    auto previous = parameter(haloLevelId(stages - 1));
+    curve.startNewSubPath(plot.getX(), yAt(previous));
+    for (int i = 0; i < stages; ++i)
+    {
+        const auto x0 = xAt(edges[static_cast<std::size_t>(i)]);
+        const auto x1 = xAt(edges[static_cast<std::size_t>(i + 1)]);
+        const auto level = parameter(haloLevelId(i));
+        const auto rampEnd = x0 + (x1 - x0) * juce::jmax(0.02f, slew);
+        constexpr int segments = 8;
+        for (int s = 1; s <= segments; ++s)
+        {
+            const auto t = static_cast<float>(s) / segments;
+            const auto eased = t * t * (3.0f - 2.0f * t);
+            curve.lineTo(x0 + (rampEnd - x0) * t, yAt(previous + (level - previous) * eased));
+        }
+        curve.lineTo(x1, yAt(level));
+        previous = level;
+    }
+    auto fill = curve;
+    fill.lineTo(plot.getRight(), plot.getBottom());
+    fill.lineTo(plot.getX(), plot.getBottom());
+    fill.closeSubPath();
+    g.setGradientFill(juce::ColourGradient(mint.withAlpha(0.28f), plot.getX(), plot.getY(),
+                                           mint.withAlpha(0.0f), plot.getX(), plot.getBottom(), false));
+    g.fillPath(fill);
+    glowStroke(g, curve, mint, 1.4f);
+
+    const auto loopX = xAt(edges[static_cast<std::size_t>(loopStage)]);
+    g.setColour(violet.withAlpha(0.85f));
+    for (auto y = plot.getY(); y < plot.getBottom(); y += 6.0f)
+        g.drawLine(loopX, y, loopX, juce::jmin(plot.getBottom(), y + 3.0f), 1.0f);
+
+    if (activeStage >= 0)
+    {
+        const auto value = processor.getHaloDisplayValue();
+        const auto stageIndex = static_cast<std::size_t>(juce::jmin(activeStage, stages - 1));
+        const auto dotX = (xAt(edges[stageIndex]) + xAt(edges[stageIndex + 1])) * 0.5f;
+        g.setColour(amber.withAlpha(0.3f));
+        g.fillEllipse(dotX - 6.0f, yAt(value) - 6.0f, 12.0f, 12.0f);
+        g.setColour(amber);
+        g.fillEllipse(dotX - 3.0f, yAt(value) - 3.0f, 6.0f, 6.0f);
+    }
+
+    g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)).withExtraKerningFactor(0.08f));
+    const auto footer = glass.reduced(8.0f, 3.0f).removeFromBottom(14.0f);
+    g.setColour(activeStage >= 0 ? amber : muted);
+    g.drawText(activeStage >= 0 ? "STG " + juce::String(activeStage + 1).paddedLeft('0', 2)
+                                      + "/" + juce::String(stages)
+                                : "IDLE  /  " + juce::String(stages) + " STG",
+               footer, juce::Justification::centredLeft);
+    g.setColour(violet);
+    g.drawText("LOOP " + juce::String(loopStage + 1), footer, juce::Justification::centredRight);
+}
+
 CORESynthAudioProcessorEditor::ModulationDisplay::ModulationDisplay(CORESynthAudioProcessor& p, int displayIndex,
                                                                    juce::Colour displayAccent)
     : processor(p), index(displayIndex), accent(displayAccent)
@@ -1798,9 +2048,9 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
     addAndMakeVisible(presetChoice);
     presetChoice.setBounds(286, 15, 390, 30);
 
-    const juce::StringArray tabNames { "OSC", "MOD", "MIX", "FX", "MATRIX", "GLOBAL", "PRESETS", "RACK" };
+    const juce::StringArray tabNames { "OSC", "MOD", "MIX", "FX", "MATRIX", "GLOBAL", "PRESETS", "RACK", "MODULAR" };
     tabPages = { Page::oscillator, Page::modulation, Page::mix, Page::effects,
-                 Page::matrix, Page::global, Page::presets, Page::rack };
+                 Page::matrix, Page::global, Page::presets, Page::rack, Page::modular };
     for (int i = 0; i < tabNames.size(); ++i)
     {
         auto* tab = tabs.add(new juce::TextButton(tabNames[i]));
@@ -2380,6 +2630,59 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
         addKnob(coresynth::modulation::modEnvelopeReleaseIds[index], "RELEASE", {}, envelopeColours[index]);
     }
 
+    {
+        using namespace coresynth::modulation;
+        const auto haloStyle = [](juce::Slider* knob)
+        {
+            knob->getProperties().set("knobStyle", 13);
+            knob->setColour(juce::Slider::textBoxTextColourId, haloInk);
+        };
+        for (int i = 0; i < haloStageCount; ++i)
+        {
+            const auto number = juce::String(i + 1);
+            for (const bool level : { true, false })
+            {
+                addKnob(level ? haloLevelId(i) : haloTimeId(i), (level ? "LEVEL " : "TIME ") + number,
+                        haloKnobBounds(i, level), level ? amber : blue);
+                auto* knob = knobs.getLast();
+                knob->setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+                knob->setPopupDisplayEnabled(true, true, this);
+                haloStyle(knob);
+                labels.getLast()->setVisible(false);
+            }
+        }
+        addKnob("halo_mult", "MULT", { 860, 172, 64, 82 }, amber);
+        addKnob("halo_slew", "SLEW", { 990, 172, 64, 82 }, amber);
+        addKnob("halo_stages", "STAGES", { 860, 322, 64, 82 }, amber);
+        addKnob("halo_loop", "LOOP TO", { 990, 322, 64, 82 }, amber);
+        addKnob("halo_pitch", "PITCH", { 664, 472, 64, 82 }, amber);
+        addKnob("halo_cutoff", "CUTOFF", { 920, 472, 64, 82 }, amber);
+        addKnob("halo_amp", "VCA", { 1030, 472, 64, 82 }, amber);
+        for (auto* knob : knobs)
+            if (knob->getComponentID().startsWith("halo_") && !knob->getComponentID().startsWith("halo_t")
+                && !knob->getComponentID().startsWith("halo_v"))
+            {
+                haloStyle(knob);
+                for (auto* label : labels)
+                    if (label->getComponentID() == knob->getComponentID() + "_label")
+                        label->setColour(juce::Label::textColourId, haloInk);
+            }
+        addChoice("halo_range", "HALO-16 time range", haloRangeNames(), { 660, 196, 150, 28 });
+        addChoice("halo_mode", "HALO-16 cycle mode", haloModeNames(), { 660, 346, 150, 28 });
+        addChoice("halo_quantise", "HALO-16 pitch quantiser", haloQuantiseNames(), { 760, 496, 136, 28 });
+
+        haloDisplay = std::make_unique<HaloDisplay>(processor);
+        haloDisplay->setBounds(juce::Rectangle<int>(184, 118).withCentre(
+            juce::Point<float>(haloCentreX, haloCentreY).roundToInt()));
+        haloDisplay->onStageChanged = [this](int previous, int stage)
+        {
+            for (const auto s : { previous, stage })
+                if (s >= 0)
+                    repaint(juce::Rectangle<int>(20, 20).withCentre(haloPoint(s, haloLedRadius).roundToInt()));
+        };
+        addChildComponent(*haloDisplay);
+    }
+
     resized();
     refreshPresetList();
     startTimerHz(5);
@@ -2690,6 +2993,85 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
             caption(g, "SEARCH", 654, 195, 370);
             caption(g, "PRESET", 82, 286, 1000);
             break;
+        case Page::modular:
+        {
+            using namespace coresynth::modulation;
+            const juce::Rectangle<float> plate { 20.0f, 112.0f, 1120.0f, 556.0f };
+            juce::DropShadow(juce::Colours::black.withAlpha(0.6f), 18, { 0, 6 })
+                .drawForRectangle(g, plate.toNearestInt());
+            drawAluminiumPlate(g, plate, 8.0f);
+            for (const auto& screw : { juce::Point<float>(34.0f, 126.0f), juce::Point<float>(1126.0f, 126.0f),
+                                       juce::Point<float>(34.0f, 654.0f), juce::Point<float>(1126.0f, 654.0f) })
+            {
+                g.setColour(juce::Colour::fromRGB(120, 126, 134));
+                g.fillEllipse(screw.x - 5.0f, screw.y - 5.0f, 10.0f, 10.0f);
+                g.setColour(juce::Colour::fromRGB(70, 74, 80));
+                g.drawLine(screw.x - 3.5f, screw.y, screw.x + 3.5f, screw.y, 1.4f);
+            }
+
+            g.setColour(haloInk);
+            g.setFont(juce::Font(juce::FontOptions(17.0f, juce::Font::bold)).withExtraKerningFactor(0.18f));
+            g.drawText(juce::String::fromUTF8("\xe2\x80\xa2 HALO-16 \xe2\x80\xa2"), 48, 124, 260, 22,
+                       juce::Justification::centredLeft);
+            g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)).withExtraKerningFactor(0.12f));
+            g.drawText("CIRCULAR 16-STAGE", 48, 146, 210, 13, juce::Justification::centredLeft);
+            g.drawText("FUNCTION GENERATOR", 48, 159, 210, 13, juce::Justification::centredLeft);
+            g.drawText("OUTER RING  LEVEL", 48, 624, 200, 13, juce::Justification::centredLeft);
+            g.drawText("INNER RING  TIME", 48, 638, 200, 13, juce::Justification::centredLeft);
+
+            const juce::Point<float> centre { haloCentreX, haloCentreY };
+            g.setColour(haloInk.withAlpha(0.85f));
+            g.drawEllipse(juce::Rectangle<float>(haloPlateRadius * 2.0f, haloPlateRadius * 2.0f).withCentre(centre), 1.6f);
+            g.drawEllipse(juce::Rectangle<float>(haloLedRadius * 2.0f, haloLedRadius * 2.0f).withCentre(centre), 1.0f);
+            g.setColour(haloInk.withAlpha(0.35f));
+            g.drawEllipse(juce::Rectangle<float>(112.0f * 2.0f, 112.0f * 2.0f).withCentre(centre), 1.0f);
+            const auto stages = juce::jlimit(1, haloStageCount,
+                                             juce::roundToInt(processor.getAPVTS().getRawParameterValue("halo_stages")->load()));
+            const auto loopStage = juce::jlimit(1, stages,
+                                                juce::roundToInt(processor.getAPVTS().getRawParameterValue("halo_loop")->load())) - 1;
+            const auto activeStage = processor.getHaloDisplayStage();
+            for (int i = 0; i < haloStageCount; ++i)
+            {
+                const auto divider = juce::MathConstants<float>::twoPi * (static_cast<float>(i) + 0.5f) / 16.0f;
+                const auto inner = juce::Point<float>(haloCentreX + std::sin(divider) * 114.0f,
+                                                      haloCentreY - std::cos(divider) * 114.0f);
+                const auto outer = juce::Point<float>(haloCentreX + std::sin(divider) * haloPlateRadius,
+                                                      haloCentreY - std::cos(divider) * haloPlateRadius);
+                g.setColour(haloInk.withAlpha(0.4f));
+                g.drawLine({ inner, outer }, 0.9f);
+                const bool used = i < stages;
+                const auto label = haloPoint(i, 243.0f);
+                g.setColour(used ? (i == loopStage ? violet.darker(0.4f) : haloInk) : haloInk.withAlpha(0.3f));
+                g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+                g.drawText(juce::String(i + 1), juce::Rectangle<float>(22.0f, 14.0f).withCentre(label),
+                           juce::Justification::centred);
+                drawHaloLed(g, i, i == activeStage);
+            }
+            const juce::Rectangle<float> controls { 640.0f, 150.0f, 476.0f, 500.0f };
+            g.setColour(haloInk.withAlpha(0.6f));
+            g.drawRoundedRectangle(controls, 6.0f, 1.2f);
+            const auto section = [&g](const juce::String& title, float y)
+            {
+                g.setColour(haloInk);
+                g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)).withExtraKerningFactor(0.16f));
+                g.drawText(title, 656, static_cast<int>(y), 200, 14, juce::Justification::centredLeft);
+                g.setColour(haloInk.withAlpha(0.35f));
+                g.drawHorizontalLine(static_cast<int>(y + 16.0f), 656.0f, 1100.0f);
+            };
+            section("TIME BASE", 154.0f);
+            section("SEQUENCE", 304.0f);
+            section("CV OUTPUTS  /  PER VOICE", 454.0f);
+            g.setFont(juce::Font(juce::FontOptions(9.5f, juce::Font::bold)).withExtraKerningFactor(0.1f));
+            g.setColour(haloInk);
+            g.drawText("RANGE", 660, 180, 150, 14, juce::Justification::centredLeft);
+            g.drawText("MODE", 660, 330, 150, 14, juce::Justification::centredLeft);
+            g.drawText("SCALE", 760, 480, 136, 14, juce::Justification::centredLeft);
+            g.setColour(haloInk.withAlpha(0.7f));
+            g.drawFittedText("Each voice runs its own ring from stage 1 on note-on. "
+                             "PITCH is quantised to SCALE, CUTOFF sweeps +/- 4 octaves, VCA gates the level.",
+                             656, 594, 444, 40, juce::Justification::centredLeft, 2);
+            break;
+        }
     }
 
     for (auto* knob : knobs)
@@ -2734,7 +3116,7 @@ void CORESynthAudioProcessorEditor::resized()
     };
 
     for (int i = 0; i < tabs.size(); ++i)
-        tabs[i]->setBounds(20 + i * 140, 66, 132, 30);
+        tabs[i]->setBounds(20 + i * 124, 66, 116, 30);
     presetChoice.setBounds(286, 15, 390, 30);
     rackStatus.setBounds(700, 20, 312, 18);
     masterMeter.setBounds(1093, 5, 23, 48);
@@ -2908,6 +3290,8 @@ bool CORESynthAudioProcessorEditor::isVisibleOnPage(const juce::String& id, Page
             return id.startsWith("preset_");
         case Page::rack:
             return id.startsWith("rack");
+        case Page::modular:
+            return id.startsWith("halo_");
     }
     return false;
 }
@@ -3091,8 +3475,11 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
         const auto id = label->getComponentID().upToFirstOccurrenceOf("_label", false, false);
         label->setVisible(id == "master" || (isVisibleOnPage(id, page)
                           && !(page == Page::rack && id.startsWith("rack")
-                               && id.length() > 4 && juce::CharacterFunctions::isDigit(id[4]))));
+                               && id.length() > 4 && juce::CharacterFunctions::isDigit(id[4]))
+                          && !id.startsWith("halo_t") && !id.startsWith("halo_v")));
     }
+    if (haloDisplay != nullptr)
+        haloDisplay->setVisible(page == Page::modular);
     for (auto* choice : choices)
         choice->setVisible(isVisibleOnPage(choice->getComponentID(), page));
     for (auto* button : wavetableButtons)

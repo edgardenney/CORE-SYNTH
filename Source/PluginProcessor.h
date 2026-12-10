@@ -7,6 +7,7 @@
 #include "Engines/Granular/GranularCore.h"
 #include "Modulation/ModulationRoutes.h"
 #include "Modulation/ModulationSources.h"
+#include "Modulation/HaloSequencer.h"
 #include "Effects/Rack/EffectsRackIntegration.h"
 #include <atomic>
 #include <cstdint>
@@ -39,6 +40,8 @@ public:
     {
         return modEnvelopes[static_cast<std::size_t>(index)].getValue();
     }
+    float getHaloValue() const { return halo.getValue(); }
+    int getHaloStage() const { return halo.getStage(); }
 
     juce::AudioProcessorValueTreeState* parameters = nullptr;
     const coresynth::modulation::MacroSnapshot* macros = nullptr;
@@ -79,6 +82,8 @@ private:
     core::sample::Player samplerPlayer;
     std::array<coresynth::modulation::Lfo, coresynth::modulation::lfoCount> lfos;
     std::array<coresynth::modulation::ModEnvelope, coresynth::modulation::modEnvelopeCount> modEnvelopes;
+    coresynth::modulation::HaloSequencer halo;
+    coresynth::modulation::HaloSequencer::Settings readHaloSettings() const;
     std::uint32_t lfoSeed = 0x1234567u;
     float envelope = 0.0f;
     float noteVelocity = 0.0f;
@@ -134,6 +139,9 @@ public:
     const core::wavetable::Bank& getWavetableBank() const { return *wavetableBank; }
     void loadFactoryPreset(int index);
     float consumeOutputPeak(int channel);
+    // Stage (0-15, or -1 when no voice sounds) and CV of the loudest voice's HALO-16.
+    int getHaloDisplayStage() const noexcept { return haloDisplayStage.load(std::memory_order_relaxed); }
+    float getHaloDisplayValue() const noexcept { return haloDisplayValue.load(std::memory_order_relaxed); }
     double getHostBpm() const noexcept { return publishedBpm.load(std::memory_order_relaxed); }
     bool hasRackPreparationError() const noexcept { return effectsRack.hasPreparationError(); }
     bool hasGranularPreparationError() const noexcept { return granularPreparationError.load(); }
@@ -212,6 +220,8 @@ private:
     std::atomic<double> publishedBpm { 120.0 };
     std::atomic<float> outputPeakLeft { 0.0f };
     std::atomic<float> outputPeakRight { 0.0f };
+    std::atomic<int> haloDisplayStage { -1 };
+    std::atomic<float> haloDisplayValue { 0.0f };
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameters();
 

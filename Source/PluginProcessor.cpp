@@ -79,6 +79,9 @@ void restoreParameterState(juce::AudioProcessorValueTreeState& parameters, juce:
     for (const auto* id : { "rack_enabled", "rack_input", "rack_output", "rack_mix" })
         if (!state.getChildWithProperty("id", id).isValid())
             missing.add(id);
+    for (const auto& id : coresynth::modulation::haloParameterIds())
+        if (!state.getChildWithProperty("id", id).isValid())
+            missing.add(id);
     for (std::size_t i = 0; i < coresynth::effects::EffectsRackCore::slotCount; ++i)
         for (const auto* suffix : { "type", "enabled", "mix", "drive", "bias", "time",
                                     "feedback", "position", "gain_db", "dc_cutoff",
@@ -419,6 +422,28 @@ juce::AudioProcessorValueTreeState::ParameterLayout CORESynthAudioProcessor::cre
     parameters.push_back(std::make_unique<juce::AudioParameterFloat>("sampler_start", "Sampler Start", 0.0f, 1.0f, 0.0f));
     parameters.push_back(std::make_unique<juce::AudioParameterBool>("sampler_loop", "Sampler Loop", false));
     parameters.push_back(std::make_unique<juce::AudioParameterFloat>("sampler_pan", "Sampler Pan", -1.0f, 1.0f, 0.0f));
+
+    using namespace coresynth::modulation;
+    for (int i = 0; i < haloStageCount; ++i)
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+            haloTimeId(i), "Halo Stage " + juce::String(i + 1) + " Time", 0.0f, 1.0f, 0.5f));
+    for (int i = 0; i < haloStageCount; ++i)
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+            haloLevelId(i), "Halo Stage " + juce::String(i + 1) + " Level", 0.0f, 1.0f, haloDefaultLevel(i)));
+    parameters.push_back(std::make_unique<juce::AudioParameterChoice>("halo_range", "Halo Time Range",
+                                                                      haloRangeNames(), 3));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+        "halo_mult", "Halo Time Multiplier", juce::NormalisableRange<float>(0.25f, 4.0f, 0.0f, 0.5f), 1.0f));
+    parameters.push_back(std::make_unique<juce::AudioParameterInt>("halo_stages", "Halo Stages", 1, haloStageCount,
+                                                                   haloStageCount));
+    parameters.push_back(std::make_unique<juce::AudioParameterInt>("halo_loop", "Halo Loop Stage", 1, haloStageCount, 1));
+    parameters.push_back(std::make_unique<juce::AudioParameterChoice>("halo_mode", "Halo Mode", haloModeNames(), 0));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("halo_slew", "Halo Slew", 0.0f, 1.0f, 0.0f));
+    parameters.push_back(std::make_unique<juce::AudioParameterChoice>("halo_quantise", "Halo Quantise",
+                                                                      haloQuantiseNames(), 3));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("halo_pitch", "Halo -> Pitch", 0.0f, 24.0f, 0.0f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("halo_cutoff", "Halo -> Cutoff", -1.0f, 1.0f, 0.0f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>("halo_amp", "Halo -> VCA", 0.0f, 1.0f, 0.0f));
     return { parameters.begin(), parameters.end() };
 }
 
@@ -537,17 +562,23 @@ void CORESynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     float globalEnvelope = 0.0f;
     float globalVelocity = 0.0f;
     std::array<float, coresynth::modulation::modEnvelopeCount> globalModEnvelopes {};
+    int haloStage = -1;
+    float haloValue = 0.0f;
     for (int i = 0; i < synthesiser.getNumVoices(); ++i)
         if (auto* voice = dynamic_cast<SynthVoice*>(synthesiser.getVoice(i)))
         {
             if (voice->getEnvelopeForModulation() > globalEnvelope)
             {
                 globalEnvelope = voice->getEnvelopeForModulation();
+                haloStage = voice->getHaloStage();
+                haloValue = voice->getHaloValue();
                 globalVelocity = voice->getVelocityForModulation();
                 for (int e = 0; e < coresynth::modulation::modEnvelopeCount; ++e)
                     globalModEnvelopes[static_cast<std::size_t>(e)] = voice->getModEnvelopeForModulation(e);
             }
         }
+    haloDisplayStage.store(haloStage, std::memory_order_relaxed);
+    haloDisplayValue.store(haloValue, std::memory_order_relaxed);
 
     struct Route
     {
@@ -718,6 +749,9 @@ void CORESynthAudioProcessor::loadFactoryPreset(int index)
             parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
     };
     for (const auto* id : { "rack_enabled", "rack_input", "rack_output", "rack_mix" })
+        if (auto* parameter = apvts.getParameter(id))
+            parameter->setValueNotifyingHost(parameter->getDefaultValue());
+    for (const auto& id : coresynth::modulation::haloParameterIds())
         if (auto* parameter = apvts.getParameter(id))
             parameter->setValueNotifyingHost(parameter->getDefaultValue());
     for (const auto& ids : { coresynth::modulation::lfoShapeIds, coresynth::modulation::lfoSyncIds,
@@ -1248,6 +1282,8 @@ void SynthVoice::startNote(int midiNoteNumber, float velocity,
         modEnvelope.reset();
         modEnvelope.noteOn();
     }
+    if (parameters != nullptr)
+        halo.noteOn(readHaloSettings());
     envelopeStage = EnvelopeStage::attack;
     const auto transpose = parameters != nullptr ? parameterValue(*parameters, "transpose") : 0.0f;
     const auto targetFrequency = static_cast<float>(
@@ -1268,6 +1304,7 @@ void SynthVoice::stopNote(float, bool allowTailOff)
         player.noteOff();
     for (auto& modEnvelope : modEnvelopes)
         modEnvelope.noteOff();
+    halo.noteOff();
     if (allowTailOff && envelope > 0.0f)
     {
         releaseLevel = envelope;
@@ -1284,7 +1321,28 @@ void SynthVoice::stopNote(float, bool allowTailOff)
         envelopeStage = EnvelopeStage::idle;
         for (auto& modEnvelope : modEnvelopes)
             modEnvelope.reset();
+        halo.reset();
     }
+}
+
+coresynth::modulation::HaloSequencer::Settings SynthVoice::readHaloSettings() const
+{
+    using namespace coresynth::modulation;
+    HaloSequencer::Settings settings;
+    for (int i = 0; i < haloStageCount; ++i)
+    {
+        const auto index = static_cast<std::size_t>(i);
+        settings.times[index] = parameterValue(*parameters, haloTimeId(i).toRawUTF8());
+        settings.levels[index] = parameterValue(*parameters, haloLevelId(i).toRawUTF8());
+    }
+    settings.range = static_cast<int>(parameterValue(*parameters, "halo_range"));
+    settings.multiplier = parameterValue(*parameters, "halo_mult");
+    settings.stages = static_cast<int>(parameterValue(*parameters, "halo_stages"));
+    settings.loopStage = static_cast<int>(parameterValue(*parameters, "halo_loop"));
+    settings.mode = static_cast<int>(parameterValue(*parameters, "halo_mode"));
+    settings.slew = parameterValue(*parameters, "halo_slew");
+    settings.bpm = hostBpm != nullptr ? *hostBpm : 120.0;
+    return settings;
 }
 
 void SynthVoice::pitchWheelMoved(int newPitchWheelValue)
@@ -1328,6 +1386,11 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
     const float lfoPan = parameterValue(*parameters, "mx_lfo_pan");
     const float envCutoff = parameterValue(*parameters, "mx_env_cutoff");
     const float envPitch = parameterValue(*parameters, "mx_env_pitch");
+    const auto haloSettings = readHaloSettings();
+    const float haloPitch = parameterValue(*parameters, "halo_pitch");
+    const float haloCutoff = parameterValue(*parameters, "halo_cutoff");
+    const float haloAmp = parameterValue(*parameters, "halo_amp");
+    const int haloQuantise = static_cast<int>(parameterValue(*parameters, "halo_quantise"));
     const float baseCutoff1 = parameterValue(*parameters, "cutoff1");
     const float cutoff2 = juce::jlimit(1.0f, static_cast<float>(sampleRate * 0.49),
                                        parameterValue(*parameters, "cutoff2"));
@@ -1474,6 +1537,7 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
             lfos[l].advance(lfoSettings.rates[l], sampleRate);
         for (std::size_t e = 0; e < modEnvelopes.size(); ++e)
             modEnvelopes[e].process(modEnvelopeSettings[e], sampleRate);
+        const float haloValue = halo.process(haloSettings, sampleRate);
         const float lfo = lfos[0].value(lfoSettings.shapes[0]);
         SourceValues sourceValues {};
         {
@@ -1507,7 +1571,8 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
         }
 
         const float pitchMod = pitchWheelSemitones + lfo * lfoDepth * lfoPitch
-                             + envelope * envPitch;
+                             + envelope * envPitch
+                             + coresynth::modulation::haloQuantise(haloValue * haloPitch, haloQuantise);
         const auto glide = parameterValue(*parameters, "glide");
         if (glide <= 0.0001f)
             currentFrequency = targetFrequency;
@@ -1648,12 +1713,13 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
             mixedLeft += value.left * samplerLevel * samplerLeftGain;
             mixedRight += value.right * samplerLevel * samplerRightGain;
         }
-        const auto voiceGain = envelope * velocityLevel * 0.25f;
+        const auto voiceGain = envelope * velocityLevel * 0.25f * (1.0f - haloAmp * (1.0f - haloValue));
         mixedLeft *= voiceGain;
         mixedRight *= voiceGain;
 
         const float cutoffMod = lfo * lfoDepth * lfoCutoff
-                              + envelope * envCutoff + (noteVelocity - 0.5f) * velCutoff;
+                              + envelope * envCutoff + (noteVelocity - 0.5f) * velCutoff
+                              + haloValue * haloCutoff;
         const float cutoff1 = juce::jlimit(1.0f, static_cast<float>(sampleRate * 0.49),
             baseCutoff1 * std::pow(2.0f, cutoffMod * 4.0f));
 
