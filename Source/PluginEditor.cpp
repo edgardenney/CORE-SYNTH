@@ -2519,8 +2519,10 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
                 drawPanel(g, { 20.0f + i * 282.0f, 142.0f, 272.0f, 470.0f },
                           i == 3 ? "OSC 04  /  LEGACY" : "CHANNEL  /  0" + juce::String(i + 1),
                           i == 3 ? "PRESERVED OSCILLATOR" : "LEVEL  +  STEREO POSITION", mint);
-                drawAlphanumericReadout(g, { 36.0f + i * 282.0f, 558.0f, 240.0f, 40.0f }, oscillatorModelName(i));
-                caption(g, "UNISON  /  VOICES  -  DETUNE  -  SPREAD", 36 + i * 282, 390, 230);
+                drawAlphanumericReadout(g, { 36.0f + i * 282.0f, 566.0f, 240.0f, 40.0f }, oscillatorModelName(i));
+                g.setColour(violet.withAlpha(0.35f));
+                g.drawHorizontalLine(409, 100.0f + i * 282.0f, 276.0f + i * 282.0f);
+                caption(g, "UNISON", 36 + i * 282, 401, 60);
             }
             break;
         case Page::effects:
@@ -3158,16 +3160,16 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
             {
                 moveKnob(prefix + "_level", { x + (mix ? 30 : 100), mix ? 312 : 280, 72, 72 });
                 moveKnob(prefix + "_pan", { x + 170, mix ? 312 : 335, 72, 72 });
-                moveKnob(prefix + "_detune", { x + 16, mix ? 480 : 280, 64, 64 });
-                moveKnob(prefix + "_pulse_width", { x + 184, mix ? 480 : 280, 64, 64 });
-                moveKnob(prefix + "_wt_position", { x + 184, mix ? 480 : 280, 64, 64 });
-                moveKnob(prefix + "_sample_position", { x + 184, mix ? 480 : 280, 64, 64 });
+                moveKnob(prefix + "_detune", { x + 16, mix ? 490 : 280, 64, 64 });
+                moveKnob(prefix + "_pulse_width", { x + 184, mix ? 490 : 280, 64, 64 });
+                moveKnob(prefix + "_wt_position", { x + 184, mix ? 490 : 280, 64, 64 });
+                moveKnob(prefix + "_sample_position", { x + 184, mix ? 490 : 280, 64, 64 });
             }
             if (mix)
             {
-                moveKnob(prefix + "_unison", { x + 16, 406, 64, 64 });
-                moveKnob(prefix + "_unison_detune", { x + 104, 406, 64, 64 });
-                moveKnob(prefix + "_unison_spread", { x + 192, 406, 64, 64 });
+                moveKnob(prefix + "_unison", { x + 16, 418, 64, 64 });
+                moveKnob(prefix + "_unison_detune", { x + 104, 418, 64, 64 });
+                moveKnob(prefix + "_unison_spread", { x + 192, 418, 64, 64 });
             }
             const juce::StringArray grainIds {
                 prefix + "_grain_size", prefix + "_grain_density",
