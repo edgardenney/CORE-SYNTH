@@ -80,6 +80,7 @@ private:
     {
     public:
         SynthLookAndFeel();
+        void refreshColours();
         void drawRotarySlider(juce::Graphics&, int, int, int, int, float, float, float,
                               juce::Slider&) override;
         void drawButtonBackground(juce::Graphics&, juce::Button&, const juce::Colour&,
