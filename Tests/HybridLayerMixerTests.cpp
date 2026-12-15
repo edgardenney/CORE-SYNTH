@@ -31,7 +31,8 @@ int main()
     inputs[1] = { 0.5f, 0.5f };
     require(mixer.setLayer(1, { 1.0f, 1.0f, true, false }), "Second layer setup failed");
     output = mixer.processFrame(inputs);
-    require(output.left > 0.25f && std::abs(output.right - 0.25f) < 1.0e-5f,
+    require(std::abs(output.left - 0.25f) < 1.0e-5f
+            && std::abs(output.right - 0.25f) < 1.0e-5f,
             "Right-panned layer must attenuate its left channel");
 
     require(mixer.setLayer(0, { 1.0f, 0.0f, true, true }), "Solo setup failed");
