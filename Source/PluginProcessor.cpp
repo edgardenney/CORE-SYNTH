@@ -31,7 +31,7 @@ void restoreParameterState(juce::AudioProcessorValueTreeState& parameters, juce:
         const auto id = "osc" + juce::String(i) + "_pulse_width";
         if (!state.getChildWithProperty("id", id).isValid())
             missing.add(id);
-        for (const auto* suffix : { "_unison", "_unison_detune", "_unison_spread" })
+        for (const auto* suffix : { "_unison", "_unison_detune", "_unison_spread", "_fm_ratio", "_fm_index", "_fm_feedback" })
         {
             const auto unisonId = "osc" + juce::String(i) + suffix;
             if (!state.getChildWithProperty("id", unisonId).isValid())
@@ -203,13 +203,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout CORESynthAudioProcessor::cre
         parameters.push_back(std::make_unique<juce::AudioParameterInt>(prefix + "_type",
             "OSC " + juce::String(i) + " Type", 0, 3, 1));
         parameters.push_back(std::make_unique<juce::AudioParameterInt>(prefix + "_engine",
-            "OSC " + juce::String(i) + " Engine", 0, 3, i == 1 ? 0 : 1));
+            "OSC " + juce::String(i) + " Engine", 0, 4, i == 1 ? 0 : 1));
         parameters.push_back(std::make_unique<juce::AudioParameterInt>(prefix + "_unison",
             "OSC " + juce::String(i) + " Unison Voices", 1, 8, 1));
         parameters.push_back(std::make_unique<juce::AudioParameterFloat>(prefix + "_unison_detune",
             "OSC " + juce::String(i) + " Unison Detune", 0.0f, 1.0f, 0.2f));
         parameters.push_back(std::make_unique<juce::AudioParameterFloat>(prefix + "_unison_spread",
             "OSC " + juce::String(i) + " Unison Spread", 0.0f, 1.0f, 0.5f));
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(prefix + "_fm_ratio",
+            "OSC " + juce::String(i) + " FM Ratio", 0.25f, 16.0f, 2.0f));
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(prefix + "_fm_index",
+            "OSC " + juce::String(i) + " FM Index", 0.0f, 12.0f, 2.0f));
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(prefix + "_fm_feedback",
+            "OSC " + juce::String(i) + " FM Feedback", 0.0f, 0.95f, 0.0f));
     }
 
     parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
@@ -1201,6 +1207,10 @@ SynthVoice::SynthVoice(const core::wavetable::Bank& bank) : wavetableBank(bank)
 
 float SynthVoice::oscValue(int index, int unisonVoice, float frequency, const OscillatorSettings& settings)
 {
+    if (settings.engine == 4)
+        return fmOperators[static_cast<std::size_t>(index)][static_cast<std::size_t>(unisonVoice)].nextSample(
+            frequency, sampleRate, { settings.fmRatio, settings.fmIndex, settings.fmFeedback });
+
     const float phaseIncrement = juce::jlimit(0.0f, 0.5f, frequency / static_cast<float>(sampleRate));
     float& phase = oscPhase[index][unisonVoice];
     phase += phaseIncrement;
@@ -1264,9 +1274,13 @@ void SynthVoice::startNote(int midiNoteNumber, float velocity,
                            juce::SynthesiserSound*, int pitchWheel)
 {
     noteGate = true;
-    for (auto& phases : oscPhase)
+    for (int i = 0; i < 4; ++i)
         for (int v = 0; v < maxUnison; ++v)
-            phases[v] = v == 0 ? 0.0f : std::fmod(static_cast<float>(v) * 0.618034f, 1.0f);
+        {
+            oscPhase[i][v] = v == 0 ? 0.0f : std::fmod(static_cast<float>(v) * 0.618034f, 1.0f);
+            fmOperators[static_cast<std::size_t>(i)][static_cast<std::size_t>(v)].reset(
+                oscPhase[i][v], oscPhase[i][v] * 0.731);
+        }
     for (std::size_t i = 0; i < samplePlayers.size(); ++i)
     {
         samplePlayers[i].reset();
@@ -1452,6 +1466,9 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
     static constexpr const char* unisonSpreadIds[] {
         "osc1_unison_spread", "osc2_unison_spread", "osc3_unison_spread", "osc4_unison_spread"
     };
+    static constexpr const char* fmRatioIds[] { "osc1_fm_ratio", "osc2_fm_ratio", "osc3_fm_ratio", "osc4_fm_ratio" };
+    static constexpr const char* fmIndexIds[] { "osc1_fm_index", "osc2_fm_index", "osc3_fm_index", "osc4_fm_index" };
+    static constexpr const char* fmFeedbackIds[] { "osc1_fm_feedback", "osc2_fm_feedback", "osc3_fm_feedback", "osc4_fm_feedback" };
     std::array<std::array<float, maxUnison>, 4> unisonOffsets {};
     std::array<std::array<float, maxUnison>, 4> unisonRatios {};
     ModulationRoute routes[coresynth::modulation::routeCount];
@@ -1514,7 +1531,10 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
             0.0f,
             juce::jlimit(1, maxUnison, static_cast<int>(parameterValue(*parameters, unisonIds[i]))),
             parameterValue(*parameters, unisonDetuneIds[i]),
-            parameterValue(*parameters, unisonSpreadIds[i])
+            parameterValue(*parameters, unisonSpreadIds[i]),
+            parameterValue(*parameters, fmRatioIds[i]),
+            parameterValue(*parameters, fmIndexIds[i]),
+            parameterValue(*parameters, fmFeedbackIds[i])
         };
         {
             const auto voices = oscillators[i].unison;
