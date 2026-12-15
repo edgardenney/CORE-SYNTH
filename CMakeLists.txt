@@ -102,9 +102,14 @@ if(CORE_SYNTH_BUILD_TESTS)
         Source/Engines/Granular/GranularCore.cpp
         Tests/GranularCoreTests.cpp)
     target_compile_features(CORESynthGranularTests PRIVATE cxx_std_17)
+    add_executable(CORESynthMsegTests Tests/MsegTests.cpp)
+    target_compile_features(CORESynthMsegTests PRIVATE cxx_std_17)
+    add_executable(CORESynthMsegBankTests Tests/MsegBankTests.cpp)
+    target_compile_features(CORESynthMsegBankTests PRIVATE cxx_std_17)
     add_dependencies(CORESynthTests CORESynthWavetableTests CORESynthEffectsRackTests CORESynthSampleTests
         CORESynthFilterEffectsTests CORESynthDynamicsEffectsTests CORESynthModulationEffectsTests
-        CORESynthDistortionEffectsTests CORESynthUtilityEffectsTests CORESynthGranularTests)
+        CORESynthDistortionEffectsTests CORESynthUtilityEffectsTests CORESynthGranularTests
+        CORESynthMsegTests CORESynthMsegBankTests)
     add_test(NAME CORESynthTests COMMAND CORESynthTests)
     add_test(NAME CORESynthWavetableTests COMMAND CORESynthWavetableTests)
     add_test(NAME CORESynthEffectsRackTests COMMAND CORESynthEffectsRackTests)
@@ -115,4 +120,6 @@ if(CORE_SYNTH_BUILD_TESTS)
     add_test(NAME CORESynthUtilityEffectsTests COMMAND CORESynthUtilityEffectsTests)
     add_test(NAME CORESynthSampleTests COMMAND CORESynthSampleTests)
     add_test(NAME CORESynthGranularTests COMMAND CORESynthGranularTests)
+    add_test(NAME CORESynthMsegTests COMMAND CORESynthMsegTests)
+    add_test(NAME CORESynthMsegBankTests COMMAND CORESynthMsegBankTests)
 endif()
