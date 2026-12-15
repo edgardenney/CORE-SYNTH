@@ -1816,6 +1816,14 @@ void testModulationSources()
     require(std::abs(lfoRateHz(3.0f, false, 0, 140.0) - 3.0f) < 1.0e-6f, "Free LFO must use its rate");
     require(std::abs(lfoRateHz(3.0f, true, defaultLfoSyncIndex, 120.0) - 2.0f) < 1.0e-4f,
             "A synced 1/4 LFO at 120 BPM must run at 2 Hz");
+    require(std::abs(lfoRateHz(std::numeric_limits<float>::quiet_NaN(), false, 0, 120.0) - 1.0f) < 1.0e-6f,
+            "Non-finite free LFO rate must use a safe fallback");
+    require(std::abs(lfoRateHz(-10.0f, false, 0, 120.0) - 0.001f) < 1.0e-6f,
+            "Negative free LFO rate must clamp to its safe minimum");
+    require(std::abs(lfoRateHz(3.0f, true, 8, std::numeric_limits<double>::quiet_NaN()) - 2.0f) < 1.0e-4f,
+            "Non-finite host tempo must use the 120 BPM fallback");
+    require(lfoRateHz(3.0f, true, 8, 1.0e9) < 20000.0f,
+            "Extreme host tempo must not produce an unbounded LFO rate");
 
     Lfo lfo;
     lfo.reset(1);
