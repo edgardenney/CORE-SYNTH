@@ -2705,9 +2705,9 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
     for (int i = 1; i <= 5; ++i)
     {
         const auto prefix = "hybrid_layer" + juce::String(i);
-        const int x = 12 + (i - 1) * 112;
+        const int x = 12 + (i - 1) * 224;
         addKnob(prefix + "_gain", "L" + juce::String(i) + " GAIN", { x, 610, 66, 54 }, mint);
-        addKnob(prefix + "_pan", "L" + juce::String(i) + " PAN", { x + 40, 610, 66, 54 }, blue);
+        addKnob(prefix + "_pan", "L" + juce::String(i) + " PAN", { x + 78, 610, 66, 54 }, blue);
     }
     addKnob("master", "MASTER", { 1030, 410, 68, 68 }, mint);
     addKnob("glide", "GLIDE", { 1030, 500, 68, 68 }, mint);
