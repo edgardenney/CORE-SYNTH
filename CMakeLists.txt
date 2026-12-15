@@ -109,7 +109,7 @@ if(CORE_SYNTH_BUILD_TESTS)
     add_dependencies(CORESynthTests CORESynthWavetableTests CORESynthEffectsRackTests CORESynthSampleTests
         CORESynthFilterEffectsTests CORESynthDynamicsEffectsTests CORESynthModulationEffectsTests
         CORESynthDistortionEffectsTests CORESynthUtilityEffectsTests CORESynthGranularTests
-        CORESynthMsegTests CORESynthMsegBankTests)
+        CORESynthMsegTests CORESynthMsegBankTests CORESynthHybridLayerMixerTests)
     add_test(NAME CORESynthTests COMMAND CORESynthTests)
     add_test(NAME CORESynthWavetableTests COMMAND CORESynthWavetableTests)
     add_test(NAME CORESynthEffectsRackTests COMMAND CORESynthEffectsRackTests)
@@ -122,4 +122,5 @@ if(CORE_SYNTH_BUILD_TESTS)
     add_test(NAME CORESynthGranularTests COMMAND CORESynthGranularTests)
     add_test(NAME CORESynthMsegTests COMMAND CORESynthMsegTests)
     add_test(NAME CORESynthMsegBankTests COMMAND CORESynthMsegBankTests)
+    add_test(NAME CORESynthHybridLayerMixerTests COMMAND CORESynthHybridLayerMixerTests)
 endif()
