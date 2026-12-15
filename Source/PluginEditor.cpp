@@ -2779,6 +2779,7 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
         choice->addItem("Notch", 9);
         choice->addItem("Parametric EQ", 10);
         choice->addItem("Graphic EQ", 11);
+        choice->addItem("Wavefolder", 12);
         addAndMakeVisible(choice);
         auto attachment = std::make_unique<juce::ParameterAttachment>(
             *processor.getAPVTS().getParameter(id("type")),
