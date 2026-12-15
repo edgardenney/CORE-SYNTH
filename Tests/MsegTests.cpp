@@ -88,5 +88,19 @@ int main()
         (void) mseg.process();
     assert(!mseg.isActive());
     assert(std::abs(mseg.process()) < 1.0e-9);
+
+    // Replacing a shape must not retain sustain-loop positions from the old
+    // point layout. The new shape should run through its full duration.
+    const std::array<Mseg::Point, 2> risingShape {{
+        { 0.0, -1.0, Mseg::Curve::linear },
+        { 1.0, 1.0, Mseg::Curve::linear }
+    }};
+    assert(mseg.setShape(risingShape.data(), risingShape.size()) == Mseg::ShapeStatus::valid);
+    assert(!mseg.isGateHeld());
+    assert(mseg.setDuration(0.1));
+    mseg.trigger();
+    for (int i = 0; i < 30000; ++i)
+        (void) mseg.process();
+    assert(mseg.getPhase() > 0.6);
     return 0;
 }
