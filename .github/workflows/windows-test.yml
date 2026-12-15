@@ -1,4 +1,5 @@
 name: Build Windows VST3
+# Dedicated MSEG DSP and bank tests are included in the CTest build.
 
 on:
   push:
