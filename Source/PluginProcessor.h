@@ -5,6 +5,7 @@
 #include "Engines/Wavetable/WavetableCore.h"
 #include "Engines/Sample/SampleCore.h"
 #include "Engines/Granular/GranularCore.h"
+#include "Engines/FM/FMOperator.h"
 #include "Engines/Hybrid/LayerMixer.h"
 #include "Modulation/ModulationRoutes.h"
 #include "Modulation/ModulationSources.h"
@@ -59,6 +60,7 @@ private:
         float position;
         int unison;
         float unisonDetune, unisonSpread;
+        float fmRatio, fmIndex, fmFeedback;
     };
 
     struct ModulationRoute
@@ -70,6 +72,7 @@ private:
     enum class EnvelopeStage { idle, attack, decay, sustain, release };
     static constexpr int maxUnison = 8;
     float oscPhase[4][maxUnison] {};
+    std::array<std::array<core::fm::Operator, maxUnison>, 4> fmOperators;
     const core::wavetable::Bank& wavetableBank;
     std::array<juce::SmoothedValue<float>, 3> wavetablePositions;
     std::array<core::sample::Player, 3> samplePlayers;
