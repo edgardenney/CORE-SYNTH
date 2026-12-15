@@ -397,7 +397,8 @@ private:
                      : type == 7 ? Core::Effect::bandPass
                      : type == 8 ? Core::Effect::notch
                      : type == 9 ? Core::Effect::parametricEQ
-                     : type == 10 ? Core::Effect::graphicEQ : Core::Effect::none;
+                     : type == 10 ? Core::Effect::graphicEQ
+                     : type == 11 ? Core::Effect::wavefolder : Core::Effect::none;
             s.enabled = read(p.enabled, 0.0f, 1.0f, 0.0f) >= 0.5f;
             s.mix = read(p.mix, 0.0f, 1.0f, 1.0f);
             s.drive = read(p.drive, 0.0f, 20.0f, 1.0f);
