@@ -54,5 +54,20 @@ int main()
     bank.stopAll();
     for (std::size_t i = 0; i < 4; ++i)
         assert(!bank.lane(i).isActive());
+
+    // Lanes own independent state: configuring or retriggering one lane must
+    // not reset the phase of another lane.
+    assert(bank.lane(0).setDuration(0.1));
+    assert(bank.lane(1).setDuration(0.1));
+    assert(bank.lane(0).setShape(rising.data(), rising.size()) == Mseg::ShapeStatus::valid);
+    assert(bank.lane(1).setShape(rising.data(), rising.size()) == Mseg::ShapeStatus::valid);
+    assert(bank.trigger(0));
+    for (int i = 0; i < 1200; ++i)
+        (void) bank.processLane(0);
+    const auto lane0Phase = bank.lane(0).getPhase();
+    assert(lane0Phase > 0.2 && lane0Phase < 0.3);
+    assert(bank.trigger(1));
+    assert(bank.lane(1).getPhase() == 0.0);
+    assert(bank.lane(0).getPhase() == lane0Phase);
     return 0;
 }
