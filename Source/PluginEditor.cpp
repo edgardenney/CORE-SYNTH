@@ -2701,6 +2701,14 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
     for (int i = 1; i <= 8; ++i)
         addKnob("macro" + juce::String(i), "MACRO " + juce::String(i),
                 { 285 + (i - 1) * 100, 190, 72, 72 }, mint);
+    // Hybrid bus: dedicated post-source level and pan controls for the five layers.
+    for (int i = 1; i <= 5; ++i)
+    {
+        const auto prefix = "hybrid_layer" + juce::String(i);
+        const int x = 12 + (i - 1) * 112;
+        addKnob(prefix + "_gain", "L" + juce::String(i) + " GAIN", { x, 610, 66, 54 }, mint);
+        addKnob(prefix + "_pan", "L" + juce::String(i) + " PAN", { x + 40, 610, 66, 54 }, blue);
+    }
     addKnob("master", "MASTER", { 1030, 410, 68, 68 }, mint);
     addKnob("glide", "GLIDE", { 1030, 500, 68, 68 }, mint);
     addKnob("transpose", "TRANSPOSE", { 850, 500, 68, 68 }, mint);
