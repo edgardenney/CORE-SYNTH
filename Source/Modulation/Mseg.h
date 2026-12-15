@@ -146,7 +146,12 @@ public:
         const auto output = evaluate(phase);
         phase += 1.0 / (duration * rate);
         if (sustainLoopEnabled && gateHeld && phase >= sustainEnd)
-            phase = sustainStart + (phase - sustainEnd);
+        {
+            const auto loopLength = sustainEnd - sustainStart;
+            // Wrap even when a large processing step crosses the loop more
+            // than once (e.g. low sample rates or very short MSEG durations).
+            phase = sustainStart + std::fmod(phase - sustainStart, loopLength);
+        }
         else if (phase >= 1.0)
         {
             if (looping)
