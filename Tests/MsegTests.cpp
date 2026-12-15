@@ -72,6 +72,9 @@ int main()
     assert(mseg.setSustainLoop(1, 2));
     assert(mseg.setDuration(0.1));
     mseg.trigger();
+    // Reach the sustain-loop end once before checking that the phase is held.
+    for (int i = 0; i < 25000; ++i)
+        (void) mseg.process();
     for (int i = 0; i < 5000; ++i)
     {
         (void) mseg.process();
