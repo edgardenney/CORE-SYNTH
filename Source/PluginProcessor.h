@@ -2,6 +2,7 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_dsp/juce_dsp.h>
+#include "Engines/EngineCatalog.h"
 #include "Engines/Wavetable/WavetableCore.h"
 #include "Engines/Sample/SampleCore.h"
 #include "Engines/Granular/GranularCore.h"
@@ -56,7 +57,8 @@ private:
     struct OscillatorSettings
     {
         float level, detune, pan, pulseWidth;
-        int type, engine;
+        int type;
+        core::engine::Kind engine = core::engine::Kind::analog;
         bool wavetable;
         float position;
         int unison;
