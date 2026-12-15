@@ -1831,14 +1831,16 @@ void testModulationSources()
             && std::abs(lfo.value(LfoShape::square) - 1.0f) < 1.0e-6f
             && std::abs(lfo.value(LfoShape::triangle) + 1.0f) < 1.0e-6f,
             "LFO shapes must start at their cycle origin");
-    for (int i = 0; i < 25; ++i)
-        lfo.advance(1.0f, 100.0);
+    // Use a realistic supported sample rate; 100 Hz is intentionally
+    // rejected by Lfo::advance() as invalid host timing.
+    for (int i = 0; i < 2500; ++i)
+        lfo.advance(1.0f, 10000.0);
     require(std::abs(lfo.value(LfoShape::sine) - 1.0f) < 1.0e-4f
             && std::abs(lfo.value(LfoShape::triangle)) < 1.0e-4f,
             "LFO shapes must follow their phase");
     const auto held = lfo.value(LfoShape::sampleHold);
-    for (int i = 0; i < 100; ++i)
-        lfo.advance(1.0f, 100.0);
+    for (int i = 0; i < 10000; ++i)
+        lfo.advance(1.0f, 10000.0);
     require(std::abs(lfo.value(LfoShape::sampleHold) - held) > 1.0e-6f
             && std::abs(lfo.value(LfoShape::sampleHold)) <= 1.0f,
             "Sample and hold must change value on each cycle");
