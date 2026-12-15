@@ -19,7 +19,8 @@ int main()
     assert(energy > 1000.0 && distortedEnergy > 1000.0);
     assert(core::pd::Oscillator::nextSample(0.0, 0.5, 0.5) == 0.0f);
     assert(core::pd::Oscillator::nextSample(0.0, 0.1, NAN) == 0.0f);
-    assert(std::abs(core::pd::Oscillator::nextSample(0.125, 0.0 + 1e-8, 0.5)
-                    - core::pd::Oscillator::nextSample(0.125, 1e-8, 0.5)) < 1e-6f);
+    const auto normal = core::pd::Oscillator::nextSample(0.25, 1e-8, 0.5);
+    const auto shaped = core::pd::Oscillator::nextSample(0.25, 1e-8, 0.2);
+    assert(std::abs(normal - shaped) > 0.5f);
     std::cout << "Phase distortion tests passed\n";
 }
