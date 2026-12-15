@@ -46,6 +46,7 @@ target_sources(CORESynth PRIVATE
     Source/Engines/Granular/GranularCore.cpp
     Source/Engines/Granular/GranularCore.h
     Source/Engines/FM/FMOperator.cpp
+    Source/Engines/PhaseDistortion/PhaseDistortion.cpp
     Source/Effects/Rack/EffectsRackCore.h
     Source/Effects/Rack/EffectsRackIntegration.h
     Source/FactoryPresets.cpp
@@ -113,10 +114,12 @@ if(CORE_SYNTH_BUILD_TESTS)
     target_compile_features(CORESynthFMOperatorTests PRIVATE cxx_std_17)
     add_executable(CORESynthWavefolderTests Tests/WavefolderEffectsTests.cpp)
     target_compile_features(CORESynthWavefolderTests PRIVATE cxx_std_17)
+    add_executable(CORESynthPhaseDistortionTests Source/Engines/PhaseDistortion/PhaseDistortion.cpp Tests/PhaseDistortionTests.cpp)
+    target_compile_features(CORESynthPhaseDistortionTests PRIVATE cxx_std_17)
     add_dependencies(CORESynthTests CORESynthWavetableTests CORESynthEffectsRackTests CORESynthSampleTests
         CORESynthFilterEffectsTests CORESynthDynamicsEffectsTests CORESynthModulationEffectsTests
         CORESynthDistortionEffectsTests CORESynthUtilityEffectsTests CORESynthGranularTests
-        CORESynthMsegTests CORESynthMsegBankTests CORESynthHybridLayerMixerTests CORESynthFMOperatorTests CORESynthWavefolderTests)
+        CORESynthMsegTests CORESynthMsegBankTests CORESynthHybridLayerMixerTests CORESynthFMOperatorTests CORESynthWavefolderTests CORESynthPhaseDistortionTests)
     add_test(NAME CORESynthTests COMMAND CORESynthTests)
     add_test(NAME CORESynthWavetableTests COMMAND CORESynthWavetableTests)
     add_test(NAME CORESynthEffectsRackTests COMMAND CORESynthEffectsRackTests)
@@ -132,4 +135,5 @@ if(CORE_SYNTH_BUILD_TESTS)
     add_test(NAME CORESynthHybridLayerMixerTests COMMAND CORESynthHybridLayerMixerTests)
     add_test(NAME CORESynthFMOperatorTests COMMAND CORESynthFMOperatorTests)
     add_test(NAME CORESynthWavefolderTests COMMAND CORESynthWavefolderTests)
+    add_test(NAME CORESynthPhaseDistortionTests COMMAND CORESynthPhaseDistortionTests)
 endif()
