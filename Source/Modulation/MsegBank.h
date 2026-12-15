@@ -23,8 +23,41 @@ public:
         return success;
     }
 
+    // Checked access avoids silently routing an invalid lane index to lane 0.
+    Mseg* tryLane(std::size_t index) noexcept
+    {
+        return index < LaneCount ? &lanes[index] : nullptr;
+    }
+
+    const Mseg* tryLane(std::size_t index) const noexcept
+    {
+        return index < LaneCount ? &lanes[index] : nullptr;
+    }
+
+    // Convenience access for statically validated indices. Out-of-range
+    // access returns lane 0 for compatibility; prefer tryLane for user input.
     Mseg& lane(std::size_t index) noexcept { return lanes[index < LaneCount ? index : 0]; }
     const Mseg& lane(std::size_t index) const noexcept { return lanes[index < LaneCount ? index : 0]; }
+
+    bool trigger(std::size_t index) noexcept
+    {
+        if (auto* selected = tryLane(index))
+        {
+            selected->trigger();
+            return true;
+        }
+        return false;
+    }
+
+    bool stop(std::size_t index) noexcept
+    {
+        if (auto* selected = tryLane(index))
+        {
+            selected->stop();
+            return true;
+        }
+        return false;
+    }
 
     void triggerAll() noexcept
     {
@@ -36,6 +69,13 @@ public:
     {
         for (auto& item : lanes)
             item.stop();
+    }
+
+    double processLane(std::size_t index) noexcept
+    {
+        if (auto* selected = tryLane(index))
+            return selected->process();
+        return 0.0;
     }
 
     std::array<double, LaneCount> process() noexcept
