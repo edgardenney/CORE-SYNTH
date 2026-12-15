@@ -89,6 +89,9 @@ float previewSample(int engine, int type, float phase, float pulseWidth)
         case 3: return std::sin(theta) * (1.0f - std::exp(-12.0f * phase))
                      * (phase < 0.5f ? 1.0f : -0.35f);
         case 4: return std::sin(theta + 2.0f * std::sin(2.0f * theta));
+        case 5: return std::sin(juce::MathConstants<float>::twoPi
+                                * (phase < 0.2f ? 0.5f * phase / 0.2f
+                                                : 0.5f + 0.5f * (phase - 0.2f) / 0.8f));
         default: return analog;
     }
 }
@@ -1666,7 +1669,7 @@ void CORESynthAudioProcessorEditor::WaveDisplay::paint(juce::Graphics& g)
     g.drawRoundedRectangle(area.reduced(1.5f), 5.0f, 1.0f);
     }
 
-    const int engineIndex = juce::jlimit(0, 4, engine.getSelectedId() - 1);
+    const int engineIndex = juce::jlimit(0, 5, engine.getSelectedId() - 1);
     const int typeIndex = juce::jlimit(0, 3, waveform.getSelectedId() - 1);
     const juce::StringArray waveNames { "SINE", "SAW", "SQUARE", "TRIANGLE" };
     juce::String title;
@@ -2442,7 +2445,7 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
         const auto prefix = "osc" + juce::String(i + 1);
         const int x = 20 + i * 282;
         addChoice(prefix + "_engine", "Oscillator " + juce::String(i + 1) + " engine",
-                  { "Analog", "Harmonic", "Texture A (exp)", "Texture B (exp)", "FM (2-op)" },
+                  { "Analog", "Harmonic", "Texture A (exp)", "Texture B (exp)", "FM (2-op)", "Phase Distortion" },
                   { x + 18, 200, 145, 27 });
         auto* engine = choices.getLast();
         addChoice(prefix + "_type", "Analog and Texture A waveform",
@@ -2463,6 +2466,8 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
         std::array<juce::Label*, 4> grainLabels {};
         std::array<juce::Slider*, 3> fmControls {};
         std::array<juce::Label*, 3> fmLabels {};
+        juce::Slider* pdShape = nullptr;
+        juce::Label* pdShapeLabel = nullptr;
         if (i < 3)
         {
             addKnob(prefix + "_wt_position", "POSITION", { x + 184, 280, 72, 72 }, violet);
@@ -2571,7 +2576,7 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
             grainControls[3]->setTooltip("Read-rate pitch offset in semitones; follows MIDI note pitch");
         }
         const auto updateOscillator = [this, i, engine, waveform, pulseWidth, pulseLabel,
-                                       wavetableButton, position, positionLabel, sampleButton, fmControls, fmLabels,
+                                       wavetableButton, position, positionLabel, sampleButton, fmControls, fmLabels, pdShape, pdShapeLabel,
                                        samplePosition, samplePositionLabel, loopButton,
                                        granularButton, grainControls, grainLabels]
         {
@@ -2580,6 +2585,12 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
             const bool wavetableOn = wavetableButton != nullptr && wavetableButton->getToggleState();
             const bool supportsWaveform = engine->getSelectedId() == 1 || engine->getSelectedId() == 3;
             const bool fmOn = engine->getSelectedId() == 5;
+            const bool pdOn = engine->getSelectedId() == 6;
+            if (pdShape != nullptr)
+            {
+                pdShape->setVisible(controlsOnPage && pdOn && !sampleOn && !wavetableOn);
+                pdShapeLabel->setVisible(pdShape->isVisible());
+            }
             const bool controlsOnPage = (currentPage == Page::oscillator && i < 3)
                                      || (currentPage == Page::mix && i == 3);
             engine->setVisible(controlsOnPage && !sampleOn && !wavetableOn);
@@ -2654,6 +2665,8 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
         fmControls[1] = knobs.getLast(); fmLabels[1] = labels.getLast();
         addKnob(prefix + "_fm_feedback", "FM FEEDBACK", { x + 192, 486, 72, 64 }, amber);
         fmControls[2] = knobs.getLast(); fmLabels[2] = labels.getLast();
+        addKnob(prefix + "_pd_shape", "PD SHAPE", { x + 16, 558, 80, 68 }, violet);
+        pdShape = knobs.getLast(); pdShapeLabel = labels.getLast();
     }
 
     addChoice("sub_wave", "Sub waveform", { "Sine", "Square" }, { 882, 156, 100, 24 });
