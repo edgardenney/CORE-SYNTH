@@ -1220,6 +1220,12 @@ float SynthVoice::oscValue(int index, int unisonVoice, float frequency, const Os
 bool SynthVoice::prepareToPlay(double newSampleRate)
 {
     sampleRate = newSampleRate;
+    if (!layerMixer.prepare(newSampleRate, 0.0))
+        return false;
+    for (std::size_t layer = 0; layer < coresynth::hybrid::LayerMixer::layerCount; ++layer)
+        if (!layerMixer.setLayer(layer, { 1.0f, 0.0f, true, false }))
+            return false;
+    layerMixer.reset();
     for (auto& position : wavetablePositions)
         position.reset(newSampleRate, 0.02);
     for (auto& controls : granularControls)
@@ -1581,6 +1587,7 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
                               * (1.0f - std::exp(-1.0f / (glide * static_cast<float>(sampleRate))));
         const float frequency = currentFrequency * std::pow(2.0f, pitchMod / 12.0f);
 
+        std::array<coresynth::hybrid::LayerMixer::Frame, coresynth::hybrid::LayerMixer::layerCount> layerInputs {};
         float mixedLeft = 0.0f;
         float mixedRight = 0.0f;
         float granularNotePitch = 0.0f;
@@ -1655,8 +1662,8 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
                         value = samplePlayers[slot].render(
                             *(*sampleBlock)[slot], sampleRate, ratio, sampleLoop[i], scan);
                     }
-                    mixedLeft += (value.left * oscillator.level) * leftGain;
-                    mixedRight += (value.right * oscillator.level) * rightGain;
+                    layerInputs[static_cast<std::size_t>(i)].left += (value.left * oscillator.level) * leftGain;
+                    layerInputs[static_cast<std::size_t>(i)].right += (value.right * oscillator.level) * rightGain;
                 }
             }
             else
@@ -1666,8 +1673,8 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
                 if (voices <= 1)
                 {
                     const auto value = oscValue(i, 0, detunedFrequency, oscillator) * oscillator.level;
-                    mixedLeft += value * leftGain;
-                    mixedRight += value * rightGain;
+                    layerInputs[static_cast<std::size_t>(i)].left += value * leftGain;
+                    layerInputs[static_cast<std::size_t>(i)].right += value * rightGain;
                 }
                 else
                 {
@@ -1679,8 +1686,8 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
                                                     * unisonRatios[static_cast<std::size_t>(i)][static_cast<std::size_t>(v)],
                                                     oscillator) * gain;
                         const auto voicePan = juce::jlimit(-1.0f, 1.0f, pan + offset * oscillator.unisonSpread);
-                        mixedLeft += value * std::sqrt(0.5f * (1.0f - voicePan));
-                        mixedRight += value * std::sqrt(0.5f * (1.0f + voicePan));
+                        layerInputs[static_cast<std::size_t>(i)].left += value * std::sqrt(0.5f * (1.0f - voicePan));
+                        layerInputs[static_cast<std::size_t>(i)].right += value * std::sqrt(0.5f * (1.0f + voicePan));
                     }
                 }
             }
@@ -1699,8 +1706,8 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
             if (subWave == 1)
                 sub = coresynth::analog::renderWaveform(2, subPhase, phaseIncrement, 0.5f);
             const auto centeredSub = sub * subLevel * std::sqrt(0.5f);
-            mixedLeft += centeredSub;
-            mixedRight += centeredSub;
+            layerInputs[4].left += centeredSub;
+            layerInputs[4].right += centeredSub;
         }
 
         const auto samplerLevel = juce::jlimit(0.0f, 1.0f,
@@ -1710,9 +1717,12 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
             // Render even when silent so the playhead stays in time with the note.
             const auto value = samplerPlayer.render(*samplerData, sampleRate,
                                                     frequency * samplerTune / samplerRootHz, samplerLoop);
-            mixedLeft += value.left * samplerLevel * samplerLeftGain;
-            mixedRight += value.right * samplerLevel * samplerRightGain;
+            layerInputs[4].left += value.left * samplerLevel * samplerLeftGain;
+            layerInputs[4].right += value.right * samplerLevel * samplerRightGain;
         }
+        const auto hybridOutput = layerMixer.processFrame(layerInputs);
+        mixedLeft = hybridOutput.left;
+        mixedRight = hybridOutput.right;
         const auto voiceGain = envelope * velocityLevel * 0.25f * (1.0f - haloAmp * (1.0f - haloValue));
         mixedLeft *= voiceGain;
         mixedRight *= voiceGain;
