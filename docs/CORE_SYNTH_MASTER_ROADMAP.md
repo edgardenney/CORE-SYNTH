@@ -176,6 +176,13 @@ Pages: PLAY, GENERATORS, MODULATION, SEQUENCER, FX, SAMPLE, PRESETS and SYSTEM.
 
 ## Current repository baseline and verified status
 
+### Newly added implementation milestone — Phase Distortion
+- Added a selectable phase-distortion oscillator mode to all four oscillator lanes.
+- Added per-oscillator PD Shape host parameter and a dedicated control in the oscillator editor.
+- Added four internal waveform evaluations per host sample to reduce high-frequency folding; this is a basic oversampled phase-distortion core, not a fully band-limited solution.
+- Added deterministic, finite-output, signal-energy and shape-response regression tests.
+- Windows CI and Bitwig validation are pending for the current branch head.
+
 ### Newly added implementation milestone — two-operator FM
 - A selectable FM (2-op) oscillator mode is now wired into the four oscillator voices.
 - Per-oscillator FM ratio, index and feedback parameters are exposed to host automation and the editor.
