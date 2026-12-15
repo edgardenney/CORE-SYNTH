@@ -1212,10 +1212,10 @@ SynthVoice::SynthVoice(const core::wavetable::Bank& bank) : wavetableBank(bank)
 
 float SynthVoice::oscValue(int index, int unisonVoice, float frequency, const OscillatorSettings& settings)
 {
-    if (settings.engine == 4)
+    if (settings.engine == core::engine::Kind::fm)
         return fmOperators[static_cast<std::size_t>(index)][static_cast<std::size_t>(unisonVoice)].nextSample(
             frequency, sampleRate, { settings.fmRatio, settings.fmIndex, settings.fmFeedback });
-    if (settings.engine == 5)
+    if (settings.engine == core::engine::Kind::phaseDistortion)
     {
         const double phase = oscPhase[index][unisonVoice];
         const double increment = juce::jlimit(0.0f, 0.499f, frequency / static_cast<float>(sampleRate));
@@ -1541,8 +1541,10 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
             parameterValue(*parameters, panIds[i]),
             parameterValue(*parameters, pulseWidthIds[i]),
             static_cast<int>(parameterValue(*parameters, typeIds[i])),
-            ([&]() { const int extra = static_cast<int>(parameterValue(*parameters, engineExtIds[i]));
-                return extra > 0 ? extra + 3 : static_cast<int>(parameterValue(*parameters, engineIds[i])); })(),
+            core::engine::decodeOscillatorKind(
+                static_cast<int>(parameterValue(*parameters, engineIds[i])),
+                static_cast<int>(parameterValue(*parameters, engineExtIds[i])),
+                i < 3 && parameterValue(*parameters, wavetableIds[i]) >= 0.5f),
             i < 3 && parameterValue(*parameters, wavetableIds[i]) >= 0.5f,
             0.0f,
             juce::jlimit(1, maxUnison, static_cast<int>(parameterValue(*parameters, unisonIds[i]))),
