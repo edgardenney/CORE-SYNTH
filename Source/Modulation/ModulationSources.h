@@ -84,7 +84,14 @@ public:
 
     void advance(float rateHz, double sampleRate) noexcept
     {
-        phase += rateHz / static_cast<float>(sampleRate);
+        // Invalid host timing or parameter values must never poison phase.
+        if (!std::isfinite(rateHz) || !std::isfinite(sampleRate)
+            || sampleRate < 8000.0 || sampleRate > 384000.0 || rateHz <= 0.0f)
+            return;
+
+        // A control oscillator above Nyquist cannot be represented reliably.
+        const auto safeRate = juce::jmin(rateHz, static_cast<float>(sampleRate * 0.5));
+        phase += safeRate / static_cast<float>(sampleRate);
         if (phase >= 1.0f)
         {
             phase -= std::floor(phase);
