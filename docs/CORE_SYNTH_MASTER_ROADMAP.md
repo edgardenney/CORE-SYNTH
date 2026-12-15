@@ -176,6 +176,12 @@ Pages: PLAY, GENERATORS, MODULATION, SEQUENCER, FX, SAMPLE, PRESETS and SYSTEM.
 
 ## Current repository baseline and verified status
 
+### Compatibility correction — oscillator engine automation
+- The original `osc*_engine` parameter retains its 0–3 range so existing host automation and sessions remain compatible.
+- FM and Phase Distortion are selected through a separate `osc*_engine_ext` parameter; the editor presents a single six-item selector and synchronizes the two parameters.
+- Factory preset loading resets the extension selector to its default, preventing stale extended-engine state from leaking between presets.
+- A regression assertion protects the original normalized automation contract.
+
 ### Newly added implementation milestone — Phase Distortion
 - Added a selectable phase-distortion oscillator mode to all four oscillator lanes.
 - Added per-oscillator PD Shape host parameter and a dedicated control in the oscillator editor.
