@@ -1,8 +1,10 @@
 name: Build Windows VST3
+# Dedicated MSEG DSP and bank tests are included in the CTest build.
+# Checked-lane MSEG regression coverage is part of the same Windows validation.
 
 on:
   push:
-    branches: [main, copilot/windows-test-20261208, edgardenney-editor-screenshot-ci]
+    branches: [main, copilot/windows-test-20261208, edgardenney-editor-screenshot-ci, coresynth/mseg-dsp-foundation]
   pull_request:
     branches: [main]
   workflow_dispatch:

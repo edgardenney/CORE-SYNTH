@@ -1816,6 +1816,14 @@ void testModulationSources()
     require(std::abs(lfoRateHz(3.0f, false, 0, 140.0) - 3.0f) < 1.0e-6f, "Free LFO must use its rate");
     require(std::abs(lfoRateHz(3.0f, true, defaultLfoSyncIndex, 120.0) - 2.0f) < 1.0e-4f,
             "A synced 1/4 LFO at 120 BPM must run at 2 Hz");
+    require(std::abs(lfoRateHz(std::numeric_limits<float>::quiet_NaN(), false, 0, 120.0) - 1.0f) < 1.0e-6f,
+            "Non-finite free LFO rate must use a safe fallback");
+    require(std::abs(lfoRateHz(-10.0f, false, 0, 120.0) - 0.001f) < 1.0e-6f,
+            "Negative free LFO rate must clamp to its safe minimum");
+    require(std::abs(lfoRateHz(3.0f, true, 8, std::numeric_limits<double>::quiet_NaN()) - 2.0f) < 1.0e-4f,
+            "Non-finite host tempo must use the 120 BPM fallback");
+    require(lfoRateHz(3.0f, true, 8, 1.0e9) < 20000.0f,
+            "Extreme host tempo must not produce an unbounded LFO rate");
 
     Lfo lfo;
     lfo.reset(1);
@@ -1823,17 +1831,35 @@ void testModulationSources()
             && std::abs(lfo.value(LfoShape::square) - 1.0f) < 1.0e-6f
             && std::abs(lfo.value(LfoShape::triangle) + 1.0f) < 1.0e-6f,
             "LFO shapes must start at their cycle origin");
-    for (int i = 0; i < 25; ++i)
-        lfo.advance(1.0f, 100.0);
+    // Use a realistic supported sample rate; 100 Hz is intentionally
+    // rejected by Lfo::advance() as invalid host timing.
+    for (int i = 0; i < 2500; ++i)
+        lfo.advance(1.0f, 10000.0);
     require(std::abs(lfo.value(LfoShape::sine) - 1.0f) < 1.0e-4f
             && std::abs(lfo.value(LfoShape::triangle)) < 1.0e-4f,
             "LFO shapes must follow their phase");
     const auto held = lfo.value(LfoShape::sampleHold);
-    for (int i = 0; i < 100; ++i)
-        lfo.advance(1.0f, 100.0);
+    for (int i = 0; i < 10000; ++i)
+        lfo.advance(1.0f, 10000.0);
     require(std::abs(lfo.value(LfoShape::sampleHold) - held) > 1.0e-6f
             && std::abs(lfo.value(LfoShape::sampleHold)) <= 1.0f,
             "Sample and hold must change value on each cycle");
+
+    // Invalid timing/rate inputs must not corrupt the running LFO phase.
+    const auto phaseBeforeInvalidAdvance = lfo.getPhase();
+    for (const auto invalidRate : { -1.0f, 0.0f,
+                                    std::numeric_limits<float>::infinity(),
+                                    std::numeric_limits<float>::quiet_NaN() })
+        lfo.advance(invalidRate, 48000.0);
+    for (const auto invalidSampleRate : { 0.0, -1.0, 7999.0, 384001.0,
+                                          std::numeric_limits<double>::infinity(),
+                                          std::numeric_limits<double>::quiet_NaN() })
+        lfo.advance(1.0f, invalidSampleRate);
+    require(lfo.getPhase() == phaseBeforeInvalidAdvance,
+            "Invalid LFO rate or sample rate must leave phase unchanged");
+    lfo.advance(1.0e9f, 48000.0);
+    require(lfo.getPhase() >= 0.0f && lfo.getPhase() < 1.0f,
+            "LFO phase must remain normalized at extreme control rates");
 
     ModEnvelope envelope;
     const ModEnvelope::Settings settings { 0.01f, 0.01f, 0.4f, 0.01f };
