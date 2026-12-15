@@ -7,6 +7,8 @@ CORE//SYNTH is an original JUCE/C++ VST3 instrument project. Version 0.1 is the 
 
 ## Current implementation
 
+The VST3 editor factory is implemented in `PluginProcessor.cpp` and creates the JUCE editor class used by the plug-in.
+
 - Windows VST3 instrument target.
 - MIDI-triggered polyphonic sine oscillator.
 - Up to 8 layered/detuned oscillator instances.
