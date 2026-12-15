@@ -5,77 +5,81 @@ Original concept and product design: **Edgars Dzenis**
 
 CORE//SYNTH is an original JUCE/C++ VST3 instrument project. Version 0.1 is the first development foundation.
 
-## Implemented in v0.1
+## Current implementation
 
-- VST3 instrument target for Windows.
+- Windows VST3 instrument target.
 - MIDI-triggered polyphonic sine oscillator.
-- Up to 8 layered/detuned oscillator instances controlled by `ADD OSC` and `REMOVE OSC`.
+- Up to 8 layered/detuned oscillator instances.
 - Master level and detune controls.
 - ADSR envelope controls.
 - Live output oscilloscope.
-- Save/load user presets (`.coresynthpreset`) using JUCE ValueTree XML.
+- Save/load user presets (`.coresynthpreset`).
 - Plugin state persistence through the DAW.
 - About screen with creator attribution.
-- GitHub Actions workflow for Windows VST3 builds.
 
-## Important scope notes
+This is a working starter instrument, not the complete product vision. Sampler, wavetable, granular synthesis, modulation matrix, expanded effects rack, independent oscillator engines and factory preset library are future milestones.
 
-This is a working starter instrument, not the complete CORE//SYNTH vision yet. The sampler, wavetable, granular engine, AI sound generator, 30-effect rack, oscillator-specific panels and 100 factory presets are future milestones. The current oscillator rack controls up to eight layered sine oscillators; it does not yet expose independent waveform engines per slot.
+## Repository layout
 
-## Build on GitHub
+The four JUCE source files currently live in the repository root. `CMakeLists.txt` is configured for that layout.
 
-1. Create a GitHub repository named `CORE-SYNTH`.
-2. Upload/push the contents of this folder to the repository's `main` branch.
-3. Open **Actions**.
-4. Select **Build CORE//SYNTH VST3 (Windows)**.
-5. Press **Run workflow** (or push a commit to `main`).
-6. When the workflow succeeds, open the run and download the artifact named `CORE-SYNTH-v0.1-Windows-VST3`.
-
-The artifact contains the VST3 bundle built by GitHub Actions.
+```text
+CORE-SYNTH/
+├── .github/workflows/build-windows.yml
+├── PluginProcessor.h
+├── PluginProcessor.cpp
+├── PluginEditor.h
+├── PluginEditor.cpp
+├── CMakeLists.txt
+├── README.md
+└── .gitignore
+```
 
 ## Build locally on Windows
 
 Requirements:
-- Visual Studio 2022 with Desktop development with C++.
+- Visual Studio 2022 with **Desktop development with C++**.
 - CMake 3.22 or newer.
 - Git.
 - Internet access for the first JUCE download.
 
-From the project root:
+Open PowerShell in the repository folder and run:
 
 ```powershell
 cmake -S . -B build -A x64
 cmake --build build --config Release --target CORE_SYNTH_VST3 --parallel
 ```
 
-The VST3 bundle is expected under:
+The VST3 bundle is generated inside:
 
 ```text
 build/CORE_SYNTH_artefacts/Release/VST3/
 ```
 
-## DAW testing
+## Automatic GitHub build
 
-Test the generated VST3 in a compatible DAW such as Bitwig Studio, Reaper, Cubase, Ableton Live or FL Studio. Load it as an instrument track and send MIDI notes to hear the oscillator.
+The workflow is located at `.github/workflows/build-windows.yml`. It:
+1. Runs on pushes to `main` when C++ or CMake files change.
+2. Runs on pull requests targeting `main`.
+3. Can also be started manually from **GitHub → Actions**.
+4. Configures a Windows x64 build with CMake.
+5. Builds the `CORE_SYNTH_VST3` target.
+6. Verifies that a VST3 bundle exists.
+7. Uploads the VST3 bundle as a downloadable workflow artifact for 30 days.
+
+Open **Actions**, select **Build CORE//SYNTH VST3 (Windows)**, open a successful run, and download **CORE-SYNTH-Windows-x64-VST3**.
+
+## Test in Bitwig
+
+1. Download and extract the workflow artifact.
+2. Copy the generated `.vst3` bundle into the Windows VST3 plug-in folder:
+   `C:\\Program Files\\Common Files\\VST3`
+3. Restart or rescan plug-ins in Bitwig.
+4. Add CORE SYNTH to an instrument track and send MIDI notes.
 
 ## Presets
 
-Use **SAVE PRESET** and **LOAD PRESET** in the plugin. The preset stores the current parameter state. The DAW also stores/restores the plugin state through the standard VST3 state mechanism.
-
-## Repository layout
-
-```text
-CORE-SYNTH/
-├── .github/workflows/build-windows.yml
-├── Source/
-│   ├── PluginProcessor.h
-│   ├── PluginProcessor.cpp
-│   ├── PluginEditor.h
-│   └── PluginEditor.cpp
-├── CMakeLists.txt
-├── README.md
-└── .gitignore
-```
+Use **SAVE PRESET** and **LOAD PRESET** in the plugin. The DAW also stores/restores plugin state through the standard VST3 state mechanism.
 
 ## Product identity
 
