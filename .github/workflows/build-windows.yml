@@ -1,0 +1,61 @@
+name: Build CORE//SYNTH VST3 (Windows)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '*.cpp'
+      - '*.h'
+      - 'CMakeLists.txt'
+      - '.github/workflows/build-windows.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - '*.cpp'
+      - '*.h'
+      - 'CMakeLists.txt'
+      - '.github/workflows/build-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coresynth-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-vst3:
+    name: Build VST3 (x64 / Release)
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Configure CMake
+        run: cmake -S . -B build -A x64
+
+      - name: Build VST3
+        run: cmake --build build --config Release --target CORE_SYNTH_VST3 --parallel
+
+      - name: Verify VST3 artifact exists
+        shell: pwsh
+        run: |
+          $plugin = Get-ChildItem -Path build -Filter '*.vst3' -Recurse -Directory | Select-Object -First 1
+          if (-not $plugin) {
+            Write-Error 'VST3 bundle was not generated.'
+            exit 1
+          }
+          Write-Host "Found VST3 bundle: $($plugin.FullName)"
+
+      - name: Upload VST3 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CORE-SYNTH-Windows-x64-VST3
+          path: build/**/VST3/*.vst3/**
+          if-no-files-found: error
+          retention-days: 30
