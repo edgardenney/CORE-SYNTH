@@ -1835,6 +1835,22 @@ void testModulationSources()
             && std::abs(lfo.value(LfoShape::sampleHold)) <= 1.0f,
             "Sample and hold must change value on each cycle");
 
+    // Invalid timing/rate inputs must not corrupt the running LFO phase.
+    const auto phaseBeforeInvalidAdvance = lfo.getPhase();
+    for (const auto invalidRate : { -1.0f, 0.0f,
+                                    std::numeric_limits<float>::infinity(),
+                                    std::numeric_limits<float>::quiet_NaN() })
+        lfo.advance(invalidRate, 48000.0);
+    for (const auto invalidSampleRate : { 0.0, -1.0, 7999.0, 384001.0,
+                                          std::numeric_limits<double>::infinity(),
+                                          std::numeric_limits<double>::quiet_NaN() })
+        lfo.advance(1.0f, invalidSampleRate);
+    require(lfo.getPhase() == phaseBeforeInvalidAdvance,
+            "Invalid LFO rate or sample rate must leave phase unchanged");
+    lfo.advance(1.0e9f, 48000.0);
+    require(lfo.getPhase() >= 0.0f && lfo.getPhase() < 1.0f,
+            "LFO phase must remain normalized at extreme control rates");
+
     ModEnvelope envelope;
     const ModEnvelope::Settings settings { 0.01f, 0.01f, 0.4f, 0.01f };
     envelope.noteOn();
