@@ -176,6 +176,13 @@ Pages: PLAY, GENERATORS, MODULATION, SEQUENCER, FX, SAMPLE, PRESETS and SYSTEM.
 
 ## Current repository baseline and verified status
 
+### Newly added implementation milestone — two-operator FM
+- A selectable FM (2-op) oscillator mode is now wired into the four oscillator voices.
+- Per-oscillator FM ratio, index and feedback parameters are exposed to host automation and the editor.
+- The FM DSP uses a fixed four-times oversampled, allocation-free render path with bounded parameter handling and deterministic per-voice state.
+- Dedicated regression tests cover deterministic output, finite output, non-silent operation and invalid/Nyquist input handling.
+- Windows CI must pass on the current branch before this milestone is considered validated; higher oversampling, spectral quality evaluation and Bitwig testing remain outstanding.
+
 At the time this roadmap was added:
 - A five-layer stereo mixer foundation is present on the integration candidate branch, with gain/pan/enabled/solo parameters and regression tests.
 - Existing code also contains analog, wavetable, sample and granular foundations; modulation/MSEG foundations; and an eight-slot effects rack with a subset of effects.
