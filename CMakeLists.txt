@@ -45,6 +45,7 @@ target_sources(CORESynth PRIVATE
     Source/Engines/Sample/SampleCore.h
     Source/Engines/Granular/GranularCore.cpp
     Source/Engines/Granular/GranularCore.h
+    Source/Engines/FM/FMOperator.cpp
     Source/Effects/Rack/EffectsRackCore.h
     Source/Effects/Rack/EffectsRackIntegration.h
     Source/FactoryPresets.cpp
@@ -108,10 +109,12 @@ if(CORE_SYNTH_BUILD_TESTS)
     target_compile_features(CORESynthMsegBankTests PRIVATE cxx_std_17)
     add_executable(CORESynthHybridLayerMixerTests Tests/HybridLayerMixerTests.cpp)
     target_compile_features(CORESynthHybridLayerMixerTests PRIVATE cxx_std_17)
+    add_executable(CORESynthFMOperatorTests Source/Engines/FM/FMOperator.cpp Tests/FMOperatorTests.cpp)
+    target_compile_features(CORESynthFMOperatorTests PRIVATE cxx_std_17)
     add_dependencies(CORESynthTests CORESynthWavetableTests CORESynthEffectsRackTests CORESynthSampleTests
         CORESynthFilterEffectsTests CORESynthDynamicsEffectsTests CORESynthModulationEffectsTests
         CORESynthDistortionEffectsTests CORESynthUtilityEffectsTests CORESynthGranularTests
-        CORESynthMsegTests CORESynthMsegBankTests CORESynthHybridLayerMixerTests)
+        CORESynthMsegTests CORESynthMsegBankTests CORESynthHybridLayerMixerTests CORESynthFMOperatorTests)
     add_test(NAME CORESynthTests COMMAND CORESynthTests)
     add_test(NAME CORESynthWavetableTests COMMAND CORESynthWavetableTests)
     add_test(NAME CORESynthEffectsRackTests COMMAND CORESynthEffectsRackTests)
@@ -125,4 +128,5 @@ if(CORE_SYNTH_BUILD_TESTS)
     add_test(NAME CORESynthMsegTests COMMAND CORESynthMsegTests)
     add_test(NAME CORESynthMsegBankTests COMMAND CORESynthMsegBankTests)
     add_test(NAME CORESynthHybridLayerMixerTests COMMAND CORESynthHybridLayerMixerTests)
+    add_test(NAME CORESynthFMOperatorTests COMMAND CORESynthFMOperatorTests)
 endif()
