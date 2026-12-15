@@ -349,6 +349,21 @@ juce::AudioProcessorValueTreeState::ParameterLayout CORESynthAudioProcessor::cre
         parameters.push_back(std::make_unique<juce::AudioParameterFloat>(id("gain_db"), name + "Gain dB", -60.0f, 24.0f, 0.0f));
         parameters.push_back(std::make_unique<juce::AudioParameterFloat>(id("dc_cutoff"), name + "DC Cutoff Hz", 1.0f, 30.0f, 10.0f));
     }
+
+    // Hybrid bus controls are appended to preserve existing host parameter indices.
+    for (int i = 1; i <= 5; ++i)
+    {
+        const auto prefix = "hybrid_layer" + juce::String(i);
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(prefix + "_gain",
+            "Hybrid Layer " + juce::String(i) + " Gain", 0.0f, 2.0f, 1.0f));
+        parameters.push_back(std::make_unique<juce::AudioParameterFloat>(prefix + "_pan",
+            "Hybrid Layer " + juce::String(i) + " Pan", -1.0f, 1.0f, 0.0f));
+        parameters.push_back(std::make_unique<juce::AudioParameterBool>(prefix + "_enabled",
+            "Hybrid Layer " + juce::String(i) + " Enabled", true));
+        parameters.push_back(std::make_unique<juce::AudioParameterBool>(prefix + "_solo",
+            "Hybrid Layer " + juce::String(i) + " Solo", false));
+    }
+
     // Append new parameters so existing host parameter indices remain unchanged.
     for (std::size_t i = 0; i < coresynth::effects::EffectsRackCore::slotCount; ++i)
     {
@@ -1220,6 +1235,12 @@ float SynthVoice::oscValue(int index, int unisonVoice, float frequency, const Os
 bool SynthVoice::prepareToPlay(double newSampleRate)
 {
     sampleRate = newSampleRate;
+    if (!layerMixer.prepare(newSampleRate, 10.0))
+        return false;
+    for (std::size_t layer = 0; layer < coresynth::hybrid::LayerMixer::layerCount; ++layer)
+        if (!layerMixer.setLayer(layer, { 1.0f, 0.0f, true, false }))
+            return false;
+    layerMixer.reset();
     for (auto& position : wavetablePositions)
         position.reset(newSampleRate, 0.02);
     for (auto& controls : granularControls)
@@ -1453,6 +1474,17 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
     bool sampleLoop[3] {};
     bool granularEnabled[3] {};
     float samplePosition[3] {};
+    for (std::size_t layer = 0; layer < coresynth::hybrid::LayerMixer::layerCount; ++layer)
+    {
+        const auto prefix = "hybrid_layer" + juce::String(static_cast<int>(layer + 1));
+        layerMixer.setLayer(layer, {
+            parameters->getRawParameterValue(prefix + "_gain")->load(),
+            parameters->getRawParameterValue(prefix + "_pan")->load(),
+            parameters->getRawParameterValue(prefix + "_enabled")->load() >= 0.5f,
+            parameters->getRawParameterValue(prefix + "_solo")->load() >= 0.5f
+        });
+    }
+
     for (int i = 0; i < 4; ++i)
     {
         oscillators[i] = {
@@ -1581,6 +1613,7 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
                               * (1.0f - std::exp(-1.0f / (glide * static_cast<float>(sampleRate))));
         const float frequency = currentFrequency * std::pow(2.0f, pitchMod / 12.0f);
 
+        std::array<coresynth::hybrid::LayerMixer::Frame, coresynth::hybrid::LayerMixer::layerCount> layerInputs {};
         float mixedLeft = 0.0f;
         float mixedRight = 0.0f;
         float granularNotePitch = 0.0f;
@@ -1655,8 +1688,8 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
                         value = samplePlayers[slot].render(
                             *(*sampleBlock)[slot], sampleRate, ratio, sampleLoop[i], scan);
                     }
-                    mixedLeft += (value.left * oscillator.level) * leftGain;
-                    mixedRight += (value.right * oscillator.level) * rightGain;
+                    layerInputs[static_cast<std::size_t>(i)].left += (value.left * oscillator.level) * leftGain;
+                    layerInputs[static_cast<std::size_t>(i)].right += (value.right * oscillator.level) * rightGain;
                 }
             }
             else
@@ -1666,8 +1699,8 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
                 if (voices <= 1)
                 {
                     const auto value = oscValue(i, 0, detunedFrequency, oscillator) * oscillator.level;
-                    mixedLeft += value * leftGain;
-                    mixedRight += value * rightGain;
+                    layerInputs[static_cast<std::size_t>(i)].left += value * leftGain;
+                    layerInputs[static_cast<std::size_t>(i)].right += value * rightGain;
                 }
                 else
                 {
@@ -1679,8 +1712,8 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
                                                     * unisonRatios[static_cast<std::size_t>(i)][static_cast<std::size_t>(v)],
                                                     oscillator) * gain;
                         const auto voicePan = juce::jlimit(-1.0f, 1.0f, pan + offset * oscillator.unisonSpread);
-                        mixedLeft += value * std::sqrt(0.5f * (1.0f - voicePan));
-                        mixedRight += value * std::sqrt(0.5f * (1.0f + voicePan));
+                        layerInputs[static_cast<std::size_t>(i)].left += value * std::sqrt(0.5f * (1.0f - voicePan));
+                        layerInputs[static_cast<std::size_t>(i)].right += value * std::sqrt(0.5f * (1.0f + voicePan));
                     }
                 }
             }
@@ -1699,8 +1732,8 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
             if (subWave == 1)
                 sub = coresynth::analog::renderWaveform(2, subPhase, phaseIncrement, 0.5f);
             const auto centeredSub = sub * subLevel * std::sqrt(0.5f);
-            mixedLeft += centeredSub;
-            mixedRight += centeredSub;
+            layerInputs[4].left += centeredSub;
+            layerInputs[4].right += centeredSub;
         }
 
         const auto samplerLevel = juce::jlimit(0.0f, 1.0f,
@@ -1710,9 +1743,12 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
             // Render even when silent so the playhead stays in time with the note.
             const auto value = samplerPlayer.render(*samplerData, sampleRate,
                                                     frequency * samplerTune / samplerRootHz, samplerLoop);
-            mixedLeft += value.left * samplerLevel * samplerLeftGain;
-            mixedRight += value.right * samplerLevel * samplerRightGain;
+            layerInputs[4].left += value.left * samplerLevel * samplerLeftGain;
+            layerInputs[4].right += value.right * samplerLevel * samplerRightGain;
         }
+        const auto hybridOutput = layerMixer.processFrame(layerInputs);
+        mixedLeft = hybridOutput.left;
+        mixedRight = hybridOutput.right;
         const auto voiceGain = envelope * velocityLevel * 0.25f * (1.0f - haloAmp * (1.0f - haloValue));
         mixedLeft *= voiceGain;
         mixedRight *= voiceGain;

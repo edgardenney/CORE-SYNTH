@@ -5,6 +5,7 @@
 #include "Engines/Wavetable/WavetableCore.h"
 #include "Engines/Sample/SampleCore.h"
 #include "Engines/Granular/GranularCore.h"
+#include "Engines/Hybrid/LayerMixer.h"
 #include "Modulation/ModulationRoutes.h"
 #include "Modulation/ModulationSources.h"
 #include "Modulation/HaloSequencer.h"
@@ -80,6 +81,7 @@ private:
     float subPhase = 0.0f;
 
     core::sample::Player samplerPlayer;
+    coresynth::hybrid::LayerMixer layerMixer;
     std::array<coresynth::modulation::Lfo, coresynth::modulation::lfoCount> lfos;
     std::array<coresynth::modulation::ModEnvelope, coresynth::modulation::modEnvelopeCount> modEnvelopes;
     coresynth::modulation::HaloSequencer halo;
