@@ -810,6 +810,10 @@ void testWavetableIntegration()
         require(source.getAPVTS().getRawParameterValue("osc1_engine")->load() == static_cast<float>(engine),
                 "Legacy engine automation normalization must remain unchanged");
     }
+    auto* extendedEngine = source.getAPVTS().getParameter("osc1_engine_ext");
+    require(extendedEngine != nullptr && extendedEngine->getNumSteps() == 3,
+            "Extended engines must use a separate parameter and preserve legacy automation range");
+    }
 
     const auto testRackIntegration = []()
     {
