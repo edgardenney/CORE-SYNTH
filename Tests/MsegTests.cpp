@@ -57,5 +57,33 @@ int main()
     mseg.stop();
     assert(!mseg.isActive());
     assert(mseg.process() == 0.0);
+
+    // Sustain-loop must hold inside the selected segment while the gate is
+    // held, then continue to the envelope end after note-off.
+    const std::array<Mseg::Point, 4> loopShape {{
+        { 0.0, 0.0, Mseg::Curve::linear },
+        { 0.25, 1.0, Mseg::Curve::smooth },
+        { 0.5, 0.25, Mseg::Curve::linear },
+        { 1.0, 0.0, Mseg::Curve::linear }
+    }};
+    assert(mseg.setShape(loopShape.data(), loopShape.size()) == Mseg::ShapeStatus::valid);
+    assert(!mseg.setSustainLoop(2, 1));
+    assert(!mseg.setSustainLoop(0, 4));
+    assert(mseg.setSustainLoop(1, 2));
+    assert(mseg.setDuration(0.1));
+    mseg.trigger();
+    for (int i = 0; i < 5000; ++i)
+    {
+        (void) mseg.process();
+        assert(mseg.isActive());
+        assert(mseg.getPhase() >= 0.25 && mseg.getPhase() < 0.501);
+    }
+    assert(mseg.isGateHeld());
+    mseg.noteOff();
+    assert(!mseg.isGateHeld());
+    for (int i = 0; i < 10000 && mseg.isActive(); ++i)
+        (void) mseg.process();
+    assert(!mseg.isActive());
+    assert(std::abs(mseg.process()) < 1.0e-9);
     return 0;
 }
