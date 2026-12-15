@@ -217,6 +217,11 @@ void CoreSynthAudioProcessor::setStateInformation(const void* data, int sizeInBy
     }
 }
 
+juce::AudioProcessorEditor* CoreSynthAudioProcessor::createEditor()
+{
+    return new CoreSynthAudioProcessorEditor(*this);
+}
+
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new CoreSynthAudioProcessor();
