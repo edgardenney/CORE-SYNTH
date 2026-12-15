@@ -57,7 +57,7 @@ public:
     using Order = std::array<std::size_t, slotCount>;
 
     enum class Effect { none, saturator, delay, gain, dcRemover,
-                        lowPass, highPass, bandPass, notch, parametricEQ, graphicEQ };
+                        lowPass, highPass, bandPass, notch, parametricEQ, graphicEQ, wavefolder };
 
     struct Slot
     {
@@ -150,7 +150,7 @@ public:
     {
         if (id >= slotCount || (slot.effect != Effect::none && slot.effect != Effect::saturator
                                 && slot.effect != Effect::delay && slot.effect != Effect::gain
-                                && slot.effect != Effect::dcRemover && !isFilter(slot.effect)
+                                && slot.effect != Effect::dcRemover && slot.effect != Effect::wavefolder && !isFilter(slot.effect)
                                 && !isEQ(slot.effect))
             || !std::isfinite(slot.mix) || !std::isfinite(slot.drive) || !std::isfinite(slot.bias)
             || !std::isfinite(slot.delayMs) || !std::isfinite(slot.feedback)
@@ -309,7 +309,19 @@ private:
         for (const auto id : order)
         {
             const auto& slot = slots[id];
-            if (slot.enabled && slot.effect == Effect::saturator && slot.mix > 0.0f)
+            if (slot.enabled && slot.effect == Effect::wavefolder && slot.mix > 0.0f)
+            {
+                constexpr double scale = 0.63661977236758134308;
+                const auto fold = [&](double input)
+                {
+                    const double driven = std::clamp(input * slot.drive + slot.bias, -1000000.0, 1000000.0);
+                    const double folded = std::asin(std::sin(std::remainder(driven, 6.2831853071795864769))) * scale;
+                    return input * (1.0 - slot.mix) + folded * slot.mix;
+                };
+                wetLeft = fold(wetLeft);
+                wetRight = fold(wetRight);
+            }
+            else if (slot.enabled && slot.effect == Effect::saturator && slot.mix > 0.0f)
             {
                 const double bias = slot.bias;
                 const auto saturate = [&](double wet)
