@@ -117,6 +117,11 @@ public:
         pointCount = count;
         phase = 0.0;
         active = false;
+        gateHeld = false;
+        // A sustain loop refers to point indices in the previous shape.
+        // Clear it when replacing the shape so stale positions cannot wrap
+        // the new envelope unexpectedly.
+        clearSustainLoop();
         return ShapeStatus::valid;
     }
 
