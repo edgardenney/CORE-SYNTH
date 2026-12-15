@@ -33,12 +33,14 @@ juce_add_plugin(CORE_SYNTH
 
 juce_generate_juce_header(CORE_SYNTH)
 
+# The current repository stores the four plugin source files in its root.
+# Keep these paths in sync with the actual checked-in layout.
 target_sources(CORE_SYNTH
     PRIVATE
-        Source/PluginProcessor.cpp
-        Source/PluginProcessor.h
-        Source/PluginEditor.cpp
-        Source/PluginEditor.h
+        PluginProcessor.cpp
+        PluginProcessor.h
+        PluginEditor.cpp
+        PluginEditor.h
 )
 
 target_compile_definitions(CORE_SYNTH
