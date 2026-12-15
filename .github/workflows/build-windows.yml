@@ -22,7 +22,7 @@ permissions:
 
 concurrency:
   group: coresynth-windows-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build-vst3:
