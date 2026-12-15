@@ -2444,10 +2444,30 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
     {
         const auto prefix = "osc" + juce::String(i + 1);
         const int x = 20 + i * 282;
-        addChoice(prefix + "_engine", "Oscillator " + juce::String(i + 1) + " engine",
-                  { "Analog", "Harmonic", "Texture A (exp)", "Texture B (exp)", "FM (2-op)", "Phase Distortion" },
-                  { x + 18, 200, 145, 27 });
-        auto* engine = choices.getLast();
+        auto* engine = choices.add(new juce::ComboBox());
+        engine->setComponentID(prefix + "_engine");
+        engine->setName("Oscillator " + juce::String(i + 1) + " engine");
+        engine->setTooltip("Select the oscillator synthesis engine");
+        engine->addItemList({ "Analog", "Harmonic", "Texture A (exp)", "Texture B (exp)",
+                              "FM (2-op)", "Phase Distortion" }, 1);
+        engine->setColour(juce::ComboBox::textColourId, foreground);
+        engine->setBounds(x + 18, 200, 145, 27);
+        addAndMakeVisible(engine);
+        const auto legacyEngineId = prefix + "_engine";
+        const auto extendedEngineId = prefix + "_engine_ext";
+        engine->onChange = [this, engine, legacyEngineId, extendedEngineId]
+        {
+            const int selected = juce::jlimit(0, 5, engine->getSelectedId() - 1);
+            auto& state = processor.getAPVTS();
+            auto* legacy = state.getParameter(legacyEngineId);
+            auto* extended = state.getParameter(extendedEngineId);
+            if (legacy == nullptr || extended == nullptr)
+                return;
+            const int legacyValue = selected < 4 ? selected : 0;
+            const int extendedValue = selected < 4 ? 0 : selected - 3;
+            legacy->setValueNotifyingHost(legacy->convertTo0to1(static_cast<float>(legacyValue)));
+            extended->setValueNotifyingHost(extended->convertTo0to1(static_cast<float>(extendedValue)));
+        };
         addChoice(prefix + "_type", "Analog and Texture A waveform",
                   { "Sine", "Saw", "Square", "Triangle" }, { x + 18, 254, 145, 27 });
         auto* waveform = choices.getLast();
@@ -2581,18 +2601,25 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
                                        granularButton, grainControls, grainLabels]
         {
             const bool sampleOn = sampleButton != nullptr && sampleButton->getToggleState();
+            const auto& engineState = processor.getAPVTS();
+            const auto legacyValue = engineState.getRawParameterValue("osc" + juce::String(i + 1) + "_engine")->load();
+            const auto extendedValue = engineState.getRawParameterValue("osc" + juce::String(i + 1) + "_engine_ext")->load();
+            const int engineValue = extendedValue >= 0.5f ? juce::roundToInt(extendedValue) + 3
+                                                          : juce::roundToInt(legacyValue);
+            if (engine->getSelectedId() != engineValue + 1)
+                engine->setSelectedId(engineValue + 1, juce::dontSendNotification);
             const bool granularOn = granularButton != nullptr && granularButton->getToggleState();
             const bool wavetableOn = wavetableButton != nullptr && wavetableButton->getToggleState();
             const bool supportsWaveform = engine->getSelectedId() == 1 || engine->getSelectedId() == 3;
             const bool fmOn = engine->getSelectedId() == 5;
             const bool pdOn = engine->getSelectedId() == 6;
+            const bool controlsOnPage = (currentPage == Page::oscillator && i < 3)
+                                     || (currentPage == Page::mix && i == 3);
             if (pdShape != nullptr)
             {
                 pdShape->setVisible(controlsOnPage && pdOn && !sampleOn && !wavetableOn);
                 pdShapeLabel->setVisible(pdShape->isVisible());
             }
-            const bool controlsOnPage = (currentPage == Page::oscillator && i < 3)
-                                     || (currentPage == Page::mix && i == 3);
             engine->setVisible(controlsOnPage && !sampleOn && !wavetableOn);
             waveform->setVisible(controlsOnPage && !sampleOn && !wavetableOn && supportsWaveform);
             engine->setEnabled(!sampleOn && !wavetableOn);
