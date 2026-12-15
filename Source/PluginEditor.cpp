@@ -88,6 +88,7 @@ float previewSample(int engine, int type, float phase, float pulseWidth)
         case 2: return 0.7f * analog + 0.3f * std::sin(theta * 5.0f + phase * 17.0f);
         case 3: return std::sin(theta) * (1.0f - std::exp(-12.0f * phase))
                      * (phase < 0.5f ? 1.0f : -0.35f);
+        case 4: return std::sin(theta + 2.0f * std::sin(2.0f * theta));
         default: return analog;
     }
 }
@@ -1665,7 +1666,7 @@ void CORESynthAudioProcessorEditor::WaveDisplay::paint(juce::Graphics& g)
     g.drawRoundedRectangle(area.reduced(1.5f), 5.0f, 1.0f);
     }
 
-    const int engineIndex = juce::jlimit(0, 3, engine.getSelectedId() - 1);
+    const int engineIndex = juce::jlimit(0, 4, engine.getSelectedId() - 1);
     const int typeIndex = juce::jlimit(0, 3, waveform.getSelectedId() - 1);
     const juce::StringArray waveNames { "SINE", "SAW", "SQUARE", "TRIANGLE" };
     juce::String title;
