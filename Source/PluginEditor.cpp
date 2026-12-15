@@ -2441,7 +2441,7 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
         const auto prefix = "osc" + juce::String(i + 1);
         const int x = 20 + i * 282;
         addChoice(prefix + "_engine", "Oscillator " + juce::String(i + 1) + " engine",
-                  { "Analog", "Harmonic", "Texture A (exp)", "Texture B (exp)" },
+                  { "Analog", "Harmonic", "Texture A (exp)", "Texture B (exp)", "FM (2-op)" },
                   { x + 18, 200, 145, 27 });
         auto* engine = choices.getLast();
         addChoice(prefix + "_type", "Analog and Texture A waveform",
@@ -2460,6 +2460,8 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
         juce::Label* samplePositionLabel = nullptr;
         std::array<juce::Slider*, 4> grainControls {};
         std::array<juce::Label*, 4> grainLabels {};
+        std::array<juce::Slider*, 3> fmControls {};
+        std::array<juce::Label*, 3> fmLabels {};
         if (i < 3)
         {
             addKnob(prefix + "_wt_position", "POSITION", { x + 184, 280, 72, 72 }, violet);
@@ -2568,7 +2570,7 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
             grainControls[3]->setTooltip("Read-rate pitch offset in semitones; follows MIDI note pitch");
         }
         const auto updateOscillator = [this, i, engine, waveform, pulseWidth, pulseLabel,
-                                       wavetableButton, position, positionLabel, sampleButton,
+                                       wavetableButton, position, positionLabel, sampleButton, fmControls, fmLabels,
                                        samplePosition, samplePositionLabel, loopButton,
                                        granularButton, grainControls, grainLabels]
         {
@@ -2576,6 +2578,7 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
             const bool granularOn = granularButton != nullptr && granularButton->getToggleState();
             const bool wavetableOn = wavetableButton != nullptr && wavetableButton->getToggleState();
             const bool supportsWaveform = engine->getSelectedId() == 1 || engine->getSelectedId() == 3;
+            const bool fmOn = engine->getSelectedId() == 5;
             const bool controlsOnPage = (currentPage == Page::oscillator && i < 3)
                                      || (currentPage == Page::mix && i == 3);
             engine->setVisible(controlsOnPage && !sampleOn && !wavetableOn);
@@ -2600,6 +2603,14 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
                 loopButton->setVisible(controlsOnPage && sampleOn);
             if (granularButton != nullptr)
                 granularButton->setVisible(controlsOnPage && sampleOn);
+            for (std::size_t control = 0; control < fmControls.size(); ++control)
+            {
+                if (fmControls[control] != nullptr)
+                {
+                    fmControls[control]->setVisible(controlsOnPage && fmOn && !sampleOn && !wavetableOn);
+                    fmLabels[control]->setVisible(fmControls[control]->isVisible());
+                }
+            }
             for (std::size_t control = 0; control < grainControls.size(); ++control)
             {
                 if (grainControls[control] != nullptr)
@@ -2636,6 +2647,12 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
         addKnob(prefix + "_unison", "VOICES", { x + 16, 406, 64, 64 }, violet);
         addKnob(prefix + "_unison_detune", "DETUNE", { x + 104, 406, 64, 64 }, violet);
         addKnob(prefix + "_unison_spread", "SPREAD", { x + 192, 406, 64, 64 }, violet);
+        addKnob(prefix + "_fm_ratio", "FM RATIO", { x + 16, 486, 72, 64 }, amber);
+        fmControls[0] = knobs.getLast(); fmLabels[0] = labels.getLast();
+        addKnob(prefix + "_fm_index", "FM INDEX", { x + 104, 486, 72, 64 }, amber);
+        fmControls[1] = knobs.getLast(); fmLabels[1] = labels.getLast();
+        addKnob(prefix + "_fm_feedback", "FM FEEDBACK", { x + 192, 486, 72, 64 }, amber);
+        fmControls[2] = knobs.getLast(); fmLabels[2] = labels.getLast();
     }
 
     addChoice("sub_wave", "Sub waveform", { "Sine", "Square" }, { 882, 156, 100, 24 });
