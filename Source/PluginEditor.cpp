@@ -25,7 +25,7 @@ const std::array<Palette, skinCount> skinPalettes {{
        juce::Colour::fromRGB(86, 166, 255), juce::Colour::fromRGB(168, 126, 255), juce::Colour::fromRGB(255, 172, 82),
        juce::Colour::fromRGB(240, 92, 196) }}
 }};
-int uiSkin = 1;
+int uiSkin = 2;
 juce::Colour background = skinPalettes[2][0];
 juce::Colour panel = skinPalettes[2][1];
 juce::Colour border = skinPalettes[2][2];
