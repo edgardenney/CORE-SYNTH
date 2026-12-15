@@ -6,6 +6,7 @@
 #include "Engines/Sample/SampleCore.h"
 #include "Engines/Granular/GranularCore.h"
 #include "Engines/FM/FMOperator.h"
+#include "Engines/PhaseDistortion/PhaseDistortion.h"
 #include "Engines/Hybrid/LayerMixer.h"
 #include "Modulation/ModulationRoutes.h"
 #include "Modulation/ModulationSources.h"
@@ -60,7 +61,7 @@ private:
         float position;
         int unison;
         float unisonDetune, unisonSpread;
-        float fmRatio, fmIndex, fmFeedback;
+        float fmRatio, fmIndex, fmFeedback, pdShape;
     };
 
     struct ModulationRoute
