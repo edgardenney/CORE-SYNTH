@@ -1477,14 +1477,11 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
     for (std::size_t layer = 0; layer < coresynth::hybrid::LayerMixer::layerCount; ++layer)
     {
         const auto prefix = "hybrid_layer" + juce::String(static_cast<int>(layer + 1));
-        const auto gainId = (prefix + "_gain").toRawUTF8();
-        const auto panId = (prefix + "_pan").toRawUTF8();
-        const auto enabledId = (prefix + "_enabled").toRawUTF8();
-        const auto soloId = (prefix + "_solo").toRawUTF8();
         layerMixer.setLayer(layer, {
-            parameterValue(*parameters, gainId), parameterValue(*parameters, panId),
-            parameterValue(*parameters, enabledId) >= 0.5f,
-            parameterValue(*parameters, soloId) >= 0.5f
+            parameters->getRawParameterValue(prefix + "_gain")->load(),
+            parameters->getRawParameterValue(prefix + "_pan")->load(),
+            parameters->getRawParameterValue(prefix + "_enabled")->load() >= 0.5f,
+            parameters->getRawParameterValue(prefix + "_solo")->load() >= 0.5f
         });
     }
 
