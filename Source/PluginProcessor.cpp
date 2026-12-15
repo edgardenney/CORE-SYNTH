@@ -203,7 +203,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout CORESynthAudioProcessor::cre
         parameters.push_back(std::make_unique<juce::AudioParameterInt>(prefix + "_type",
             "OSC " + juce::String(i) + " Type", 0, 3, 1));
         parameters.push_back(std::make_unique<juce::AudioParameterInt>(prefix + "_engine",
-            "OSC " + juce::String(i) + " Engine", 0, 5, i == 1 ? 0 : 1));
+            "OSC " + juce::String(i) + " Engine", 0, 3, i == 1 ? 0 : 1));
+        parameters.push_back(std::make_unique<juce::AudioParameterInt>(prefix + "_engine_ext",
+            "OSC " + juce::String(i) + " Extended Engine", 0, 2, 0));
         parameters.push_back(std::make_unique<juce::AudioParameterFloat>(prefix + "_pd_shape",
             "OSC " + juce::String(i) + " PD Shape", 0.05f, 0.95f, 0.5f));
         parameters.push_back(std::make_unique<juce::AudioParameterInt>(prefix + "_unison",
@@ -836,6 +838,7 @@ void CORESynthAudioProcessor::loadFactoryPreset(int index)
         const float levels[] { 0.82f, 0.42f, 0.27f, 0.20f };
         const float pans[] { -0.18f, 0.2f, -0.42f, 0.42f };
         set(prefix + "_engine", static_cast<float>(engine));
+        set(prefix + "_engine_ext", 0.0f);
         set(prefix + "_type", static_cast<float>((wave + i) % 4));
         set(prefix + "_level", active ? levels[i] * (0.75f + brightness * 0.35f) : 0.0f);
         set(prefix + "_detune", (i == 0 ? 0.0f : (i % 2 == 0 ? detune : -detune))
@@ -1466,6 +1469,7 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
     static constexpr const char* panIds[] { "osc1_pan", "osc2_pan", "osc3_pan", "osc4_pan" };
     static constexpr const char* typeIds[] { "osc1_type", "osc2_type", "osc3_type", "osc4_type" };
     static constexpr const char* engineIds[] { "osc1_engine", "osc2_engine", "osc3_engine", "osc4_engine" };
+    static constexpr const char* engineExtIds[] { "osc1_engine_ext", "osc2_engine_ext", "osc3_engine_ext", "osc4_engine_ext" };
     static constexpr const char* pulseWidthIds[] {
         "osc1_pulse_width", "osc2_pulse_width", "osc3_pulse_width", "osc4_pulse_width"
     };
@@ -1537,7 +1541,8 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
             parameterValue(*parameters, panIds[i]),
             parameterValue(*parameters, pulseWidthIds[i]),
             static_cast<int>(parameterValue(*parameters, typeIds[i])),
-            static_cast<int>(parameterValue(*parameters, engineIds[i])),
+            ([&]() { const int extra = static_cast<int>(parameterValue(*parameters, engineExtIds[i]));
+                return extra > 0 ? extra + 3 : static_cast<int>(parameterValue(*parameters, engineIds[i])); })(),
             i < 3 && parameterValue(*parameters, wavetableIds[i]) >= 0.5f,
             0.0f,
             juce::jlimit(1, maxUnison, static_cast<int>(parameterValue(*parameters, unisonIds[i]))),
