@@ -14,6 +14,9 @@ int main()
     assert(!mseg.prepare(0.0));
     assert(mseg.prepare(48000.0));
     assert(mseg.setDuration(0.01));
+    assert(!mseg.setDuration(std::numeric_limits<double>::quiet_NaN()));
+    assert(mseg.setDuration(0.0)); // Clamp to the documented minimum.
+    assert(mseg.setDuration(0.01));
 
     const std::array<Mseg::Point, 3> shape {{
         { 0.0, -1.0, Mseg::Curve::linear },
@@ -43,6 +46,12 @@ int main()
     invalid = shape;
     invalid[1].position = 0.0;
     assert(mseg.setShape(invalid.data(), invalid.size()) == Mseg::ShapeStatus::invalidOrder);
+    invalid = shape;
+    invalid[0].position = 0.01;
+    assert(mseg.setShape(invalid.data(), invalid.size()) == Mseg::ShapeStatus::invalidEndpoints);
+    invalid = shape;
+    invalid[2].position = 0.99;
+    assert(mseg.setShape(invalid.data(), invalid.size()) == Mseg::ShapeStatus::invalidEndpoints);
 
     assert(mseg.setShape(shape.data(), shape.size()) == Mseg::ShapeStatus::valid);
     assert(mseg.setLooping(true));
