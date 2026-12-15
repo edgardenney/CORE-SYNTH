@@ -106,6 +106,8 @@ if(CORE_SYNTH_BUILD_TESTS)
     target_compile_features(CORESynthMsegTests PRIVATE cxx_std_17)
     add_executable(CORESynthMsegBankTests Tests/MsegBankTests.cpp)
     target_compile_features(CORESynthMsegBankTests PRIVATE cxx_std_17)
+    add_executable(CORESynthHybridLayerMixerTests Tests/HybridLayerMixerTests.cpp)
+    target_compile_features(CORESynthHybridLayerMixerTests PRIVATE cxx_std_17)
     add_dependencies(CORESynthTests CORESynthWavetableTests CORESynthEffectsRackTests CORESynthSampleTests
         CORESynthFilterEffectsTests CORESynthDynamicsEffectsTests CORESynthModulationEffectsTests
         CORESynthDistortionEffectsTests CORESynthUtilityEffectsTests CORESynthGranularTests
