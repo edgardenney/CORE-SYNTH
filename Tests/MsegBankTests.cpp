@@ -20,6 +20,13 @@ int main()
         { 1.0, 0.0, Mseg::Curve::linear }
     }};
 
+    assert(bank.tryLane(0) != nullptr);
+    assert(bank.tryLane(3) != nullptr);
+    assert(bank.tryLane(4) == nullptr);
+    assert(!bank.trigger(4));
+    assert(!bank.stop(4));
+    assert(bank.processLane(4) == 0.0);
+
     for (std::size_t i = 0; i < 4; ++i)
         assert(bank.lane(i).setDuration(0.1));
     assert(bank.lane(0).setShape(rising.data(), rising.size()) == Mseg::ShapeStatus::valid);
@@ -28,6 +35,9 @@ int main()
     assert(bank.lane(3).setShape(peaked.data(), peaked.size()) == Mseg::ShapeStatus::valid);
     assert(bank.lane(2).setLooping(true));
 
+    assert(bank.stop(1));
+    assert(!bank.lane(1).isActive());
+    assert(bank.trigger(1));
     bank.triggerAll();
     for (int sample = 0; sample < 4800; ++sample)
     {
