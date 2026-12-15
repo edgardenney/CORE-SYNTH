@@ -68,6 +68,31 @@ public:
         return true;
     }
 
+    // Sustain-loop between two existing control points while the note gate is
+    // held. noteOff() releases the loop and lets the envelope reach its end.
+    bool setSustainLoop(std::size_t startPoint, std::size_t endPoint) noexcept
+    {
+        if (startPoint >= pointCount || endPoint >= pointCount
+            || startPoint >= endPoint)
+            return false;
+        sustainStart = points[startPoint].position;
+        sustainEnd = points[endPoint].position;
+        sustainLoopEnabled = true;
+        return true;
+    }
+
+    void clearSustainLoop() noexcept
+    {
+        sustainLoopEnabled = false;
+    }
+
+    void noteOff() noexcept
+    {
+        gateHeld = false;
+    }
+
+    bool isGateHeld() const noexcept { return gateHeld; }
+
     ShapeStatus setShape(const Point* newPoints, std::size_t count) noexcept
     {
         if (newPoints == nullptr || count < 2 || count > maxPoints)
@@ -98,12 +123,14 @@ public:
     void trigger() noexcept
     {
         phase = 0.0;
+        gateHeld = true;
         active = prepared && pointCount >= 2;
     }
 
     void stop() noexcept
     {
         active = false;
+        gateHeld = false;
         phase = 0.0;
     }
 
@@ -118,7 +145,9 @@ public:
 
         const auto output = evaluate(phase);
         phase += 1.0 / (duration * rate);
-        if (phase >= 1.0)
+        if (sustainLoopEnabled && gateHeld && phase >= sustainEnd)
+            phase = sustainStart + (phase - sustainEnd);
+        else if (phase >= 1.0)
         {
             if (looping)
                 phase -= std::floor(phase);
@@ -126,6 +155,7 @@ public:
             {
                 phase = 1.0;
                 active = false;
+                gateHeld = false;
             }
         }
         return output;
@@ -156,7 +186,11 @@ private:
     double duration = 1.0;
     double phase = 0.0;
     bool prepared = false;
+    double sustainStart = 0.0;
+    double sustainEnd = 1.0;
     bool looping = false;
+    bool sustainLoopEnabled = false;
+    bool gateHeld = false;
     bool active = false;
 };
 }
