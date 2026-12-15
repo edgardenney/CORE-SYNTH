@@ -1474,14 +1474,30 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
     bool sampleLoop[3] {};
     bool granularEnabled[3] {};
     float samplePosition[3] {};
+    // Static IDs avoid constructing juce::String objects in the audio callback.
+    static constexpr const char* hybridGainIds[] {
+        "hybrid_layer1_gain", "hybrid_layer2_gain", "hybrid_layer3_gain",
+        "hybrid_layer4_gain", "hybrid_layer5_gain"
+    };
+    static constexpr const char* hybridPanIds[] {
+        "hybrid_layer1_pan", "hybrid_layer2_pan", "hybrid_layer3_pan",
+        "hybrid_layer4_pan", "hybrid_layer5_pan"
+    };
+    static constexpr const char* hybridEnabledIds[] {
+        "hybrid_layer1_enabled", "hybrid_layer2_enabled", "hybrid_layer3_enabled",
+        "hybrid_layer4_enabled", "hybrid_layer5_enabled"
+    };
+    static constexpr const char* hybridSoloIds[] {
+        "hybrid_layer1_solo", "hybrid_layer2_solo", "hybrid_layer3_solo",
+        "hybrid_layer4_solo", "hybrid_layer5_solo"
+    };
     for (std::size_t layer = 0; layer < coresynth::hybrid::LayerMixer::layerCount; ++layer)
     {
-        const auto prefix = "hybrid_layer" + juce::String(static_cast<int>(layer + 1));
         layerMixer.setLayer(layer, {
-            parameters->getRawParameterValue(prefix + "_gain")->load(),
-            parameters->getRawParameterValue(prefix + "_pan")->load(),
-            parameters->getRawParameterValue(prefix + "_enabled")->load() >= 0.5f,
-            parameters->getRawParameterValue(prefix + "_solo")->load() >= 0.5f
+            parameterValue(*parameters, hybridGainIds[layer]),
+            parameterValue(*parameters, hybridPanIds[layer]),
+            parameterValue(*parameters, hybridEnabledIds[layer]) >= 0.5f,
+            parameterValue(*parameters, hybridSoloIds[layer]) >= 0.5f
         });
     }
 
