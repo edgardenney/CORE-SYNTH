@@ -16,6 +16,7 @@
 #include "Effects/Rack/EffectsRackIntegration.h"
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -216,7 +217,7 @@ private:
     const std::unique_ptr<const core::wavetable::Bank> wavetableBank;
     juce::AudioProcessorValueTreeState apvts;
     coresynth::effects::EffectsRackIntegration effectsRack;
-    core::spectral::StreamingProcessor spectralProcessor;
+    std::unique_ptr<core::spectral::StreamingProcessor> spectralProcessor;
     coresynth::modulation::MacroSnapshot macroSnapshot;
     std::array<std::atomic<float>*, coresynth::modulation::macroCount> macroParameters {};
     std::array<std::atomic<float>*, coresynth::modulation::routeCount> macroSourceParameters {};

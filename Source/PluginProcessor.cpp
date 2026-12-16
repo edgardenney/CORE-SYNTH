@@ -534,7 +534,7 @@ CORESynthAudioProcessor::~CORESynthAudioProcessor()
 void CORESynthAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     currentSampleRate = sampleRate;
-    spectralProcessor.reset();
+    spectralProcessor->reset();
     setLatencySamples(static_cast<int>(core::spectral::StreamingProcessor::latencySamples));
     for (std::size_t l = 0; l < globalLfos.size(); ++l)
         globalLfos[l].reset(0xC0DE5u + static_cast<std::uint32_t>(l) * 7919u);
@@ -607,8 +607,8 @@ void CORESynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     spectralSettings.blur = parameterValue(apvts, "spectral_blur");
     spectralSettings.shiftSemitones = parameterValue(apvts, "spectral_shift");
     spectralSettings.mix = parameterValue(apvts, "spectral_mix");
-    spectralProcessor.setParameters(spectralSettings);
-    spectralProcessor.processBlock(buffer.getReadPointer(0), buffer.getReadPointer(1),
+    spectralProcessor->setParameters(spectralSettings);
+    spectralProcessor->processBlock(buffer.getReadPointer(0), buffer.getReadPointer(1),
                                    buffer.getWritePointer(0), buffer.getWritePointer(1),
                                    static_cast<std::size_t>(buffer.getNumSamples()));
 
