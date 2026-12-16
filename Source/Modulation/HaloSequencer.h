@@ -120,7 +120,7 @@ public:
         previous = output = 0.0f;
         triggerStage(settings);
         previous = output = stageActive ? safeLevel(settings, stage) : 0.0f;
-        pulse = true;
+        pulse = stageActive;
     }
 
     void noteOff() noexcept { gate = false; }
@@ -157,7 +157,7 @@ public:
             const auto interval = duration / static_cast<float>(ratchets);
             if (nextRatchet <= ratchets && elapsed >= interval * static_cast<float>(nextRatchet))
             {
-                pulse = true;
+                pulse = stageActive;
                 ++nextRatchet;
             }
             if (elapsed >= duration)
@@ -239,7 +239,12 @@ private:
             }
             case 2: // Ping-pong.
                 if (last == 0)
-                    stage = 0;
+                {
+                    if (loopMode)
+                        stage = 0;
+                    else
+                        finished = true;
+                }
                 else if (travelDirection > 0 && stage >= last)
                 {
                     if (loopMode)

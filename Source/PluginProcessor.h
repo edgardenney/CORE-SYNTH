@@ -95,6 +95,7 @@ private:
     coresynth::modulation::HaloSequencer::Settings readHaloSettings() const;
     std::uint32_t lfoSeed = 0x1234567u;
     float envelope = 0.0f;
+    float haloRatchetEnvelope = 0.0f;
     float noteVelocity = 0.0f;
     float releaseLevel = 0.0f;
     float currentFrequency = 0.0f;

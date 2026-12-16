@@ -1352,6 +1352,7 @@ void SynthVoice::startNote(int midiNoteNumber, float velocity,
     subPhase = 0.0f;
     samplerPlayer.reset(parameters != nullptr ? parameterValue(*parameters, "sampler_start") : 0.0f);
     envelope = 0.0f;
+    haloRatchetEnvelope = 0.0f;
     noteVelocity = velocity;
     lfoSeed = lfoSeed * 1664525u + 1013904223u;
     for (std::size_t l = 0; l < lfos.size(); ++l)
@@ -1660,6 +1661,18 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
         for (std::size_t e = 0; e < modEnvelopes.size(); ++e)
             modEnvelopes[e].process(modEnvelopeSettings[e], sampleRate);
         const float haloValue = halo.process(haloSettings, sampleRate);
+        float haloRatchetGain = 1.0f;
+        if (haloSettings.ratchet > 1)
+        {
+            if (halo.stagePulse())
+                haloRatchetEnvelope = 1.0f;
+            const auto ratchetCount = juce::jlimit(1, 8, haloSettings.ratchet);
+            const auto pulseSeconds = coresynth::modulation::HaloSequencer::stageDurationSeconds(
+                haloSettings, halo.getStage()) / static_cast<float>(ratchetCount);
+            const auto decaySeconds = juce::jmax(0.001f, pulseSeconds * 0.65f);
+            haloRatchetEnvelope *= std::exp(-1.0f / (static_cast<float>(sampleRate) * decaySeconds));
+            haloRatchetGain = haloRatchetEnvelope;
+        }
         const float lfo = lfos[0].value(lfoSettings.shapes[0]);
         SourceValues sourceValues {};
         {
@@ -1839,7 +1852,8 @@ void SynthVoice::renderNextBlock(juce::AudioBuffer<float>& outputBuffer,
         const auto hybridOutput = layerMixer.processFrame(layerInputs);
         mixedLeft = hybridOutput.left;
         mixedRight = hybridOutput.right;
-        const auto voiceGain = envelope * velocityLevel * 0.25f * (1.0f - haloAmp * (1.0f - haloValue));
+        const auto voiceGain = envelope * velocityLevel * 0.25f
+                             * (1.0f - haloAmp * (1.0f - haloValue)) * haloRatchetGain;
         mixedLeft *= voiceGain;
         mixedRight *= voiceGain;
 

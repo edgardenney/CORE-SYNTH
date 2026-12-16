@@ -1873,10 +1873,12 @@ void testHaloModulator()
         for (int i = 0; i < haloStageCount; ++i)
             set(synth, haloLevelId(i).toRawUTF8(), 1.0f);
     };
-    CORESynthAudioProcessor dry, pitched, gated;
+    CORESynthAudioProcessor dry, pitched, gated, ratcheted;
     prepare(dry);
     prepare(pitched);
     prepare(gated);
+    prepare(ratcheted);
+    set(ratcheted, "halo_ratchet", 4.0f);
     set(pitched, "halo_pitch", 12.0f);
     set(pitched, "halo_quantise", 0.0f);
     set(gated, "halo_amp", 1.0f);
@@ -1885,12 +1887,15 @@ void testHaloModulator()
     const auto dryAudio = render(dry, 9600, 57, 1.0f);
     const auto pitchedAudio = render(pitched, 9600, 57, 1.0f);
     const auto gatedAudio = render(gated, 9600, 57, 1.0f);
+    const auto ratchetAudio = render(ratcheted, 9600, 57, 1.0f);
     const auto dryCrossings = zeroCrossings(dryAudio, 2400, 9600);
     const auto pitchedCrossings = zeroCrossings(pitchedAudio, 2400, 9600);
     require(pitchedCrossings > dryCrossings * 18 / 10 && pitchedCrossings < dryCrossings * 22 / 10,
             "HALO PITCH output must transpose the voice by its depth");
     require(rms(dryAudio, 2400, 9600) > 0.01f && rms(gatedAudio, 2400, 9600) < rms(dryAudio, 2400, 9600) * 0.01f,
             "HALO VCA output must close the voice on zero-level stages");
+    require(rms(ratchetAudio, 2400, 9600) < rms(dryAudio, 2400, 9600) * 0.9f,
+            "HALO ratchet must create audible repeated gate accents");
     require(dry.getHaloDisplayStage() >= 0, "HALO display must report the playing stage");
 }
 
