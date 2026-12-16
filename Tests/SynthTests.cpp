@@ -3630,29 +3630,34 @@ int main(int argc, char* argv[])
             std::cout << "CORE//SYNTH editor tests passed\n";
             return 0;
         }
-        testExtendedOscillatorEngineIntegration();
-        testSpectralPluginIntegration();
-        testSampleIntegration();
-        testGranularIntegration();
-        testWavetableIntegration();
-        testEnvelope();
-        testFilterAndVelocity();
-        testPitchWheel();
-        testSawAntialiasing();
-        testPulseWidth();
-        testAssignableModulationRoute();
-        testHaloModulator();
-        testModulationSources();
-        testSubAndNoiseGenerators();
-        testSubAndNoiseModulation();
-        testSubAndNoiseSimultaneousModulation();
-        testMacroModulation();
-        testMacroParametersAndState();
-        testOscillatorUnison();
-        testMasterOutputMeter();
-        testSampleRatesAndState();
-        testMixAndEffects();
-        testFactoryPresets();
+        const auto runTest = [](const char* name, auto&& test)
+        {
+            std::cout << "[CORE//SYNTH TEST] " << name << std::endl;
+            test();
+        };
+        runTest("testExtendedOscillatorEngineIntegration", testExtendedOscillatorEngineIntegration);
+        runTest("testSpectralPluginIntegration", testSpectralPluginIntegration);
+        runTest("testSampleIntegration", testSampleIntegration);
+        runTest("testGranularIntegration", testGranularIntegration);
+        runTest("testWavetableIntegration", testWavetableIntegration);
+        runTest("testEnvelope", testEnvelope);
+        runTest("testFilterAndVelocity", testFilterAndVelocity);
+        runTest("testPitchWheel", testPitchWheel);
+        runTest("testSawAntialiasing", testSawAntialiasing);
+        runTest("testPulseWidth", testPulseWidth);
+        runTest("testAssignableModulationRoute", testAssignableModulationRoute);
+        runTest("testHaloModulator", testHaloModulator);
+        runTest("testModulationSources", testModulationSources);
+        runTest("testSubAndNoiseGenerators", testSubAndNoiseGenerators);
+        runTest("testSubAndNoiseModulation", testSubAndNoiseModulation);
+        runTest("testSubAndNoiseSimultaneousModulation", testSubAndNoiseSimultaneousModulation);
+        runTest("testMacroModulation", testMacroModulation);
+        runTest("testMacroParametersAndState", testMacroParametersAndState);
+        runTest("testOscillatorUnison", testOscillatorUnison);
+        runTest("testMasterOutputMeter", testMasterOutputMeter);
+        runTest("testSampleRatesAndState", testSampleRatesAndState);
+        runTest("testMixAndEffects", testMixAndEffects);
+        runTest("testFactoryPresets", testFactoryPresets);
         std::cout << "CORE//SYNTH tests passed\n";
         return 0;
     }
