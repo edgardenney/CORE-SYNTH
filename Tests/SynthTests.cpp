@@ -180,6 +180,47 @@ void loadSamplerFixture(CORESynthAudioProcessor& synth, const TemporaryWav& wavF
     set(synth, "sampler_loop", 1.0f);
 }
 
+void testExtendedOscillatorEngineIntegration()
+{
+    CORESynthAudioProcessor analog, fm, phaseDistortion;
+    for (auto* synth : { &analog, &fm, &phaseDistortion })
+    {
+        init(*synth, 48000.0);
+        set(*synth, "sustain", 1.0f);
+        set(*synth, "attack", 0.001f);
+        set(*synth, "decay", 0.001f);
+    }
+
+    set(fm, "osc1_engine_ext", 1.0f);
+    set(fm, "osc1_fm_ratio", 2.0f);
+    set(fm, "osc1_fm_index", 5.0f);
+    set(fm, "osc1_fm_feedback", 0.15f);
+
+    set(phaseDistortion, "osc1_engine_ext", 2.0f);
+    set(phaseDistortion, "osc1_pd_shape", 0.2f);
+
+    const auto reference = render(analog, 12000, 60, 1.0f);
+    const auto fmAudio = render(fm, 12000, 60, 1.0f);
+    const auto pdAudio = render(phaseDistortion, 12000, 60, 1.0f);
+
+    require(rms(fmAudio, 3000, 12000) > 0.01f,
+            "FM engine selection must produce audible plugin output");
+    require(rms(pdAudio, 3000, 12000) > 0.01f,
+            "Phase distortion engine selection must produce audible plugin output");
+
+    double fmDifference = 0.0;
+    double pdDifference = 0.0;
+    for (int i = 3000; i < 12000; ++i)
+    {
+        fmDifference += std::abs(reference.getSample(0, i) - fmAudio.getSample(0, i));
+        pdDifference += std::abs(reference.getSample(0, i) - pdAudio.getSample(0, i));
+    }
+    require(fmDifference > 5.0,
+            "FM parameters must change the rendered plugin signal");
+    require(pdDifference > 5.0,
+            "Phase distortion shape must change the rendered plugin signal");
+}
+
 void testSampleIntegration()
 {
     const auto file = juce::File::getCurrentWorkingDirectory().getChildFile(
@@ -3457,6 +3498,7 @@ int main(int argc, char* argv[])
             std::cout << "CORE//SYNTH editor tests passed\n";
             return 0;
         }
+        testExtendedOscillatorEngineIntegration();
         testSampleIntegration();
         testGranularIntegration();
         testWavetableIntegration();
