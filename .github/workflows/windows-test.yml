@@ -4,7 +4,7 @@ name: Build Windows VST3
 
 on:
   push:
-    branches: [main, copilot/windows-test-20261208, edgardenney-editor-screenshot-ci, coresynth/mseg-dsp-foundation, coresynth/integration-candidate-2026-12-15]
+    branches: [main, copilot/windows-test-20261208, edgardenney-editor-screenshot-ci, coresynth/mseg-dsp-foundation, coresynth/integration-candidate-2026-12-15, coresynth/ui-layout-label-spacing]
   pull_request:
     branches: [main]
   workflow_dispatch:
