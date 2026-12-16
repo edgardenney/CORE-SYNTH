@@ -47,6 +47,8 @@ target_sources(CORESynth PRIVATE
     Source/Engines/Granular/GranularCore.h
     Source/Engines/FM/FMOperator.cpp
     Source/Engines/PhaseDistortion/PhaseDistortion.cpp
+    Source/Engines/Spectral/SpectralCore.cpp
+    Source/Engines/Spectral/SpectralCore.h
     Source/Effects/Rack/EffectsRackCore.h
     Source/Effects/Rack/EffectsRackIntegration.h
     Source/FactoryPresets.cpp
@@ -118,10 +120,12 @@ if(CORE_SYNTH_BUILD_TESTS)
     target_compile_features(CORESynthWavefolderTests PRIVATE cxx_std_17)
     add_executable(CORESynthPhaseDistortionTests Source/Engines/PhaseDistortion/PhaseDistortion.cpp Tests/PhaseDistortionTests.cpp)
     target_compile_features(CORESynthPhaseDistortionTests PRIVATE cxx_std_17)
+    add_executable(CORESynthSpectralTests Source/Engines/Spectral/SpectralCore.cpp Tests/SpectralCoreTests.cpp)
+    target_compile_features(CORESynthSpectralTests PRIVATE cxx_std_17)
     add_dependencies(CORESynthTests CORESynthWavetableTests CORESynthEffectsRackTests CORESynthSampleTests
         CORESynthFilterEffectsTests CORESynthDynamicsEffectsTests CORESynthModulationEffectsTests
         CORESynthDistortionEffectsTests CORESynthUtilityEffectsTests CORESynthGranularTests
-        CORESynthMsegTests CORESynthMsegBankTests CORESynthEngineCatalogTests CORESynthHybridLayerMixerTests CORESynthFMOperatorTests CORESynthWavefolderTests CORESynthPhaseDistortionTests)
+        CORESynthMsegTests CORESynthMsegBankTests CORESynthEngineCatalogTests CORESynthHybridLayerMixerTests CORESynthFMOperatorTests CORESynthWavefolderTests CORESynthPhaseDistortionTests CORESynthSpectralTests)
     add_test(NAME CORESynthTests COMMAND CORESynthTests)
     add_test(NAME CORESynthWavetableTests COMMAND CORESynthWavetableTests)
     add_test(NAME CORESynthEffectsRackTests COMMAND CORESynthEffectsRackTests)
@@ -139,4 +143,5 @@ if(CORE_SYNTH_BUILD_TESTS)
     add_test(NAME CORESynthFMOperatorTests COMMAND CORESynthFMOperatorTests)
     add_test(NAME CORESynthWavefolderTests COMMAND CORESynthWavefolderTests)
     add_test(NAME CORESynthPhaseDistortionTests COMMAND CORESynthPhaseDistortionTests)
+    add_test(NAME CORESynthSpectralTests COMMAND CORESynthSpectralTests)
 endif()

@@ -203,7 +203,14 @@ At the time this roadmap was added:
 - Windows x64 VST3 build, audio tests, editor screenshot generation and bundle verification passed in GitHub Actions for commit `b851e9b9eea10bef949a34a9d96c850f5c513993`.
 - This CI result does not prove that the plugin has been installed and played inside Bitwig. Host validation remains outstanding.
 
-## Implementation order and exit criteria
+
+### Spectral DSP foundation — first implementation milestone
+
+- Added a fixed-size 1024-point radix-2 FFT processor with preallocated per-instance storage.
+- Implemented spectral magnitude freeze (captured on the freeze rising edge while incoming phase continues), neighbouring-bin blur, semitone spectral-bin shift and dry/wet mix.
+- Added finite-input containment, bounded parameter handling, alias-safe frame processing and standalone regression tests.
+- This is a tested frame-processing DSP foundation, **not yet a selectable oscillator or a complete streaming STFT/overlap-add engine**. Host integration, windowed overlap-add, stereo processing, CPU profiling and Bitwig validation remain required before it is treated as a finished instrument feature.
+\n## Implementation order and exit criteria
 
 ### Phase 0 — Stabilise integration
 - Review five-layer routing and source mapping.
