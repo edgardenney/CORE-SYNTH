@@ -221,6 +221,38 @@ void testExtendedOscillatorEngineIntegration()
             "Phase distortion shape must change the rendered plugin signal");
 }
 
+void testSpectralPluginIntegration()
+{
+    CORESynthAudioProcessor dry, shifted;
+    init(dry, 48000.0);
+    init(shifted, 48000.0);
+    for (auto* synth : { &dry, &shifted })
+    {
+        set(*synth, "sustain", 1.0f);
+        set(*synth, "attack", 0.001f);
+        set(*synth, "decay", 0.001f);
+        require(synth->getLatencySamples() == static_cast<int>(core::spectral::StreamingProcessor::latencySamples),
+                "Spectral STFT latency must be reported to the host");
+    }
+    require(dry.getAPVTS().getRawParameterValue("spectral_mix") != nullptr
+            && dry.getAPVTS().getRawParameterValue("spectral_freeze") != nullptr,
+            "Spectral controls must be registered as host parameters");
+    require(dry.getAPVTS().getRawParameterValue("spectral_mix")->load() == 0.0f,
+            "Spectral wet mix must default to transparent processing");
+
+    set(shifted, "spectral_shift", 12.0f);
+    set(shifted, "spectral_mix", 1.0f);
+    const auto reference = render(dry, 12000, 57, 1.0f);
+    const auto effected = render(shifted, 12000, 57, 1.0f);
+    require(rms(effected, 3000, 12000) > 0.01f,
+            "Integrated spectral engine must preserve audible output");
+    double difference = 0.0;
+    for (int i = 3000; i < 12000; ++i)
+        difference += std::abs(reference.getSample(0, i) - effected.getSample(0, i));
+    require(difference > 5.0,
+            "Spectral shift and wet mix must change the rendered plugin signal");
+}
+
 void testSampleIntegration()
 {
     const auto file = juce::File::getCurrentWorkingDirectory().getChildFile(
@@ -2608,10 +2640,11 @@ void testEditor()
         "sampler_tune", "sampler_start", "sampler_pan",
         "fx_drive", "fx_drive_mix", "fx_delay_time", "fx_delay_feedback",
         "fx_delay_mix", "fx_reverb_room", "fx_reverb_damping", "fx_reverb_mix",
+        "spectral_blur", "spectral_shift", "spectral_mix",
         "mod_route1_depth", "mod_route2_depth", "mod_route3_depth", "mod_route4_depth",
         "mod_route5_depth", "mod_route6_depth", "mod_route7_depth", "mod_route8_depth"
     };
-    juce::StringArray combos { "filter1_type", "filter2_type" };
+    juce::StringArray combos { "filter1_type", "filter2_type", "spectral_freeze" };
     for (int i = 1; i <= 4; ++i)
     {
         const auto prefix = "osc" + juce::String(i);
@@ -3099,6 +3132,33 @@ void testEditor()
     matrixTab->onClick();
     require(!findComponent(*editor, "halo_v1")->isVisible() && !findComponent(*editor, "halo_display")->isVisible(),
             "HALO-16 controls must only appear on the MODULAR page");
+    auto* spectralTab = dynamic_cast<juce::Button*>(findComponent(*editor, "tab_spectral"));
+    require(spectralTab != nullptr, "Spectral page must exist");
+    spectralTab->onClick();
+    auto* spectralBlur = dynamic_cast<juce::Slider*>(findComponent(*editor, "spectral_blur"));
+    auto* spectralShift = dynamic_cast<juce::Slider*>(findComponent(*editor, "spectral_shift"));
+    auto* spectralMix = dynamic_cast<juce::Slider*>(findComponent(*editor, "spectral_mix"));
+    auto* spectralFreeze = dynamic_cast<juce::ComboBox*>(findComponent(*editor, "spectral_freeze"));
+    require(spectralBlur != nullptr && spectralBlur->isVisible()
+            && spectralShift != nullptr && spectralShift->isVisible()
+            && spectralMix != nullptr && spectralMix->isVisible()
+            && spectralFreeze != nullptr && spectralFreeze->isVisible(),
+            "Spectral page must show all STFT controls");
+    checkLayout(*spectralBlur, "spectral_blur");
+    checkLayout(*spectralShift, "spectral_shift");
+    checkLayout(*spectralMix, "spectral_mix");
+    spectralBlur->setValue(0.35, juce::sendNotificationSync);
+    spectralShift->setValue(7.0, juce::sendNotificationSync);
+    spectralMix->setValue(0.8, juce::sendNotificationSync);
+    spectralFreeze->setSelectedItemIndex(1, juce::sendNotificationSync);
+    require(std::abs(synth.getAPVTS().getRawParameterValue("spectral_blur")->load() - 0.35f) < 0.01f
+            && std::abs(synth.getAPVTS().getRawParameterValue("spectral_shift")->load() - 7.0f) < 0.1f
+            && std::abs(synth.getAPVTS().getRawParameterValue("spectral_mix")->load() - 0.8f) < 0.01f
+            && synth.getAPVTS().getRawParameterValue("spectral_freeze")->load() == 1.0f,
+            "Spectral controls must update their host parameters");
+    matrixTab->onClick();
+    require(!spectralBlur->isVisible() && !spectralFreeze->isVisible(),
+            "Spectral controls must only appear on the Spectral page");
     auto* globalTab = dynamic_cast<juce::Button*>(findComponent(*editor, "tab_global"));
     require(globalTab != nullptr, "Global page must exist");
     globalTab->onClick();
@@ -3499,6 +3559,7 @@ int main(int argc, char* argv[])
             return 0;
         }
         testExtendedOscillatorEngineIntegration();
+        testSpectralPluginIntegration();
         testSampleIntegration();
         testGranularIntegration();
         testWavetableIntegration();
