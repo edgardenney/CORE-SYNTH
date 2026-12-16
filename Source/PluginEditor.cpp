@@ -184,7 +184,7 @@ void drawPanel(juce::Graphics& g, juce::Rectangle<float> area, const juce::Strin
     {
         juce::Graphics::ScopedSaveState state(g);
         g.reduceClipRegion(shape);
-        const auto header = area.withHeight(34.0f);
+        const auto header = area.withHeight(30.0f);
         g.setGradientFill(juce::ColourGradient(accent.withAlpha(0.20f), header.getX(), header.getY(),
                                                 accent.withAlpha(0.0f), header.getRight() * 0.75f
                                                     + header.getX() * 0.25f, header.getY(), false));
