@@ -60,10 +60,11 @@ int main()
     for (std::size_t i = 0; i < input.size(); ++i)
         assert(std::abs(output[i] - input[i]) < 1.0e-6f);
 
-    // Spectral shift and blur produce finite, non-silent output.
+    // A one-octave shift doubles the zero-crossing rate without cascading
+    // through bins already rewritten by the same remapping pass.
     parameters.mix = 1.0f;
-    parameters.shiftSemitones = 7.0f;
-    parameters.blur = 0.35f;
+    parameters.shiftSemitones = 12.0f;
+    parameters.blur = 0.0f;
     assert(processor.setParameters(parameters));
     processor.processFrame(input.data(), output.data());
     assert(allFinite(output));
@@ -72,6 +73,14 @@ int main()
     const auto originalCrossings = zeroCrossings(input);
     assert(shiftedCrossings > originalCrossings * 18 / 10
            && shiftedCrossings < originalCrossings * 22 / 10);
+
+    // Combined shift and blur also produce finite, non-silent output.
+    parameters.shiftSemitones = 7.0f;
+    parameters.blur = 0.35f;
+    assert(processor.setParameters(parameters));
+    processor.processFrame(input.data(), output.data());
+    assert(allFinite(output));
+    assert(energy(output) > 1.0);
 
     // Freeze captures a spectrum once; subsequent frames retain that spectral
     // envelope while following the phase of the incoming signal.
