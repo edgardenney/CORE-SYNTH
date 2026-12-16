@@ -1793,6 +1793,48 @@ void testHaloModulator()
     require(visits[0] > 0 && visits[0] < 600 && visits[1] > 1500 && visits[2] > 1500 && visits[3] == 0,
             "HALO loop must play stage 1 once, then cycle from the LOOP stage within STAGES");
 
+    settings.direction = 1;
+    settings.loopStage = 1;
+    sequencer.noteOn(settings);
+    require(sequencer.getStage() == 2, "HALO reverse mode must begin at the final active stage");
+    for (int i = 0; i < 500; ++i)
+        sequencer.process(settings, 48000.0);
+    require(sequencer.getStage() == 1, "HALO reverse mode must count down through stages");
+
+    settings.direction = 2;
+    settings.mode = 0;
+    sequencer.noteOn(settings);
+    for (int step = 0; step < 4; ++step)
+        for (int i = 0; i < 500; ++i)
+            sequencer.process(settings, 48000.0);
+    require(sequencer.getStage() == 0, "HALO ping-pong mode must bounce at both ends");
+
+    settings.direction = 0;
+    settings.swing = 0.25f;
+    require(std::abs(HaloSequencer::stageDurationSeconds(settings, 0) - 0.0125f) < 1.0e-5f
+            && std::abs(HaloSequencer::stageDurationSeconds(settings, 1) - 0.0075f) < 1.0e-5f,
+            "HALO swing must lengthen alternating steps while preserving the pair duration");
+
+    settings.swing = 0.0f;
+    settings.ratchet = 4;
+    sequencer.noteOn(settings);
+    int ratchetPulses = 0;
+    for (int i = 0; i < 500; ++i)
+    {
+        sequencer.process(settings, 48000.0);
+        ratchetPulses += sequencer.stagePulse() ? 1 : 0;
+    }
+    require(ratchetPulses == 4, "HALO ratchet must emit four pulses in a four-way step");
+
+    settings.ratchet = 1;
+    settings.probability = 0.0f;
+    sequencer.noteOn(settings);
+    require(sequencer.getValue() == 0.0f, "HALO zero probability must suppress the step");
+    settings.probability = 1.0f;
+    sequencer.noteOn(settings);
+    require(sequencer.getValue() == settings.levels[0], "HALO full probability must always trigger");
+
+    settings.direction = 0;
     settings.mode = 1;
     sequencer.noteOn(settings);
     for (int i = 0; i < 4800; ++i)
@@ -3159,6 +3201,27 @@ void testEditor()
     matrixTab->onClick();
     require(!spectralBlur->isVisible() && !spectralFreeze->isVisible(),
             "Spectral controls must only appear on the Spectral page");
+    auto* performanceTab = dynamic_cast<juce::Button*>(findComponent(*editor, "tab_perform"));
+    require(performanceTab != nullptr, "Performance page must exist");
+    performanceTab->onClick();
+    for (const auto* id : { "halo_swing", "halo_ratchet", "halo_probability", "halo_direction", "halo_display" })
+    {
+        auto* control = findComponent(*editor, id);
+        require(control != nullptr && control->isVisible(),
+                (juce::String("Performance control must be visible: ") + id).toStdString().c_str());
+    }
+    auto* direction = dynamic_cast<juce::ComboBox*>(findComponent(*editor, "halo_direction"));
+    auto* ratchet = dynamic_cast<juce::Slider*>(findComponent(*editor, "halo_ratchet"));
+    require(direction != nullptr && ratchet != nullptr, "Performance direction and ratchet controls must exist");
+    direction->setSelectedItemIndex(2, juce::sendNotificationSync);
+    ratchet->setValue(4.0, juce::sendNotificationSync);
+    require(synth.getAPVTS().getRawParameterValue("halo_direction")->load() == 2.0f
+            && synth.getAPVTS().getRawParameterValue("halo_ratchet")->load() == 4.0f,
+            "Performance controls must update their host parameters");
+    matrixTab->onClick();
+    require(!findComponent(*editor, "halo_direction")->isVisible(),
+            "Performance controls must hide outside the Performance page");
+
     auto* globalTab = dynamic_cast<juce::Button*>(findComponent(*editor, "tab_global"));
     require(globalTab != nullptr, "Global page must exist");
     globalTab->onClick();

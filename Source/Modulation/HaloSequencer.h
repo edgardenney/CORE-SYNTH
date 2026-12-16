@@ -2,12 +2,11 @@
 
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <juce_core/juce_core.h>
 
-// HALO-16: a circular sixteen-stage function generator. Each stage has its own
-// time and level; the voice walks the ring from stage 1, optionally slewing
-// between levels, and loops back to the LOOP stage. Its CV drives pitch
-// (quantised), filter cutoff and a VCA directly from the MODULAR page.
+// HALO-16 is a 16-stage CV and performance sequencer. It supports forward,
+// reverse, ping-pong and random traversal, swing, probability and ratchets.
 namespace coresynth::modulation
 {
 inline constexpr int haloStageCount = 16;
@@ -23,13 +22,15 @@ inline juce::StringArray haloParameterIds()
     for (int i = 0; i < haloStageCount; ++i)
         ids.add(haloLevelId(i));
     ids.addArray({ "halo_range", "halo_mult", "halo_stages", "halo_loop", "halo_mode",
-                   "halo_slew", "halo_quantise", "halo_pitch", "halo_cutoff", "halo_amp" });
+                   "halo_slew", "halo_quantise", "halo_pitch", "halo_cutoff", "halo_amp",
+                   "halo_direction", "halo_swing", "halo_ratchet", "halo_probability" });
     return ids;
 }
 
 inline juce::StringArray haloRangeNames() { return { "Fast", "Medium", "Slow", "Sync" }; }
 inline juce::StringArray haloModeNames() { return { "Loop", "Once", "Sustain" }; }
 inline juce::StringArray haloQuantiseNames() { return { "Free", "Chromatic", "Major", "Minor", "Pentatonic" }; }
+inline juce::StringArray haloDirectionNames() { return { "Forward", "Reverse", "Ping-Pong", "Random" }; }
 
 inline float haloDefaultLevel(int stage)
 {
@@ -74,34 +75,51 @@ public:
     {
         std::array<float, haloStageCount> times {}, levels {};
         int range = 1, stages = haloStageCount, loopStage = 1, mode = 0;
-        float multiplier = 1.0f, slew = 0.0f;
+        int direction = 0, ratchet = 1;
+        float multiplier = 1.0f, slew = 0.0f, swing = 0.0f, probability = 1.0f;
         double bpm = 120.0;
     };
 
     static float stageSeconds(const Settings& settings, int stage)
     {
-        const auto t = juce::jlimit(0.0f, 1.0f, settings.times[static_cast<std::size_t>(stage)]);
+        const auto index = static_cast<std::size_t>(juce::jlimit(0, haloStageCount - 1, stage));
+        const auto t = juce::jlimit(0.0f, 1.0f, settings.times[index]);
         if (settings.range == 3)
         {
             static constexpr float beats[] { 0.125f, 0.25f, 0.5f, 1.0f, 2.0f };
-            const auto index = juce::jlimit(0, 4, static_cast<int>(std::round(t * 4.0f)));
-            const auto tempo = settings.bpm > 1.0 ? settings.bpm : 120.0;
-            return static_cast<float>(60.0 / tempo) * beats[index] * settings.multiplier;
+            const auto beatIndex = juce::jlimit(0, 4, static_cast<int>(std::round(t * 4.0f)));
+            const auto tempo = std::isfinite(settings.bpm) && settings.bpm > 1.0 ? settings.bpm : 120.0;
+            return static_cast<float>(60.0 / tempo) * beats[beatIndex]
+                 * juce::jlimit(0.01f, 8.0f, settings.multiplier);
         }
         static constexpr float minimum[] { 0.01f, 0.08f, 0.6f };
         static constexpr float maximum[] { 1.0f, 8.0f, 60.0f };
-        const auto range = static_cast<std::size_t>(juce::jlimit(0, 2, settings.range));
-        return minimum[range] * std::pow(maximum[range] / minimum[range], t) * settings.multiplier;
+        const auto rangeIndex = static_cast<std::size_t>(juce::jlimit(0, 2, settings.range));
+        return minimum[rangeIndex] * std::pow(maximum[rangeIndex] / minimum[rangeIndex], t)
+             * juce::jlimit(0.01f, 8.0f, settings.multiplier);
+    }
+
+    static float stageDurationSeconds(const Settings& settings, int stage)
+    {
+        const auto base = stageSeconds(settings, stage);
+        const auto amount = juce::jlimit(0.0f, 0.49f, settings.swing);
+        return base * ((stage & 1) == 0 ? 1.0f + amount : 1.0f - amount);
     }
 
     void noteOn(const Settings& settings) noexcept
     {
-        stage = 0;
+        const auto last = juce::jlimit(0, haloStageCount - 1, settings.stages - 1);
+        direction = juce::jlimit(0, 3, settings.direction);
+        travelDirection = 1;
+        stage = direction == 1 ? last : 0;
         elapsed = 0.0f;
+        stepsPlayed = 0;
+        nextRatchet = 1;
         finished = false;
         gate = true;
-        previous = settings.levels[0];
-        output = previous;
+        previous = output = 0.0f;
+        triggerStage(settings);
+        previous = output = stageActive ? safeLevel(settings, stage) : 0.0f;
         pulse = true;
     }
 
@@ -112,41 +130,55 @@ public:
         stage = 0;
         elapsed = 0.0f;
         output = previous = 0.0f;
+        stepsPlayed = 0;
+        nextRatchet = 1;
+        travelDirection = 1;
+        direction = 0;
         finished = false;
         gate = false;
         pulse = false;
+        stageActive = false;
+        randomState = 0x9E3779B9u;
     }
 
     float process(const Settings& settings, double sampleRate) noexcept
     {
         pulse = false;
+        if (!std::isfinite(sampleRate) || sampleRate <= 0.0)
+            return output;
+
         const auto last = juce::jlimit(0, haloStageCount - 1, settings.stages - 1);
-        if (stage > last)
-            stage = last;
+        stage = juce::jlimit(0, last, stage);
         if (!finished)
         {
+            const auto duration = juce::jmax(0.001f, stageDurationSeconds(settings, stage));
             elapsed += 1.0f / static_cast<float>(sampleRate);
-            const auto duration = juce::jmax(0.001f, stageSeconds(settings, stage));
+            const auto ratchets = juce::jlimit(1, 8, settings.ratchet);
+            const auto interval = duration / static_cast<float>(ratchets);
+            if (nextRatchet <= ratchets && elapsed >= interval * static_cast<float>(nextRatchet))
+            {
+                pulse = true;
+                ++nextRatchet;
+            }
             if (elapsed >= duration)
             {
                 elapsed -= duration;
                 previous = output;
-                if (stage < last)
-                    ++stage;
-                else if (settings.mode == 0 || (settings.mode == 2 && gate))
-                    stage = juce::jlimit(0, last, settings.loopStage - 1);
-                else
-                    finished = true;
-                pulse = !finished;
+                advanceStage(settings, last);
+                if (!finished)
+                    triggerStage(settings);
+                nextRatchet = 1;
             }
         }
-        const auto target = settings.levels[static_cast<std::size_t>(stage)];
+
+        const auto target = stageActive ? safeLevel(settings, stage) : 0.0f;
         if (settings.slew <= 0.0001f || finished)
             output = target;
         else
         {
-            const auto duration = juce::jmax(0.001f, stageSeconds(settings, stage));
-            const auto fraction = juce::jlimit(0.0f, 1.0f, elapsed / (duration * settings.slew));
+            const auto duration = juce::jmax(0.001f, stageDurationSeconds(settings, stage));
+            const auto fraction = juce::jlimit(0.0f, 1.0f,
+                elapsed / (duration * juce::jlimit(0.0f, 1.0f, settings.slew)));
             const auto eased = fraction * fraction * (3.0f - 2.0f * fraction);
             output = previous + (target - previous) * eased;
         }
@@ -158,8 +190,100 @@ public:
     bool stagePulse() const noexcept { return pulse; }
 
 private:
+    static float safeLevel(const Settings& settings, int index) noexcept
+    {
+        return juce::jlimit(0.0f, 1.0f, settings.levels[static_cast<std::size_t>(index)]);
+    }
+
+    std::uint32_t nextRandom() noexcept
+    {
+        randomState ^= randomState << 13;
+        randomState ^= randomState >> 17;
+        randomState ^= randomState << 5;
+        return randomState;
+    }
+
+    float randomUnit() noexcept
+    {
+        return static_cast<float>(nextRandom()) / 4294967295.0f;
+    }
+
+    void triggerStage(const Settings& settings) noexcept
+    {
+        const auto chance = juce::jlimit(0.0f, 1.0f, settings.probability);
+        stageActive = chance >= 1.0f || (chance > 0.0f && randomUnit() < chance);
+    }
+
+    void advanceStage(const Settings& settings, int last) noexcept
+    {
+        ++stepsPlayed;
+        const auto loopMode = settings.mode == 0 || (settings.mode == 2 && gate);
+        if (settings.mode == 1 && stepsPlayed >= juce::jmax(1, settings.stages))
+        {
+            finished = true;
+            return;
+        }
+
+        switch (direction)
+        {
+            case 1: // Reverse: loop between the selected loop point and the final stage.
+            {
+                const auto lower = juce::jlimit(0, last, settings.loopStage - 1);
+                if (stage > lower)
+                    --stage;
+                else if (loopMode)
+                    stage = last;
+                else
+                    finished = true;
+                break;
+            }
+            case 2: // Ping-pong.
+                if (last == 0)
+                    stage = 0;
+                else if (travelDirection > 0 && stage >= last)
+                {
+                    if (loopMode)
+                    {
+                        travelDirection = -1;
+                        stage = last - 1;
+                    }
+                    else
+                        finished = true;
+                }
+                else if (travelDirection < 0 && stage <= 0)
+                {
+                    if (loopMode)
+                    {
+                        travelDirection = 1;
+                        stage = 1;
+                    }
+                    else
+                        finished = true;
+                }
+                else
+                    stage += travelDirection;
+                break;
+            case 3: // Random stage order.
+                if (loopMode || settings.mode == 1)
+                    stage = static_cast<int>(nextRandom() % static_cast<std::uint32_t>(last + 1));
+                else
+                    finished = true;
+                break;
+            default: // Forward.
+                if (stage < last)
+                    ++stage;
+                else if (loopMode)
+                    stage = juce::jlimit(0, last, settings.loopStage - 1);
+                else
+                    finished = true;
+                break;
+        }
+    }
+
     int stage = 0;
+    int direction = 0, travelDirection = 1, stepsPlayed = 0, nextRatchet = 1;
     float elapsed = 0.0f, previous = 0.0f, output = 0.0f;
-    bool finished = false, gate = false, pulse = false;
+    std::uint32_t randomState = 0x9E3779B9u;
+    bool finished = false, gate = false, pulse = false, stageActive = false;
 };
 }

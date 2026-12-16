@@ -19,7 +19,7 @@ private:
 #if defined(CORE_SYNTH_TESTING)
     friend struct CORESynthEditorTestAccess;
 #endif
-    enum class Page { oscillator, mix, effects, matrix, global, presets, rack, modulation, modular, spectral };
+    enum class Page { oscillator, mix, effects, matrix, global, presets, rack, modulation, modular, performance, spectral };
 
     class HaloDisplay : public juce::Component, private juce::Timer
     {

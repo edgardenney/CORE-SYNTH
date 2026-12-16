@@ -470,6 +470,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout CORESynthAudioProcessor::cre
     parameters.push_back(std::make_unique<juce::AudioParameterFloat>("halo_pitch", "Halo -> Pitch", 0.0f, 24.0f, 0.0f));
     parameters.push_back(std::make_unique<juce::AudioParameterFloat>("halo_cutoff", "Halo -> Cutoff", -1.0f, 1.0f, 0.0f));
     parameters.push_back(std::make_unique<juce::AudioParameterFloat>("halo_amp", "Halo -> VCA", 0.0f, 1.0f, 0.0f));
+    parameters.push_back(std::make_unique<juce::AudioParameterChoice>(
+        "halo_direction", "HALO Direction", haloDirectionNames(), 0));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+        "halo_swing", "HALO Swing", 0.0f, 0.49f, 0.0f));
+    parameters.push_back(std::make_unique<juce::AudioParameterInt>(
+        "halo_ratchet", "HALO Ratchet", 1, 8, 1));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+        "halo_probability", "HALO Probability", 0.0f, 1.0f, 1.0f));
 
     parameters.push_back(std::make_unique<juce::AudioParameterChoice>(
         "spectral_freeze", "Spectral Freeze", juce::StringArray { "Off", "On" }, 0));
@@ -1412,6 +1420,10 @@ coresynth::modulation::HaloSequencer::Settings SynthVoice::readHaloSettings() co
     settings.loopStage = static_cast<int>(parameterValue(*parameters, "halo_loop"));
     settings.mode = static_cast<int>(parameterValue(*parameters, "halo_mode"));
     settings.slew = parameterValue(*parameters, "halo_slew");
+    settings.direction = static_cast<int>(parameterValue(*parameters, "halo_direction"));
+    settings.swing = parameterValue(*parameters, "halo_swing");
+    settings.ratchet = static_cast<int>(parameterValue(*parameters, "halo_ratchet"));
+    settings.probability = parameterValue(*parameters, "halo_probability");
     settings.bpm = hostBpm != nullptr ? *hostBpm : 120.0;
     return settings;
 }

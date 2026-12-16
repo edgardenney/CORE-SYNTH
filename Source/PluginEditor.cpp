@@ -2377,9 +2377,10 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
     addAndMakeVisible(presetChoice);
     presetChoice.setBounds(286, 15, 390, 30);
 
-    const juce::StringArray tabNames { "OSC", "MOD", "MIX", "FX", "MATRIX", "GLOBAL", "PRESETS", "RACK", "MODULAR", "SPECTRAL" };
+    const juce::StringArray tabNames { "OSC", "MOD", "MIX", "FX", "MATRIX", "GLOBAL", "PRESETS", "RACK", "MODULAR", "PERFORM", "SPECTRAL" };
     tabPages = { Page::oscillator, Page::modulation, Page::mix, Page::effects,
-                 Page::matrix, Page::global, Page::presets, Page::rack, Page::modular, Page::spectral };
+                 Page::matrix, Page::global, Page::presets, Page::rack, Page::modular,
+                 Page::performance, Page::spectral };
     for (int i = 0; i < tabNames.size(); ++i)
     {
         auto* tab = tabs.add(new juce::TextButton(tabNames[i]));
@@ -3081,6 +3082,12 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
     addChoice("spectral_freeze", "SPECTRAL FREEZE",
               { "OFF", "ON" }, { 230, 430, 170, 30 });
 
+    addKnob("halo_swing", "SWING", { 250, 270, 92, 82 }, blue);
+    addKnob("halo_ratchet", "RATCHET", { 500, 270, 92, 82 }, amber);
+    addKnob("halo_probability", "CHANCE", { 750, 270, 92, 82 }, violet);
+    addChoice("halo_direction", "HALO DIRECTION",
+              haloDirectionNames(), { 250, 430, 190, 30 });
+
     resized();
     refreshPresetList();
     startTimerHz(5);
@@ -3391,6 +3398,12 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
             caption(g, "SEARCH", 654, 195, 370);
             caption(g, "PRESET", 82, 286, 1000);
             break;
+        case Page::performance:
+            drawPanel(g, { 20.0f, 115.0f, 1120.0f, 550.0f }, "HALO PERFORMANCE",
+                      "DIRECTION  /  SWING  /  RATCHET  /  PROBABILITY", amber);
+            caption(g, "16-STAGE PERFORMANCE MODULATOR", 250, 200, 520);
+            caption(g, "CHANCE CONTROLS HOW OFTEN EACH STEP FIRES", 250, 510, 650);
+            break;
         case Page::spectral:
             drawPanel(g, { 20.0f, 115.0f, 1120.0f, 550.0f }, "SPECTRAL ENGINE",
                       "STFT  /  FREEZE  /  BLUR  /  PITCH SHIFT  /  STEREO", violet);
@@ -3520,7 +3533,7 @@ void CORESynthAudioProcessorEditor::resized()
     };
 
     for (int i = 0; i < tabs.size(); ++i)
-        tabs[i]->setBounds(20 + i * 112, 66, 104, 30);
+        tabs[i]->setBounds(20 + i * 100, 66, 94, 30);
     presetChoice.setBounds(286, 15, 390, 30);
     rackStatus.setBounds(700, 20, 312, 18);
     masterMeter.setBounds(1093, 5, 23, 48);
@@ -3661,6 +3674,10 @@ void CORESynthAudioProcessorEditor::resized()
     setKnob("spectral_shift", { 500, 270, 92, 82 });
     setKnob("spectral_mix", { 770, 270, 92, 82 });
     setChoice("spectral_freeze", { 230, 430, 170, 30 });
+    setKnob("halo_swing", { 250, 270, 92, 82 });
+    setKnob("halo_ratchet", { 500, 270, 92, 82 });
+    setKnob("halo_probability", { 750, 270, 92, 82 });
+    setChoice("halo_direction", { 250, 430, 190, 30 });
 
     presetFamilyFilter.setBounds(82, 215, 250, 32);
     presetGenreFilter.setBounds(368, 215, 250, 32);
@@ -3700,7 +3717,12 @@ bool CORESynthAudioProcessorEditor::isVisibleOnPage(const juce::String& id, Page
         case Page::rack:
             return id.startsWith("rack");
         case Page::modular:
-            return id.startsWith("halo_");
+            return id.startsWith("halo_") && !id.startsWith("halo_swing")
+                && !id.startsWith("halo_ratchet") && !id.startsWith("halo_probability")
+                && !id.startsWith("halo_direction");
+        case Page::performance:
+            return id == "halo_swing" || id == "halo_ratchet"
+                || id == "halo_probability" || id == "halo_direction";
         case Page::spectral:
             return id.startsWith("spectral_");
     }
@@ -3890,7 +3912,7 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
                           && !id.startsWith("halo_t") && !id.startsWith("halo_v")));
     }
     if (haloDisplay != nullptr)
-        haloDisplay->setVisible(page == Page::modular);
+        haloDisplay->setVisible(page == Page::modular || page == Page::performance);
     for (auto* choice : choices)
         choice->setVisible(isVisibleOnPage(choice->getComponentID(), page));
     for (auto* button : wavetableButtons)
