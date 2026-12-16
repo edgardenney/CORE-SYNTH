@@ -2276,10 +2276,11 @@ void CORESynthAudioProcessorEditor::addKnob(const juce::String& id, const juce::
     label->setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
     label->setColour(juce::Label::textColourId, muted);
     label->setJustificationType(juce::Justification::centred);
-    const bool compactControl = id.startsWith("osc") || id.startsWith("macro")
-                             || id.startsWith("sampler_") || id == "noise_level";
-    label->setBounds(bounds.getX() - (compactControl ? 0 : 27), bounds.getBottom(),
-                     bounds.getWidth() + (compactControl ? 0 : 54), 17);
+    // Keep value readouts inside the slider and place captions below with a
+    // clear gap. Narrow labels stop adjacent FM/filter captions from colliding.
+    label->setBounds(bounds.getX() - 8, bounds.getBottom() + 6,
+                     bounds.getWidth() + 16, 16);
+    label->setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
     addAndMakeVisible(label);
     attachments.push_back(std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
         processor.getAPVTS(), id, *knob));
@@ -3878,9 +3879,8 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
         for (auto* label : labels)
             if (label->getComponentID() == id + "_label")
             {
-                const int margin = id.startsWith("osc") ? 0 : 27;
-                label->setBounds(bounds.getX() - margin, bounds.getBottom(),
-                                 bounds.getWidth() + margin * 2, 17);
+                label->setBounds(bounds.getX() - 8, bounds.getBottom() + 6,
+                                 bounds.getWidth() + 16, 16);
             }
     };
     for (auto* knob : knobs)
