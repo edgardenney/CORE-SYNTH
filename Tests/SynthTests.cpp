@@ -245,10 +245,12 @@ void testSpectralPluginIntegration()
             && dry.getAPVTS().getRawParameterValue("spectral_freeze") != nullptr,
             "Spectral controls must be registered as host parameters");
 
+    CORESynthAudioProcessor latencyCheck;
+    init(latencyCheck, 48000.0);
     juce::AudioBuffer<float> latencyBuffer(2, 2048);
     juce::MidiBuffer latencyMidi;
     latencyMidi.addEvent(juce::MidiMessage::noteOn(1, 57, 1.0f), 0);
-    dry.processBlock(latencyBuffer, latencyMidi);
+    latencyCheck.processBlock(latencyBuffer, latencyMidi);
     require(rms(latencyBuffer, 0, 1024) == 0.0f
             && rms(latencyBuffer, 1024, 2048) > 0.001f,
             "Spectral processor output must match the 1024-sample host latency");
