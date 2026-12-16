@@ -813,7 +813,6 @@ void testWavetableIntegration()
     auto* extendedEngine = source.getAPVTS().getParameter("osc1_engine_ext");
     require(extendedEngine != nullptr && extendedEngine->getNumSteps() == 3,
             "Extended engines must use a separate parameter and preserve legacy automation range");
-    }
 
     const auto testRackIntegration = []()
     {
