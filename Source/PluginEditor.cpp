@@ -3879,8 +3879,8 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
         for (auto* label : labels)
             if (label->getComponentID() == id + "_label")
             {
-                label->setBounds(bounds.getX() - 8, bounds.getBottom() + 6,
-                                 bounds.getWidth() + 16, 16);
+                label->setBounds(bounds.getX() - 12, bounds.getBottom() + 5,
+                                 bounds.getWidth() + 24, 16);
             }
     };
     for (auto* knob : knobs)
@@ -4013,6 +4013,12 @@ void CORESynthAudioProcessorEditor::showPage(Page page)
     }
     if (page == Page::oscillator)
     {
+        // Put both filter controls below the response display. This keeps the
+        // graph clear and gives the value readouts and captions their own row.
+        moveKnob("cutoff1", { 34, 548, 82, 68 });
+        moveKnob("resonance1", { 166, 548, 82, 68 });
+        moveKnob("cutoff2", { 316, 548, 82, 68 });
+        moveKnob("resonance2", { 448, 548, 82, 68 });
         moveKnob("attack", { 604, 462, 72, 72 });
         moveKnob("decay", { 740, 462, 72, 72 });
         moveKnob("sustain", { 604, 556, 72, 72 });
