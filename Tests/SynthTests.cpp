@@ -1610,8 +1610,10 @@ void testWavetableIntegration()
                 phase -= 1.0f;
             if (i >= 2400)
             {
-                const auto position = i < 3424 ? 0.0f
-                    : std::min(1.0f, static_cast<float>(i - 3423) / 960.0f);
+                // The next STFT frame begins at source sample 2560
+                // after the parameter change at the previous block boundary.
+                const auto position = i < 2560 ? 0.0f
+                    : std::min(1.0f, static_cast<float>(i - 2559) / 960.0f);
                 const auto expected = synth.getWavetableBank().sample(phase, position, increment)
                                     * 0.25f * std::sqrt(0.5f);
                 require(std::abs(audio.getSample(0, i - 2400) - expected) < 0.00002f,
