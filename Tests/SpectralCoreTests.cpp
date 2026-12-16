@@ -1,5 +1,6 @@
 #include "../Source/Engines/Spectral/SpectralCore.h"
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cmath>
