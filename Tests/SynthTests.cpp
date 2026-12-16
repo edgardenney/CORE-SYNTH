@@ -138,12 +138,19 @@ float channelRms(const juce::AudioBuffer<float>& buffer, int channel, int start,
 juce::AudioBuffer<float> render(CORESynthAudioProcessor& synth, int samples,
                                 int note, float velocity, int noteOff = -1)
 {
-    juce::AudioBuffer<float> buffer(2, samples);
+    const auto latency = juce::jmax(0, synth.getLatencySamples());
+    juce::AudioBuffer<float> rendered(2, samples + latency);
     juce::MidiBuffer midi;
     midi.addEvent(juce::MidiMessage::noteOn(1, note, velocity), 0);
     if (noteOff >= 0)
         midi.addEvent(juce::MidiMessage::noteOff(1, note), noteOff);
-    synth.processBlock(buffer, midi);
+    synth.processBlock(rendered, midi);
+
+    // Keep musical test timelines latency-neutral while still exercising the
+    // real plugin delay reported to the host.
+    juce::AudioBuffer<float> buffer(2, samples);
+    for (int channel = 0; channel < 2; ++channel)
+        buffer.copyFrom(channel, 0, rendered, channel, latency, samples);
     return buffer;
 }
 
@@ -237,6 +244,14 @@ void testSpectralPluginIntegration()
     require(dry.getAPVTS().getRawParameterValue("spectral_mix") != nullptr
             && dry.getAPVTS().getRawParameterValue("spectral_freeze") != nullptr,
             "Spectral controls must be registered as host parameters");
+
+    juce::AudioBuffer<float> latencyBuffer(2, 2048);
+    juce::MidiBuffer latencyMidi;
+    latencyMidi.addEvent(juce::MidiMessage::noteOn(1, 57, 1.0f), 0);
+    dry.processBlock(latencyBuffer, latencyMidi);
+    require(rms(latencyBuffer, 0, 1024) == 0.0f
+            && rms(latencyBuffer, 1024, 2048) > 0.001f,
+            "Spectral processor output must match the 1024-sample host latency");
     require(dry.getAPVTS().getRawParameterValue("spectral_mix")->load() == 0.0f,
             "Spectral wet mix must default to transparent processing");
 
@@ -1687,6 +1702,7 @@ void testPitchWheel()
     midi.addEvent(juce::MidiMessage::noteOn(1, 69, 1.0f), 0);
     midi.addEvent(juce::MidiMessage::pitchWheel(1, 16383), 6400);
     synth.processBlock(buffer, midi);
+    const auto latency = synth.getLatencySamples();
     const auto crossings = [&buffer](int start, int end)
     {
         int count = 0;
@@ -1695,7 +1711,8 @@ void testPitchWheel()
                 ++count;
         return count;
     };
-    require(crossings(9000, 13800) > crossings(1000, 5800) + 2,
+    require(crossings(9000 + latency, 13800 + latency)
+            > crossings(1000 + latency, 5800 + latency) + 2,
             "Pitch wheel must change pitch during a held note");
 }
 
