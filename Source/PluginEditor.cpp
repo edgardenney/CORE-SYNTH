@@ -3082,11 +3082,11 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
     addChoice("spectral_freeze", "SPECTRAL FREEZE",
               { "OFF", "ON" }, { 230, 430, 170, 30 });
 
-    addKnob("halo_swing", "SWING", { 250, 270, 92, 82 }, blue);
-    addKnob("halo_ratchet", "RATCHET", { 500, 270, 92, 82 }, amber);
-    addKnob("halo_probability", "CHANCE", { 750, 270, 92, 82 }, violet);
+    addKnob("halo_swing", "SWING", { 690, 250, 92, 82 }, blue);
+    addKnob("halo_ratchet", "RATCHET", { 850, 250, 92, 82 }, amber);
+    addKnob("halo_probability", "CHANCE", { 1010, 250, 92, 82 }, violet);
     addChoice("halo_direction", "HALO DIRECTION",
-              coresynth::modulation::haloDirectionNames(), { 250, 430, 190, 30 });
+              coresynth::modulation::haloDirectionNames(), { 690, 430, 210, 30 });
 
     resized();
     refreshPresetList();
@@ -3401,8 +3401,8 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
         case Page::performance:
             drawPanel(g, { 20.0f, 115.0f, 1120.0f, 550.0f }, "HALO PERFORMANCE",
                       "DIRECTION  /  SWING  /  RATCHET  /  PROBABILITY", amber);
-            caption(g, "16-STAGE PERFORMANCE MODULATOR", 250, 200, 520);
-            caption(g, "CHANCE CONTROLS HOW OFTEN EACH STEP FIRES", 250, 510, 650);
+            caption(g, "16-STAGE PERFORMANCE MODULATOR", 690, 200, 390);
+            caption(g, "CHANCE CONTROLS HOW OFTEN EACH STEP FIRES", 690, 510, 390);
             break;
         case Page::spectral:
             drawPanel(g, { 20.0f, 115.0f, 1120.0f, 550.0f }, "SPECTRAL ENGINE",
@@ -3674,10 +3674,10 @@ void CORESynthAudioProcessorEditor::resized()
     setKnob("spectral_shift", { 500, 270, 92, 82 });
     setKnob("spectral_mix", { 770, 270, 92, 82 });
     setChoice("spectral_freeze", { 230, 430, 170, 30 });
-    setKnob("halo_swing", { 250, 270, 92, 82 });
-    setKnob("halo_ratchet", { 500, 270, 92, 82 });
-    setKnob("halo_probability", { 750, 270, 92, 82 });
-    setChoice("halo_direction", { 250, 430, 190, 30 });
+    setKnob("halo_swing", { 690, 250, 92, 82 });
+    setKnob("halo_ratchet", { 850, 250, 92, 82 });
+    setKnob("halo_probability", { 1010, 250, 92, 82 });
+    setChoice("halo_direction", { 690, 430, 210, 30 });
 
     presetFamilyFilter.setBounds(82, 215, 250, 32);
     presetGenreFilter.setBounds(368, 215, 250, 32);
