@@ -1367,7 +1367,7 @@ void SynthVoice::startNote(int midiNoteNumber, float velocity,
     {
         const auto haloSettings = readHaloSettings();
         halo.noteOn(haloSettings);
-        if (haloSettings.ratchet > 1)
+        if (haloSettings.ratchet > 1 && halo.stagePulse())
             haloRatchetEnvelope = 1.0f;
     }
     envelopeStage = EnvelopeStage::attack;
