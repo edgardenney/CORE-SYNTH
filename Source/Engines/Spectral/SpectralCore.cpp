@@ -110,9 +110,10 @@ void Processor::processFrame(const float* input, float* output) noexcept
     }
 
     transform(spectrum, false);
+    sourceSpectrum = spectrum;
 
     for (std::size_t bin = 0; bin < binCount; ++bin)
-        magnitudes[bin] = std::abs(spectrum[bin]);
+        magnitudes[bin] = std::abs(sourceSpectrum[bin]);
 
     if (currentParameters.freeze && !previousFreeze)
     {
@@ -137,7 +138,7 @@ void Processor::processFrame(const float* input, float* output) noexcept
     for (std::size_t bin = 0; bin < binCount; ++bin)
     {
         const auto sourcePosition = static_cast<float>(bin) / ratio;
-        const auto phaseSource = interpolate(spectrum, sourcePosition);
+        const auto phaseSource = interpolate(sourceSpectrum, sourcePosition);
         const auto targetMagnitude = interpolate(blurredMagnitudes, sourcePosition);
 
         if (bin == 0 || bin == fftSize / 2)
@@ -161,6 +162,7 @@ void Processor::processFrame(const float* input, float* output) noexcept
 void Processor::reset() noexcept
 {
     spectrum.fill({});
+    sourceSpectrum.fill({});
     dryFrame.fill(0.0f);
     magnitudes.fill(0.0f);
     frozenMagnitudes.fill(0.0f);

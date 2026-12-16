@@ -48,6 +48,7 @@ private:
 
     Parameters currentParameters {};
     Spectrum spectrum {};
+    Spectrum sourceSpectrum {};
     std::array<float, fftSize> dryFrame {};
     Magnitudes magnitudes {};
     Magnitudes frozenMagnitudes {};

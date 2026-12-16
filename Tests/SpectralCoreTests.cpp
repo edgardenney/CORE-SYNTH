@@ -35,6 +35,15 @@ double energy(const std::array<float, Processor::fftSize>& frame)
         result += static_cast<double>(value) * value;
     return result;
 }
+
+int zeroCrossings(const std::array<float, Processor::fftSize>& frame)
+{
+    int count = 0;
+    for (std::size_t i = 1; i < frame.size(); ++i)
+        if ((frame[i - 1] < 0.0f) != (frame[i] < 0.0f))
+            ++count;
+    return count;
+}
 }
 
 int main()
@@ -59,6 +68,10 @@ int main()
     processor.processFrame(input.data(), output.data());
     assert(allFinite(output));
     assert(energy(output) > 1.0);
+    const auto shiftedCrossings = zeroCrossings(output);
+    const auto originalCrossings = zeroCrossings(input);
+    assert(shiftedCrossings > originalCrossings * 18 / 10
+           && shiftedCrossings < originalCrossings * 22 / 10);
 
     // Freeze captures a spectrum once; subsequent frames retain that spectral
     // envelope while following the phase of the incoming signal.
