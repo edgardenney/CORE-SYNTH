@@ -204,12 +204,14 @@ At the time this roadmap was added:
 - This CI result does not prove that the plugin has been installed and played inside Bitwig. Host validation remains outstanding.
 
 
-### Spectral DSP foundation — first implementation milestone
+### Spectral Engine — streaming integration milestone (CI pending)
 
-- Added a fixed-size 1024-point radix-2 FFT processor with preallocated per-instance storage.
-- Implemented spectral magnitude freeze (captured on the freeze rising edge while incoming phase continues), neighbouring-bin blur, semitone spectral-bin shift and dry/wet mix.
-- Added finite-input containment, bounded parameter handling, alias-safe frame processing and standalone regression tests.
-- This is a tested frame-processing DSP foundation, **not yet a selectable oscillator or a complete streaming STFT/overlap-add engine**. Host integration, windowed overlap-add, stereo processing, CPU profiling and Bitwig validation remain required before it is treated as a finished instrument feature.
+- Added a fixed-size 1024-point radix-2 FFT processor with preallocated per-instance storage, spectral freeze, neighbouring-bin blur, semitone shift and dry/wet mix.
+- Added a streaming stereo STFT wrapper with a sqrt-Hann window, 256-sample hop, overlap-add normalization and a fixed 1024-sample reported host latency (about 21.3 ms at 48 kHz).
+- Integrated the processor after voice rendering and before the legacy FX chain. A dedicated SPECTRAL page exposes Freeze, Blur, Shift and Wet Mix; the Wet Mix defaults to zero.
+- Audio processing uses fixed-size arrays and no dynamic allocation or locks in the streaming callback. The zero-wet path skips FFT work while retaining the fixed reported latency.
+- Standalone DSP tests cover irregular block sizes, stereo independence, mono fallback, in-place buffers and latency-aligned identity. Plugin and editor integration tests cover parameter registration, host latency and UI attachment.
+- The implementation is now a **post-synth spectral processor**, not yet a per-oscillator selectable engine. CPU profiling, Windows CI completion and Bitwig playback/automation validation remain outstanding.
 \n## Implementation order and exit criteria
 
 ### Phase 0 — Stabilise integration
@@ -231,7 +233,9 @@ At the time this roadmap was added:
 
 ### Phase 3 — Modulation and sequencer
 - Integrate MSEG/LFO/modulation matrix with stable parameter IDs.
-- Add host-synced sequencer, arp, Euclidean and probability.
+- HALO-16 now adds forward/reverse/ping-pong/random traversal, swing, probability and ratchet pulses with an audible ratchet gate accent.
+- The dedicated PERFORM page exposes direction, swing, ratchet and probability controls while retaining the original MODULAR page and parameter IDs.
+- Remaining: host-synced independent arp, Euclidean pattern generation, per-step probability/velocity, transport start/stop and MIDI/transport tests.
 - Exit: MIDI/transport tests and DAW automation verification.
 
 ### Phase 4 — Sample Lab

@@ -1363,7 +1363,12 @@ void SynthVoice::startNote(int midiNoteNumber, float velocity,
         modEnvelope.noteOn();
     }
     if (parameters != nullptr)
-        halo.noteOn(readHaloSettings());
+    {
+        const auto haloSettings = readHaloSettings();
+        halo.noteOn(haloSettings);
+        if (haloSettings.ratchet > 1)
+            haloRatchetEnvelope = 1.0f;
+    }
     envelopeStage = EnvelopeStage::attack;
     const auto transpose = parameters != nullptr ? parameterValue(*parameters, "transpose") : 0.0f;
     const auto targetFrequency = static_cast<float>(
