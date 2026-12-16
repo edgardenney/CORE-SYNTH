@@ -493,7 +493,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout CORESynthAudioProcessor::cre
 CORESynthAudioProcessor::CORESynthAudioProcessor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       wavetableBank(std::make_unique<const core::wavetable::Bank>()),
-      apvts(*this, nullptr, "PARAMETERS", createParameters()), effectsRack(apvts)
+      apvts(*this, nullptr, "PARAMETERS", createParameters()), effectsRack(apvts),
+      spectralProcessor(std::make_unique<core::spectral::StreamingProcessor>())
 {
     // State callbacks may run on a host's audio thread; keep slot allocation out of them.
     for (auto& slot : stateSlots)
