@@ -162,4 +162,95 @@ void Processor::reset() noexcept
     previousFreeze = false;
     frozenValid = false;
 }
+
+StreamingProcessor::StreamingProcessor() noexcept
+{
+    for (std::size_t i = 0; i < fftSize; ++i)
+    {
+        const auto hann = 0.5f - 0.5f * std::cos(2.0f * pi
+            * static_cast<float>(i) / static_cast<float>(fftSize));
+        window[i] = std::sqrt(std::max(0.0f, hann));
+    }
+}
+
+bool StreamingProcessor::setParameters(const Processor::Parameters& parameters) noexcept
+{
+    const auto left = channelProcessors[0].setParameters(parameters);
+    const auto right = channelProcessors[1].setParameters(parameters);
+    return left && right;
+}
+
+void StreamingProcessor::processFrame() noexcept
+{
+    for (std::size_t channel = 0; channel < 2; ++channel)
+    {
+        for (std::size_t i = 0; i < fftSize; ++i)
+        {
+            const auto historyIndex = static_cast<std::size_t>(
+                (samplesSeen - fftSize + i) % fftSize);
+            frameInput[channel][i] = inputHistory[channel][historyIndex] * window[i];
+        }
+        channelProcessors[channel].processFrame(frameInput[channel].data(),
+                                                frameOutput[channel].data());
+    }
+
+    // The completed frame is scheduled one sample after its final input
+    // sample, yielding a fixed fftSize-sample streaming latency.
+    const auto outputStart = static_cast<std::size_t>(samplesSeen % ringSize);
+    for (std::size_t i = 0; i < fftSize; ++i)
+    {
+        const auto slot = (outputStart + i) % ringSize;
+        const auto weight = window[i] * window[i];
+        outputWeights[slot] += weight;
+        for (std::size_t channel = 0; channel < 2; ++channel)
+            outputAccumulation[channel][slot] += frameOutput[channel][i] * window[i];
+    }
+}
+
+void StreamingProcessor::processBlock(const float* inputLeft, const float* inputRight,
+                                      float* outputLeft, float* outputRight,
+                                      std::size_t numSamples) noexcept
+{
+    for (std::size_t i = 0; i < numSamples; ++i)
+    {
+        const auto readSlot = static_cast<std::size_t>(samplesSeen % ringSize);
+        const auto weight = outputWeights[readSlot];
+        const auto left = weight > 1.0e-12f ? outputAccumulation[0][readSlot] / weight : 0.0f;
+        const auto right = weight > 1.0e-12f ? outputAccumulation[1][readSlot] / weight : 0.0f;
+        if (outputLeft != nullptr)
+            outputLeft[i] = std::isfinite(left) ? left : 0.0f;
+        if (outputRight != nullptr)
+            outputRight[i] = std::isfinite(right) ? right : 0.0f;
+        outputAccumulation[0][readSlot] = 0.0f;
+        outputAccumulation[1][readSlot] = 0.0f;
+        outputWeights[readSlot] = 0.0f;
+
+        const auto leftInput = inputLeft != nullptr ? inputLeft[i] : 0.0f;
+        const auto rightInput = inputRight != nullptr ? inputRight[i] : leftInput;
+        const auto writeSlot = static_cast<std::size_t>(samplesSeen % fftSize);
+        inputHistory[0][writeSlot] = leftInput;
+        inputHistory[1][writeSlot] = rightInput;
+        ++samplesSeen;
+
+        if (samplesSeen >= fftSize
+            && ((samplesSeen - fftSize) % hopSize) == 0)
+            processFrame();
+    }
+}
+
+void StreamingProcessor::reset() noexcept
+{
+    for (auto& channel : inputHistory)
+        channel.fill(0.0f);
+    for (auto& channel : frameInput)
+        channel.fill(0.0f);
+    for (auto& channel : frameOutput)
+        channel.fill(0.0f);
+    for (auto& channel : outputAccumulation)
+        channel.fill(0.0f);
+    outputWeights.fill(0.0f);
+    samplesSeen = 0;
+    for (auto& processor : channelProcessors)
+        processor.reset();
+}
 }

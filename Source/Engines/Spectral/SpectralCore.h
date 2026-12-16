@@ -54,4 +54,42 @@ private:
     bool previousFreeze = false;
     bool frozenValid = false;
 };
+
+// Streaming stereo STFT wrapper. Uses a 1024-sample sqrt-Hann window,
+// 256-sample hop and fixed overlap-add rings. Output is delayed by fftSize
+// samples; processing is allocation-free and safe for arbitrary block sizes.
+class StreamingProcessor final
+{
+public:
+    static constexpr std::size_t fftSize = Processor::fftSize;
+    static constexpr std::size_t hopSize = 256;
+    static constexpr std::size_t latencySamples = fftSize;
+    static constexpr std::size_t ringSize = 4096;
+
+    StreamingProcessor() noexcept;
+    StreamingProcessor(const StreamingProcessor&) = delete;
+    StreamingProcessor& operator=(const StreamingProcessor&) = delete;
+
+    bool setParameters(const Processor::Parameters& parameters) noexcept;
+    Processor::Parameters getParameters() const noexcept { return channelProcessors[0].getParameters(); }
+
+    // All pointers may be null independently. A missing right input mirrors
+    // the left input; a missing output channel is simply discarded.
+    void processBlock(const float* inputLeft, const float* inputRight,
+                      float* outputLeft, float* outputRight,
+                      std::size_t numSamples) noexcept;
+    void reset() noexcept;
+
+private:
+    void processFrame() noexcept;
+
+    std::array<Processor, 2> channelProcessors {};
+    std::array<std::array<float, fftSize>, 2> inputHistory {};
+    std::array<std::array<float, fftSize>, 2> frameInput {};
+    std::array<std::array<float, fftSize>, 2> frameOutput {};
+    std::array<std::array<float, ringSize>, 2> outputAccumulation {};
+    std::array<float, ringSize> outputWeights {};
+    std::array<float, fftSize> window {};
+    std::uint64_t samplesSeen = 0;
+};
 }
