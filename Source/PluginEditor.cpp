@@ -129,7 +129,7 @@ void drawLightPanel(juce::Graphics& g, juce::Rectangle<float> area, const juce::
         g.fillPath(shape);
         juce::Graphics::ScopedSaveState state(g);
         g.reduceClipRegion(shape);
-        const auto header = area.withHeight(34.0f);
+        const auto header = area.withHeight(30.0f);
         g.setGradientFill(juce::ColourGradient(accent.withAlpha(0.13f), header.getX(), header.getY(),
                                                accent.withAlpha(0.03f), header.getRight(), header.getY(), false));
         g.fillRect(header);
@@ -172,7 +172,7 @@ void drawPanel(juce::Graphics& g, juce::Rectangle<float> area, const juce::Strin
         drawLightPanel(g, area, title, detail, accent, titleWidth);
         return;
     }
-    constexpr float corner = 9.0f;
+    constexpr float corner = 7.0f;
     juce::Path shape;
     shape.addRoundedRectangle(area, corner);
     juce::DropShadow(juce::Colours::black.withAlpha(0.55f), 18, { 0, 6 }).drawForPath(g, shape);
