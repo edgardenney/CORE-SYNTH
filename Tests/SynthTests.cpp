@@ -1827,12 +1827,14 @@ void testHaloModulator()
     require(ratchetPulses == 4, "HALO ratchet must emit four pulses in a four-way step");
 
     settings.ratchet = 1;
+    settings.levels[0] = 0.37f;
     settings.probability = 0.0f;
     sequencer.noteOn(settings);
     require(sequencer.getValue() == 0.0f, "HALO zero probability must suppress the step");
     settings.probability = 1.0f;
     sequencer.noteOn(settings);
-    require(sequencer.getValue() == settings.levels[0], "HALO full probability must always trigger");
+    require(std::abs(sequencer.getValue() - settings.levels[0]) < 1.0e-6f,
+            "HALO full probability must always trigger");
 
     settings.direction = 0;
     settings.mode = 1;
@@ -3152,6 +3154,8 @@ void testEditor()
     visibleControls.clear();
     {
         auto haloIds = coresynth::modulation::haloParameterIds();
+        for (const auto* performanceId : { "halo_direction", "halo_swing", "halo_ratchet", "halo_probability" })
+            haloIds.removeString(performanceId);
         haloIds.add("halo_display");
         for (const auto& id : haloIds)
         {

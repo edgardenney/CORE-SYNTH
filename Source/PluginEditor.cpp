@@ -3086,7 +3086,7 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
     addKnob("halo_ratchet", "RATCHET", { 500, 270, 92, 82 }, amber);
     addKnob("halo_probability", "CHANCE", { 750, 270, 92, 82 }, violet);
     addChoice("halo_direction", "HALO DIRECTION",
-              haloDirectionNames(), { 250, 430, 190, 30 });
+              coresynth::modulation::haloDirectionNames(), { 250, 430, 190, 30 });
 
     resized();
     refreshPresetList();
