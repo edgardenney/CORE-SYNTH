@@ -2597,6 +2597,28 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
             grainControls[2]->setTooltip("Normalized source start position for each new grain");
             grainControls[3]->setTooltip("Read-rate pitch offset in semitones; follows MIDI note pitch");
         }
+        auto* display = waveDisplays.add(new WaveDisplay(*engine, *waveform, *pulseWidth,
+                                                           wavetableButton, position, processor.getWavetableBank(),
+                                                           processor, i, sampleButton, samplePosition, granularButton,
+                                                           grainControls[2]));
+        display->setComponentID(prefix + "_display");
+        display->setBounds(x + 18, 110, 238, 68);
+        addAndMakeVisible(display);
+        addKnob(prefix + "_level", "LEVEL", { x + 184, 184, 64, 49 }, mint);
+        addKnob(prefix + "_pan", "PAN", { x + 184, 244, 64, 45 }, blue);
+        addKnob(prefix + "_detune", "TUNE", { x + 184, 244, 64, 45 }, mint);
+        addKnob(prefix + "_unison", "VOICES", { x + 16, 406, 64, 64 }, violet);
+        addKnob(prefix + "_unison_detune", "DETUNE", { x + 104, 406, 64, 64 }, violet);
+        addKnob(prefix + "_unison_spread", "SPREAD", { x + 192, 406, 64, 64 }, violet);
+        addKnob(prefix + "_fm_ratio", "FM RATIO", { x + 16, 486, 72, 64 }, amber);
+        fmControls[0] = knobs.getLast(); fmLabels[0] = labels.getLast();
+        addKnob(prefix + "_fm_index", "FM INDEX", { x + 104, 486, 72, 64 }, amber);
+        fmControls[1] = knobs.getLast(); fmLabels[1] = labels.getLast();
+        addKnob(prefix + "_fm_feedback", "FM FEEDBACK", { x + 192, 486, 72, 64 }, amber);
+        fmControls[2] = knobs.getLast(); fmLabels[2] = labels.getLast();
+        addKnob(prefix + "_pd_shape", "PD SHAPE", { x + 16, 558, 80, 68 }, violet);
+        pdShape = knobs.getLast(); pdShapeLabel = labels.getLast();
+
         const auto updateOscillator = [this, i, engine, waveform, pulseWidth, pulseLabel,
                                        wavetableButton, position, positionLabel, sampleButton, fmControls, fmLabels, pdShape, pdShapeLabel,
                                        samplePosition, samplePositionLabel, loopButton,
@@ -2675,27 +2697,6 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
         if (granularButton != nullptr)
             granularButton->onClick = updateOscillator;
         updateOscillator();
-        auto* display = waveDisplays.add(new WaveDisplay(*engine, *waveform, *pulseWidth,
-                                                           wavetableButton, position, processor.getWavetableBank(),
-                                                           processor, i, sampleButton, samplePosition, granularButton,
-                                                           grainControls[2]));
-        display->setComponentID(prefix + "_display");
-        display->setBounds(x + 18, 110, 238, 68);
-        addAndMakeVisible(display);
-        addKnob(prefix + "_level", "LEVEL", { x + 184, 184, 64, 49 }, mint);
-        addKnob(prefix + "_pan", "PAN", { x + 184, 244, 64, 45 }, blue);
-        addKnob(prefix + "_detune", "TUNE", { x + 184, 244, 64, 45 }, mint);
-        addKnob(prefix + "_unison", "VOICES", { x + 16, 406, 64, 64 }, violet);
-        addKnob(prefix + "_unison_detune", "DETUNE", { x + 104, 406, 64, 64 }, violet);
-        addKnob(prefix + "_unison_spread", "SPREAD", { x + 192, 406, 64, 64 }, violet);
-        addKnob(prefix + "_fm_ratio", "FM RATIO", { x + 16, 486, 72, 64 }, amber);
-        fmControls[0] = knobs.getLast(); fmLabels[0] = labels.getLast();
-        addKnob(prefix + "_fm_index", "FM INDEX", { x + 104, 486, 72, 64 }, amber);
-        fmControls[1] = knobs.getLast(); fmLabels[1] = labels.getLast();
-        addKnob(prefix + "_fm_feedback", "FM FEEDBACK", { x + 192, 486, 72, 64 }, amber);
-        fmControls[2] = knobs.getLast(); fmLabels[2] = labels.getLast();
-        addKnob(prefix + "_pd_shape", "PD SHAPE", { x + 16, 558, 80, 68 }, violet);
-        pdShape = knobs.getLast(); pdShapeLabel = labels.getLast();
     }
 
     addChoice("sub_wave", "Sub waveform", { "Sine", "Square" }, { 882, 156, 100, 24 });
