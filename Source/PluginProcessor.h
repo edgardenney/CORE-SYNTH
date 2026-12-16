@@ -3,6 +3,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_dsp/juce_dsp.h>
 #include "Engines/EngineCatalog.h"
+#include "Engines/Spectral/SpectralCore.h"
 #include "Engines/Wavetable/WavetableCore.h"
 #include "Engines/Sample/SampleCore.h"
 #include "Engines/Granular/GranularCore.h"
@@ -214,6 +215,7 @@ private:
     const std::unique_ptr<const core::wavetable::Bank> wavetableBank;
     juce::AudioProcessorValueTreeState apvts;
     coresynth::effects::EffectsRackIntegration effectsRack;
+    core::spectral::StreamingProcessor spectralProcessor;
     coresynth::modulation::MacroSnapshot macroSnapshot;
     std::array<std::atomic<float>*, coresynth::modulation::macroCount> macroParameters {};
     std::array<std::atomic<float>*, coresynth::modulation::routeCount> macroSourceParameters {};

@@ -103,6 +103,12 @@ void Processor::processFrame(const float* input, float* output) noexcept
         spectrum[i] = { sample, 0.0f };
     }
 
+    if (currentParameters.mix <= 0.0f)
+    {
+        std::copy(dryFrame.begin(), dryFrame.end(), output);
+        return;
+    }
+
     transform(spectrum, false);
 
     for (std::size_t bin = 0; bin < binCount; ++bin)
@@ -213,6 +219,8 @@ void StreamingProcessor::processBlock(const float* inputLeft, const float* input
 {
     for (std::size_t i = 0; i < numSamples; ++i)
     {
+        const auto leftInput = inputLeft != nullptr ? inputLeft[i] : 0.0f;
+        const auto rightInput = inputRight != nullptr ? inputRight[i] : leftInput;
         const auto readSlot = static_cast<std::size_t>(samplesSeen % ringSize);
         const auto weight = outputWeights[readSlot];
         const auto left = weight > 1.0e-12f ? outputAccumulation[0][readSlot] / weight : 0.0f;
@@ -224,9 +232,6 @@ void StreamingProcessor::processBlock(const float* inputLeft, const float* input
         outputAccumulation[0][readSlot] = 0.0f;
         outputAccumulation[1][readSlot] = 0.0f;
         outputWeights[readSlot] = 0.0f;
-
-        const auto leftInput = inputLeft != nullptr ? inputLeft[i] : 0.0f;
-        const auto rightInput = inputRight != nullptr ? inputRight[i] : leftInput;
         const auto writeSlot = static_cast<std::size_t>(samplesSeen % fftSize);
         inputHistory[0][writeSlot] = leftInput;
         inputHistory[1][writeSlot] = rightInput;

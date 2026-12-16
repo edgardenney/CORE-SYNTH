@@ -2377,9 +2377,9 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
     addAndMakeVisible(presetChoice);
     presetChoice.setBounds(286, 15, 390, 30);
 
-    const juce::StringArray tabNames { "OSC", "MOD", "MIX", "FX", "MATRIX", "GLOBAL", "PRESETS", "RACK", "MODULAR" };
+    const juce::StringArray tabNames { "OSC", "MOD", "MIX", "FX", "MATRIX", "GLOBAL", "PRESETS", "RACK", "MODULAR", "SPECTRAL" };
     tabPages = { Page::oscillator, Page::modulation, Page::mix, Page::effects,
-                 Page::matrix, Page::global, Page::presets, Page::rack, Page::modular };
+                 Page::matrix, Page::global, Page::presets, Page::rack, Page::modular, Page::spectral };
     for (int i = 0; i < tabNames.size(); ++i)
     {
         auto* tab = tabs.add(new juce::TextButton(tabNames[i]));
@@ -3075,6 +3075,12 @@ CORESynthAudioProcessorEditor::CORESynthAudioProcessorEditor(CORESynthAudioProce
         addChildComponent(*haloDisplay);
     }
 
+    addKnob("spectral_blur", "BLUR", { 230, 270, 92, 82 }, violet);
+    addKnob("spectral_shift", "SHIFT", { 500, 270, 92, 82 }, violet);
+    addKnob("spectral_mix", "WET", { 770, 270, 92, 82 }, mint);
+    addChoice("spectral_freeze", "SPECTRAL FREEZE",
+              { "OFF", "ON" }, { 230, 430, 170, 30 });
+
     resized();
     refreshPresetList();
     startTimerHz(5);
@@ -3385,6 +3391,12 @@ void CORESynthAudioProcessorEditor::paint(juce::Graphics& g)
             caption(g, "SEARCH", 654, 195, 370);
             caption(g, "PRESET", 82, 286, 1000);
             break;
+        case Page::spectral:
+            drawPanel(g, { 20.0f, 115.0f, 1120.0f, 550.0f }, "SPECTRAL ENGINE",
+                      "STFT  /  FREEZE  /  BLUR  /  PITCH SHIFT  /  STEREO", violet);
+            caption(g, "FFT 1024  /  HOP 256", 230, 200, 300);
+            caption(g, "FIXED LATENCY 1024 SAMPLES  /  21.3 ms AT 48 kHz", 230, 510, 650);
+            break;
         case Page::modular:
         {
             using namespace coresynth::modulation;
@@ -3508,7 +3520,7 @@ void CORESynthAudioProcessorEditor::resized()
     };
 
     for (int i = 0; i < tabs.size(); ++i)
-        tabs[i]->setBounds(20 + i * 124, 66, 116, 30);
+        tabs[i]->setBounds(20 + i * 112, 66, 104, 30);
     presetChoice.setBounds(286, 15, 390, 30);
     rackStatus.setBounds(700, 20, 312, 18);
     masterMeter.setBounds(1093, 5, 23, 48);
@@ -3645,6 +3657,11 @@ void CORESynthAudioProcessorEditor::resized()
         setKnob(coresynth::modulation::modEnvelopeReleaseIds[index], { x + 425, 586, 64, 64 });
     }
 
+    setKnob("spectral_blur", { 230, 270, 92, 82 });
+    setKnob("spectral_shift", { 500, 270, 92, 82 });
+    setKnob("spectral_mix", { 770, 270, 92, 82 });
+    setChoice("spectral_freeze", { 230, 430, 170, 30 });
+
     presetFamilyFilter.setBounds(82, 215, 250, 32);
     presetGenreFilter.setBounds(368, 215, 250, 32);
     presetSearch.setBounds(654, 215, 425, 32);
@@ -3684,6 +3701,8 @@ bool CORESynthAudioProcessorEditor::isVisibleOnPage(const juce::String& id, Page
             return id.startsWith("rack");
         case Page::modular:
             return id.startsWith("halo_");
+        case Page::spectral:
+            return id.startsWith("spectral_");
     }
     return false;
 }

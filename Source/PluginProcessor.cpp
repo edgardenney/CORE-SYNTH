@@ -76,7 +76,8 @@ void restoreParameterState(juce::AudioProcessorValueTreeState& parameters, juce:
     for (const auto* id : coresynth::modulation::sampleDestinationParameterIdsByRoute)
         if (!state.getChildWithProperty("id", id).isValid())
             missing.add(id);
-    for (const auto* id : { "rack_enabled", "rack_input", "rack_output", "rack_mix" })
+    for (const auto* id : { "rack_enabled", "rack_input", "rack_output", "rack_mix",
+                            "spectral_freeze", "spectral_blur", "spectral_shift", "spectral_mix" })
         if (!state.getChildWithProperty("id", id).isValid())
             missing.add(id);
     for (const auto& id : coresynth::modulation::haloParameterIds())
@@ -469,6 +470,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout CORESynthAudioProcessor::cre
     parameters.push_back(std::make_unique<juce::AudioParameterFloat>("halo_pitch", "Halo -> Pitch", 0.0f, 24.0f, 0.0f));
     parameters.push_back(std::make_unique<juce::AudioParameterFloat>("halo_cutoff", "Halo -> Cutoff", -1.0f, 1.0f, 0.0f));
     parameters.push_back(std::make_unique<juce::AudioParameterFloat>("halo_amp", "Halo -> VCA", 0.0f, 1.0f, 0.0f));
+
+    parameters.push_back(std::make_unique<juce::AudioParameterChoice>(
+        "spectral_freeze", "Spectral Freeze", juce::StringArray { "Off", "On" }, 0));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+        "spectral_blur", "Spectral Blur", 0.0f, 1.0f, 0.0f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+        "spectral_shift", "Spectral Shift", -24.0f, 24.0f, 0.0f));
+    parameters.push_back(std::make_unique<juce::AudioParameterFloat>(
+        "spectral_mix", "Spectral Wet Mix", 0.0f, 1.0f, 0.0f));
     return { parameters.begin(), parameters.end() };
 }
 
@@ -516,6 +526,8 @@ CORESynthAudioProcessor::~CORESynthAudioProcessor()
 void CORESynthAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     currentSampleRate = sampleRate;
+    spectralProcessor.reset();
+    setLatencySamples(static_cast<int>(core::spectral::StreamingProcessor::latencySamples));
     for (std::size_t l = 0; l < globalLfos.size(); ++l)
         globalLfos[l].reset(0xC0DE5u + static_cast<std::uint32_t>(l) * 7919u);
     synthesiser.setCurrentPlaybackSampleRate(sampleRate);
@@ -581,6 +593,17 @@ void CORESynthAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                 hostBpm = *bpm;
     publishedBpm.store(hostBpm, std::memory_order_relaxed);
     synthesiser.renderNextBlock(buffer, midi, 0, buffer.getNumSamples());
+
+    core::spectral::Processor::Parameters spectralSettings;
+    spectralSettings.freeze = parameterValue(apvts, "spectral_freeze") >= 0.5f;
+    spectralSettings.blur = parameterValue(apvts, "spectral_blur");
+    spectralSettings.shiftSemitones = parameterValue(apvts, "spectral_shift");
+    spectralSettings.mix = parameterValue(apvts, "spectral_mix");
+    spectralProcessor.setParameters(spectralSettings);
+    spectralProcessor.processBlock(buffer.getReadPointer(0), buffer.getReadPointer(1),
+                                   buffer.getWritePointer(0), buffer.getWritePointer(1),
+                                   static_cast<std::size_t>(buffer.getNumSamples()));
+
     for (auto& hazard : sampleHazards)
         hazard.store(nullptr);
 
