@@ -45,6 +45,10 @@ public:
     void setPadModulation(int pad, float rateHz, float depth, int destination);
     void setPadModShape(int pad, int shape);
     int getPadModShape(int pad) const;
+    void setPadPitch(int pad, float semitones);
+    float getPadPitch(int pad) const;
+    void setPadReverse(int pad, bool reversed);
+    bool getPadReverse(int pad) const;
     float getPadModRate(int pad) const;
     float getPadModDepth(int pad) const;
     int getPadModDestination(int pad) const;
@@ -67,6 +71,8 @@ private:
     std::atomic<float> masterLevel { 0.8f };
     std::array<std::atomic<float>, padCount> modRates, modDepths;
     std::array<std::atomic<int>, padCount> modDestinations, modShapes;
+    std::array<std::atomic<float>, padCount> padPitch;
+    std::array<std::atomic<bool>, padCount> padReverse;
     mutable juce::CriticalSection voiceLock;
     double currentSampleRate = 44100.0;
     juce::int64 lastSequencerStep = -1;

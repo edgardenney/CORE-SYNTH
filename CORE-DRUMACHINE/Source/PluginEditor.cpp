@@ -129,6 +129,18 @@ CoreDrumachineAudioProcessorEditor::CoreDrumachineAudioProcessorEditor(CoreDruma
     modShapeBox.onChange = [this] { processor.setPadModShape(selectedPad, modShapeBox.getSelectedId() - 1); };
     addAndMakeVisible(modShapeBox);
     refreshModulationControls();
+    padPitchSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+    padPitchSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 48, 18);
+    padPitchSlider.setRange(-24.0, 24.0, 0.1);
+    padPitchSlider.setTextValueSuffix(" st");
+    padPitchSlider.setColour(juce::Slider::trackColourId, orange);
+    padPitchSlider.setColour(juce::Slider::textBoxTextColourId, text);
+    padPitchSlider.onValueChange = [this] { processor.setPadPitch(selectedPad, static_cast<float>(padPitchSlider.getValue())); };
+    addAndMakeVisible(padPitchSlider);
+    reverseButton.setColour(juce::TextButton::buttonColourId, panel2);
+    reverseButton.setColour(juce::TextButton::textColourOffId, text);
+    reverseButton.onClick = [this] { const bool next = !processor.getPadReverse(selectedPad); processor.setPadReverse(selectedPad, next); reverseButton.setButtonText(next ? "REVERSE ON" : "REVERSE OFF"); };
+    addAndMakeVisible(reverseButton);
     masterSlider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
     masterSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 70, 18);
     masterSlider.setRange(0.0, 1.5, 0.01);
@@ -167,6 +179,7 @@ void CoreDrumachineAudioProcessorEditor::paint(juce::Graphics& g)
     g.drawText("LENGTH", 730, 648, 70, 18, juce::Justification::centredLeft);
     g.drawText("STEP PROBABILITY", 866, 652, 220, 18, juce::Justification::centredLeft);
     g.drawText("STEP VELOCITY", 866, 692, 220, 18, juce::Justification::centredLeft);
+    g.drawText("PITCH / REVERSE", 862, 634, 226, 16, juce::Justification::centredLeft);
 }
 
 void CoreDrumachineAudioProcessorEditor::drawWaveform(juce::Graphics& g)
@@ -212,6 +225,8 @@ void CoreDrumachineAudioProcessorEditor::resized()
     modDepthSlider.setBounds(952, 514, 82, 100);
     modDestinationBox.setBounds(862, 592, 226, 24);
     modShapeBox.setBounds(862, 620, 226, 24);
+    padPitchSlider.setBounds(862, 650, 150, 30);
+    reverseButton.setBounds(1016, 650, 72, 30);
     for (int i = 0; i < 64; ++i) {
         const int lane = i / 16, step = i % 16;
         stepButtons[static_cast<size_t>(i)]->setBounds(88 + step * 39, 674 + lane * 18, 32, 15);
@@ -241,6 +256,8 @@ void CoreDrumachineAudioProcessorEditor::refreshModulationControls()
     modDepthSlider.setValue(processor.getPadModDepth(selectedPad), juce::dontSendNotification);
     modDestinationBox.setSelectedId(processor.getPadModDestination(selectedPad) + 1, juce::dontSendNotification);
     modShapeBox.setSelectedId(processor.getPadModShape(selectedPad) + 1, juce::dontSendNotification);
+    padPitchSlider.setValue(processor.getPadPitch(selectedPad), juce::dontSendNotification);
+    reverseButton.setButtonText(processor.getPadReverse(selectedPad) ? "REVERSE ON" : "REVERSE OFF");
 }
 
 void CoreDrumachineAudioProcessorEditor::chooseFolder()

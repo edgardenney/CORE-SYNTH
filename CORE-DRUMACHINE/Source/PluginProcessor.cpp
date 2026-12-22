@@ -11,6 +11,8 @@ CoreDrumachineAudioProcessor::CoreDrumachineAudioProcessor()
         modDepths[static_cast<size_t>(i)].store(0.0f);
         modDestinations[static_cast<size_t>(i)].store(0);
         modShapes[static_cast<size_t>(i)].store(0);
+        padPitch[static_cast<size_t>(i)].store(0.0f);
+        padReverse[static_cast<size_t>(i)].store(false);
         for (auto& peak : waveformPeaks[static_cast<size_t>(i)]) peak.store(0.0f);
     }
     for (int lane = 0; lane < laneCount; ++lane) {
@@ -116,7 +118,7 @@ void CoreDrumachineAudioProcessor::triggerPad(int pad, float velocity)
     if (pad < 0 || pad >= padCount || !voiceLock.tryEnter()) return;
     auto& voice = voices[static_cast<size_t>(pad)];
     if (voice.data.getNumSamples() > 0) {
-        voice.position = 0.0;
+        voice.position = padReverse[static_cast<size_t>(pad)].load() ? static_cast<double>(voice.data.getNumSamples() - 1) : 0.0;
         voice.velocity = juce::jlimit(0.0f, 1.0f, velocity);
         voice.active = true;
     }
@@ -170,6 +172,22 @@ void CoreDrumachineAudioProcessor::setPadModulation(int pad, float rateHz, float
     modRates[i].store(juce::jlimit(0.05f, 20.0f, rateHz));
     modDepths[i].store(juce::jlimit(0.0f, 1.0f, depth));
     modDestinations[i].store(juce::jlimit(0, 2, destination));
+}
+void CoreDrumachineAudioProcessor::setPadPitch(int pad, float semitones)
+{
+    if (pad >= 0 && pad < padCount) padPitch[static_cast<size_t>(pad)].store(juce::jlimit(-24.0f, 24.0f, semitones));
+}
+float CoreDrumachineAudioProcessor::getPadPitch(int pad) const
+{
+    return pad >= 0 && pad < padCount ? padPitch[static_cast<size_t>(pad)].load() : 0.0f;
+}
+void CoreDrumachineAudioProcessor::setPadReverse(int pad, bool reversed)
+{
+    if (pad >= 0 && pad < padCount) padReverse[static_cast<size_t>(pad)].store(reversed);
+}
+bool CoreDrumachineAudioProcessor::getPadReverse(int pad) const
+{
+    return pad >= 0 && pad < padCount && padReverse[static_cast<size_t>(pad)].load();
 }
 float CoreDrumachineAudioProcessor::getPadModRate(int pad) const { return pad >= 0 && pad < padCount ? modRates[static_cast<size_t>(pad)].load() : 2.0f; }
 void CoreDrumachineAudioProcessor::setPadModShape(int pad, int shape)
@@ -228,7 +246,9 @@ void CoreDrumachineAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer
         const int sourceChannels = voice.data.getNumChannels();
         for (int sample = 0; sample < buffer.getNumSamples(); ++sample) {
             const int index = static_cast<int>(voice.position);
-            if (index >= voice.data.getNumSamples()) { voice.active = false; break; }
+            const bool reversed = padReverse[padIndex].load();
+            if (index < 0 || index >= voice.data.getNumSamples()) { voice.active = false; break; }
+            const int nextIndex = reversed ? index - 1 : index + 1;
             const float fraction = static_cast<float>(voice.position - index);
             const auto padIndex = static_cast<size_t>(&voice - voices.data());
             const float rate = modRates[padIndex].load();
@@ -259,12 +279,13 @@ void CoreDrumachineAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer
             for (int ch = 0; ch < outChannels; ++ch) {
                 const int src = juce::jmin(ch, sourceChannels - 1);
                 const float a = voice.data.getSample(src, index);
-                const float b = index + 1 < voice.data.getNumSamples() ? voice.data.getSample(src, index + 1) : 0.0f;
+                const float b = nextIndex >= 0 && nextIndex < voice.data.getNumSamples() ? voice.data.getSample(src, nextIndex) : 0.0f;
                 float channelGain = 1.0f;
                 if (outChannels > 1) channelGain = ch == 0 ? std::sqrt(0.5f * (1.0f - pan)) : std::sqrt(0.5f * (1.0f + pan));
                 buffer.addSample(ch, sample, (a + (b - a) * fraction) * voice.velocity * master * gain * channelGain);
             }
-            voice.position += voice.increment * pitchMultiplier;
+            const double semitoneRatio = std::pow(2.0, static_cast<double>(padPitch[padIndex].load()) / 12.0);
+            voice.position += voice.increment * pitchMultiplier * semitoneRatio * (reversed ? -1.0 : 1.0);
         }
     }
     voiceLock.exit();
@@ -294,6 +315,8 @@ void CoreDrumachineAudioProcessor::getStateInformation(juce::MemoryBlock& destDa
         state.setProperty("modDepth" + juce::String(i), modDepths[index].load(), nullptr);
         state.setProperty("modDestination" + juce::String(i), modDestinations[index].load(), nullptr);
         state.setProperty("modShape" + juce::String(i), modShapes[index].load(), nullptr);
+        state.setProperty("padPitch" + juce::String(i), padPitch[index].load(), nullptr);
+        state.setProperty("padReverse" + juce::String(i), padReverse[index].load(), nullptr);
     }
     for (int lane = 0; lane < laneCount; ++lane) {
         state.setProperty("laneLength" + juce::String(lane), getLaneLength(lane), nullptr);
@@ -339,6 +362,8 @@ void CoreDrumachineAudioProcessor::setStateInformation(const void* data, int siz
                 modDepths[index].store(juce::jlimit(0.0f, 1.0f, static_cast<float>(state.getProperty("modDepth" + juce::String(i), 0.0))));
                 modDestinations[index].store(juce::jlimit(0, 2, static_cast<int>(state.getProperty("modDestination" + juce::String(i), 0))));
                 modShapes[index].store(juce::jlimit(0, 5, static_cast<int>(state.getProperty("modShape" + juce::String(i), 0))));
+                padPitch[index].store(juce::jlimit(-24.0f, 24.0f, static_cast<float>(state.getProperty("padPitch" + juce::String(i), 0.0))));
+                padReverse[index].store(static_cast<bool>(state.getProperty("padReverse" + juce::String(i), false)));
                 if (samplePaths[index].isNotEmpty()) {
                     const juce::File sampleFile(samplePaths[index]);
                     if (sampleFile.existsAsFile())

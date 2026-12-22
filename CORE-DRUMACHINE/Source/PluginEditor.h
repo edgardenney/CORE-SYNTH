@@ -23,6 +23,8 @@ private:
     juce::Slider masterSlider, modRateSlider, modDepthSlider, stepProbabilitySlider, stepVelocitySlider;
     std::array<juce::ComboBox, 4> laneLengthBoxes;
     juce::ComboBox modDestinationBox, modShapeBox;
+    juce::Slider padPitchSlider;
+    juce::TextButton reverseButton { "REVERSE OFF" };
     juce::Label modLabel;
     std::array<std::unique_ptr<juce::TextButton>, 16> padButtons;
     std::array<std::unique_ptr<juce::TextButton>, 64> stepButtons;

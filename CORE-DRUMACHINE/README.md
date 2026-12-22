@@ -34,6 +34,7 @@ The PRO architecture is planned as one integrated instrument:
 - Selectable LFO destinations: amplitude, pitch or stereo pan.
 - Dedicated pad modulation controls in the selected-pad panel.
 - Six selectable LFO waveforms per pad: sine, triangle, saw up/down, square and deterministic sample-and-hold; each pad's shape is saved in DAW state.
+- Per-pad sample pitch control (-24 to +24 semitones) and reverse playback, both stored in DAW state.
 - Modulation settings are independently adjustable for each pad.
 
 ## Current limitations
