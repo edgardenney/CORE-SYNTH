@@ -40,3 +40,7 @@ Open the VST3 in Bitwig Studio as an instrument, create an instrument track, and
 
 ## Product direction
 The intended full interface combines a sample browser, Atlas-inspired visual sample map, compact 4×4 pad grid, selected-pad editing panel, step sequencer, and master FX in one organized window. This first milestone establishes the plugin/audio foundation; it does not claim those future features are already complete.
+
+
+### UI update — 2026-12-22
+- Pad selection now refreshes immediately: the selected pad highlight and loaded sample labels update without reopening or resizing the plugin.
