@@ -16,6 +16,21 @@ CORE//DRUMACHINE is a JUCE/C++ drum sampler plugin for Windows and Bitwig Studio
 - Master level control and plugin state persistence for basic settings/library folder.
 - Dark graphite interface with orange accents.
 
+## CORE//DRUMACHINE PRO roadmap
+The PRO architecture is planned as one integrated instrument:
+- Advanced Sample Editor: multi-layer pads, slicing, transient tools, start/end/loop, reverse, pitch and envelopes.
+- Advanced Sequencer: variable step lengths, polyrhythm, Euclidean generation, probability, ratchets, groove and pattern chains.
+- PRO FX Rack: per-pad inserts, group buses, sends and master processing.
+- Smart Sample Engine: indexed multi-folder library, similarity map and kit generation based on measurable audio features.
+- Modulation Engine: per-pad LFO routing to amplitude, pitch or pan; envelope, step, random and macro sources are planned extensions.
+- Modular techno workflow: audio/control routing between drum voices, modulation sources, buses and effects, with visual patching planned.
+
+### Implemented PRO foundation in this update
+- Per-pad LFO with adjustable rate (0.05–20 Hz) and depth.
+- Selectable LFO destinations: amplitude, pitch or stereo pan.
+- Dedicated pad modulation controls in the selected-pad panel.
+- Modulation settings are independently adjustable for each pad.
+
 ## Current limitations
 This is the first functional foundation. The full Atlas-inspired 2D sample map, drag-and-drop, waveform editor, per-pad envelopes/filters, pattern bank, MIDI export, advanced groove controls, multi-effects rack, kit/preset file management and full library indexing are planned follow-up milestones. The current sequencer has four lanes assigned to pads 1, 3, 7 and 9.
 

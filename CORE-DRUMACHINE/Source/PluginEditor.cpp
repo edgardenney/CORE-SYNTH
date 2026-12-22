@@ -34,7 +34,7 @@ CoreDrumachineAudioProcessorEditor::CoreDrumachineAudioProcessorEditor(CoreDruma
     for (int i = 0; i < 16; ++i) {
         padButtons[static_cast<size_t>(i)] = std::make_unique<juce::TextButton>(juce::String(i + 1).paddedLeft('0', 2) + "\nEMPTY");
         style(*padButtons[static_cast<size_t>(i)]);
-        padButtons[static_cast<size_t>(i)]->onClick = [this, i] { selectedPad = i; refreshPadButtons(); repaint(); };
+        padButtons[static_cast<size_t>(i)]->onClick = [this, i] { selectedPad = i; refreshPadButtons(); refreshModulationControls(); repaint(); };
         addAndMakeVisible(*padButtons[static_cast<size_t>(i)]);
     }
     for (int lane = 0; lane < 4; ++lane) for (int step = 0; step < 16; ++step) {
@@ -62,6 +62,30 @@ CoreDrumachineAudioProcessorEditor::CoreDrumachineAudioProcessorEditor(CoreDruma
         };
         addAndMakeVisible(*sampleButtons[static_cast<size_t>(i)]);
     }
+    modLabel.setText("PAD MODULATION", juce::dontSendNotification);
+    modLabel.setColour(juce::Label::textColourId, orange);
+    modLabel.setFont(juce::Font(juce::FontOptions(13.0f, juce::Font::bold)));
+    addAndMakeVisible(modLabel);
+    for (auto* slider : { &modRateSlider, &modDepthSlider }) {
+        slider->setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+        slider->setTextBoxStyle(juce::Slider::TextBoxBelow, false, 58, 16);
+        slider->setColour(juce::Slider::rotarySliderFillColourId, orange);
+        slider->setColour(juce::Slider::textBoxTextColourId, text);
+        addAndMakeVisible(*slider);
+    }
+    modRateSlider.setRange(0.05, 20.0, 0.05);
+    modRateSlider.setTextValueSuffix(" Hz");
+    modDepthSlider.setRange(0.0, 1.0, 0.01);
+    modRateSlider.onValueChange = [this] { processor.setPadModulation(selectedPad, static_cast<float>(modRateSlider.getValue()), static_cast<float>(modDepthSlider.getValue()), modDestinationBox.getSelectedId() - 1); };
+    modDepthSlider.onValueChange = [this] { processor.setPadModulation(selectedPad, static_cast<float>(modRateSlider.getValue()), static_cast<float>(modDepthSlider.getValue()), modDestinationBox.getSelectedId() - 1); };
+    modDestinationBox.addItem("Amplitude", 1);
+    modDestinationBox.addItem("Pitch", 2);
+    modDestinationBox.addItem("Pan", 3);
+    modDestinationBox.setColour(juce::ComboBox::backgroundColourId, panel2);
+    modDestinationBox.setColour(juce::ComboBox::textColourId, text);
+    modDestinationBox.onChange = [this] { processor.setPadModulation(selectedPad, static_cast<float>(modRateSlider.getValue()), static_cast<float>(modDepthSlider.getValue()), modDestinationBox.getSelectedId() - 1); };
+    addAndMakeVisible(modDestinationBox);
+    refreshModulationControls();
     masterSlider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
     masterSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 70, 18);
     masterSlider.setRange(0.0, 1.5, 0.01);
@@ -137,6 +161,10 @@ void CoreDrumachineAudioProcessorEditor::resized()
     }
     refreshPadButtons();
     masterSlider.setBounds(920, 160, 110, 125);
+    modLabel.setBounds(862, 490, 220, 22);
+    modRateSlider.setBounds(866, 514, 82, 100);
+    modDepthSlider.setBounds(952, 514, 82, 100);
+    modDestinationBox.setBounds(862, 616, 226, 24);
     for (int i = 0; i < 64; ++i) {
         const int lane = i / 16, step = i % 16;
         stepButtons[static_cast<size_t>(i)]->setBounds(88 + step * 39, 674 + lane * 18, 32, 15);
@@ -154,6 +182,13 @@ void CoreDrumachineAudioProcessorEditor::refreshPadButtons()
         button.setButtonText(juce::String(i + 1).paddedLeft('0', 2) + "\n"
             + (name.isEmpty() ? "EMPTY" : name.substring(0, 15)));
     }
+}
+
+void CoreDrumachineAudioProcessorEditor::refreshModulationControls()
+{
+    modRateSlider.setValue(processor.getPadModRate(selectedPad), juce::dontSendNotification);
+    modDepthSlider.setValue(processor.getPadModDepth(selectedPad), juce::dontSendNotification);
+    modDestinationBox.setSelectedId(processor.getPadModDestination(selectedPad) + 1, juce::dontSendNotification);
 }
 
 void CoreDrumachineAudioProcessorEditor::chooseFolder()

@@ -15,11 +15,14 @@ private:
     void selectSample(const juce::File& file);
     void refreshPadButtons();
     void drawWaveform(juce::Graphics& g);
+    void refreshModulationControls();
     CoreDrumachineAudioProcessor& processor;
     juce::TextButton folderButton { "ADD SAMPLE FOLDER" };
     juce::TextButton rescanButton { "RESCAN" };
     juce::Label titleLabel, presetLabel, bpmLabel, browserLabel, mapLabel, editLabel, sequencerLabel;
-    juce::Slider masterSlider;
+    juce::Slider masterSlider, modRateSlider, modDepthSlider;
+    juce::ComboBox modDestinationBox;
+    juce::Label modLabel;
     std::array<std::unique_ptr<juce::TextButton>, 16> padButtons;
     std::array<std::unique_ptr<juce::TextButton>, 64> stepButtons;
     std::array<std::unique_ptr<juce::TextButton>, 10> sampleButtons;

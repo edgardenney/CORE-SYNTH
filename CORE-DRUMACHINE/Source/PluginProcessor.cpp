@@ -6,6 +6,7 @@ CoreDrumachineAudioProcessor::CoreDrumachineAudioProcessor()
       parameters(*this, nullptr, "PARAMETERS", {})
 {
     formatManager.registerBasicFormats();
+    for (int i = 0; i < padCount; ++i) { modRates[static_cast<size_t>(i)].store(2.0f); modDepths[static_cast<size_t>(i)].store(0.0f); modDestinations[static_cast<size_t>(i)].store(0); }
     for (auto& lane : steps)
         for (auto& step : lane) step.store(false);
     for (int i = 0; i < laneCount; ++i)
@@ -102,6 +103,17 @@ bool CoreDrumachineAudioProcessor::getStep(int lane, int step) const
         && steps[static_cast<size_t>(lane)][static_cast<size_t>(step)].load();
 }
 void CoreDrumachineAudioProcessor::setMasterLevel(float level) { masterLevel.store(juce::jlimit(0.0f, 1.5f, level)); }
+void CoreDrumachineAudioProcessor::setPadModulation(int pad, float rateHz, float depth, int destination)
+{
+    if (pad < 0 || pad >= padCount) return;
+    const auto i = static_cast<size_t>(pad);
+    modRates[i].store(juce::jlimit(0.05f, 20.0f, rateHz));
+    modDepths[i].store(juce::jlimit(0.0f, 1.0f, depth));
+    modDestinations[i].store(juce::jlimit(0, 2, destination));
+}
+float CoreDrumachineAudioProcessor::getPadModRate(int pad) const { return pad >= 0 && pad < padCount ? modRates[static_cast<size_t>(pad)].load() : 2.0f; }
+float CoreDrumachineAudioProcessor::getPadModDepth(int pad) const { return pad >= 0 && pad < padCount ? modDepths[static_cast<size_t>(pad)].load() : 0.0f; }
+int CoreDrumachineAudioProcessor::getPadModDestination(int pad) const { return pad >= 0 && pad < padCount ? modDestinations[static_cast<size_t>(pad)].load() : 0; }
 
 void CoreDrumachineAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
@@ -142,13 +154,29 @@ void CoreDrumachineAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer
             const int index = static_cast<int>(voice.position);
             if (index >= voice.data.getNumSamples()) { voice.active = false; break; }
             const float fraction = static_cast<float>(voice.position - index);
+            const auto padIndex = static_cast<size_t>(&voice - voices.data());
+            const float rate = modRates[padIndex].load();
+            const float depth = modDepths[padIndex].load();
+            const int destination = modDestinations[padIndex].load();
+            const float lfo = std::sin(static_cast<float>(voice.lfoPhase));
+            voice.lfoPhase += juce::MathConstants<double>::twoPi * static_cast<double>(rate) / currentSampleRate;
+            if (voice.lfoPhase >= juce::MathConstants<double>::twoPi) voice.lfoPhase -= juce::MathConstants<double>::twoPi;
+            const float mod = lfo * depth;
+            float gain = 1.0f;
+            double pitchMultiplier = 1.0;
+            float pan = 0.0f;
+            if (destination == 0) gain = juce::jlimit(0.0f, 1.0f, 1.0f - depth * 0.5f + mod * 0.5f);
+            else if (destination == 1) pitchMultiplier = 1.0 + static_cast<double>(mod) * 0.12;
+            else pan = mod;
             for (int ch = 0; ch < outChannels; ++ch) {
                 const int src = juce::jmin(ch, sourceChannels - 1);
                 const float a = voice.data.getSample(src, index);
                 const float b = index + 1 < voice.data.getNumSamples() ? voice.data.getSample(src, index + 1) : 0.0f;
-                buffer.addSample(ch, sample, (a + (b - a) * fraction) * voice.velocity * master);
+                float channelGain = 1.0f;
+                if (outChannels > 1) channelGain = ch == 0 ? std::sqrt(0.5f * (1.0f - pan)) : std::sqrt(0.5f * (1.0f + pan));
+                buffer.addSample(ch, sample, (a + (b - a) * fraction) * voice.velocity * master * gain * channelGain);
             }
-            voice.position += voice.increment;
+            voice.position += voice.increment * pitchMultiplier;
         }
     }
 }
