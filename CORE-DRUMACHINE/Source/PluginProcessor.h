@@ -51,11 +51,12 @@ private:
     std::array<PadVoice, padCount> voices;
     std::array<juce::String, padCount> sampleNames;
     std::array<double, padCount> sourceSampleRates {};
+    std::array<std::array<std::atomic<float>, 64>, padCount> waveformPeaks;
     std::array<std::array<std::atomic<bool>, stepCount>, laneCount> steps;
     std::atomic<float> masterLevel { 0.8f };
     std::array<std::atomic<float>, padCount> modRates, modDepths;
     std::array<std::atomic<int>, padCount> modDestinations;
-    juce::CriticalSection voiceLock;
+    mutable juce::CriticalSection voiceLock;
     double currentSampleRate = 44100.0;
     int lastSequencerStep = -1;
     juce::AudioProcessorValueTreeState parameters;

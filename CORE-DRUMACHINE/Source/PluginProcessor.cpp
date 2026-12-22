@@ -6,7 +6,12 @@ CoreDrumachineAudioProcessor::CoreDrumachineAudioProcessor()
       parameters(*this, nullptr, "PARAMETERS", {})
 {
     formatManager.registerBasicFormats();
-    for (int i = 0; i < padCount; ++i) { modRates[static_cast<size_t>(i)].store(2.0f); modDepths[static_cast<size_t>(i)].store(0.0f); modDestinations[static_cast<size_t>(i)].store(0); }
+    for (int i = 0; i < padCount; ++i) {
+        modRates[static_cast<size_t>(i)].store(2.0f);
+        modDepths[static_cast<size_t>(i)].store(0.0f);
+        modDestinations[static_cast<size_t>(i)].store(0);
+        for (auto& peak : waveformPeaks[static_cast<size_t>(i)]) peak.store(0.0f);
+    }
     for (auto& lane : steps)
         for (auto& step : lane) step.store(false);
     for (int i = 0; i < laneCount; ++i)
@@ -40,45 +45,64 @@ bool CoreDrumachineAudioProcessor::loadSample(int pad, const juce::File& file)
                                     static_cast<int>(reader->lengthInSamples));
     reader->read(&loaded, 0, loaded.getNumSamples(), 0, true, true);
     const double loadedSampleRate = reader->sampleRate;
-    const juce::ScopedLock lock(voiceLock);
-    auto& voice = voices[static_cast<size_t>(pad)];
-    voice.data = std::move(loaded);
-    voice.position = 0.0;
-    sourceSampleRates[static_cast<size_t>(pad)] = loadedSampleRate;
-    voice.increment = loadedSampleRate / currentSampleRate;
-    voice.velocity = 1.0f;
-    voice.active = false;
-    sampleNames[static_cast<size_t>(pad)] = file.getFileName();
-    extraState.setProperty("samplePath" + juce::String(pad), file.getFullPathName(), nullptr);
+    std::array<float, 64> peaks {};
+    const int loadedLength = loaded.getNumSamples();
+    const int loadedChannels = loaded.getNumChannels();
+    for (int i = 0; i < 64; ++i) {
+        const int first = (i * loadedLength) / 64;
+        const int last = juce::jmax(first + 1, ((i + 1) * loadedLength) / 64);
+        float peak = 0.0f;
+        for (int n = first; n < juce::jmin(last, loadedLength); ++n)
+            for (int ch = 0; ch < loadedChannels; ++ch)
+                peak = juce::jmax(peak, std::abs(loaded.getSample(ch, n)));
+        peaks[static_cast<size_t>(i)] = peak;
+    }
+
+    juce::AudioBuffer<float> retiredData;
+    {
+        const juce::ScopedLock lock(voiceLock);
+        auto& voice = voices[static_cast<size_t>(pad)];
+        retiredData = std::move(voice.data);
+        voice.data = std::move(loaded);
+        voice.position = 0.0;
+        sourceSampleRates[static_cast<size_t>(pad)] = loadedSampleRate;
+        voice.increment = loadedSampleRate / currentSampleRate;
+        voice.velocity = 1.0f;
+        voice.active = false;
+        sampleNames[static_cast<size_t>(pad)] = file.getFileName();
+        extraState.setProperty("samplePath" + juce::String(pad), file.getFullPathName(), nullptr);
+        for (int i = 0; i < 64; ++i)
+            waveformPeaks[static_cast<size_t>(pad)][static_cast<size_t>(i)].store(peaks[static_cast<size_t>(i)]);
+    }
+    juce::ignoreUnused(retiredData);
     return true;
 }
 
 juce::String CoreDrumachineAudioProcessor::getSampleName(int pad) const
 {
     if (pad < 0 || pad >= padCount) return {};
+    const juce::ScopedLock lock(voiceLock);
     return sampleNames[static_cast<size_t>(pad)];
 }
 std::array<float, 64> CoreDrumachineAudioProcessor::getWaveformPreview(int pad) const
 {
     std::array<float, 64> peaks {};
     if (pad < 0 || pad >= padCount) return peaks;
-    const auto& data = voices[static_cast<size_t>(pad)].data;
-    const int length = data.getNumSamples();
-    if (length <= 0 || data.getNumChannels() <= 0) return peaks;
-    for (int i = 0; i < 64; ++i) {
-        const int first = (i * length) / 64;
-        const int last = juce::jmax(first + 1, ((i + 1) * length) / 64);
-        float peak = 0.0f;
-        for (int n = first; n < juce::jmin(last, length); ++n)
-            for (int ch = 0; ch < data.getNumChannels(); ++ch)
-                peak = juce::jmax(peak, std::abs(data.getSample(ch, n)));
-        peaks[static_cast<size_t>(i)] = peak;
-    }
+    for (int i = 0; i < 64; ++i)
+        peaks[static_cast<size_t>(i)] = waveformPeaks[static_cast<size_t>(pad)][static_cast<size_t>(i)].load();
     return peaks;
 }
 
-juce::String CoreDrumachineAudioProcessor::getLibraryFolder() const { return extraState.getProperty("libraryFolder").toString(); }
-void CoreDrumachineAudioProcessor::setLibraryFolder(const juce::String& path) { extraState.setProperty("libraryFolder", path, nullptr); }
+juce::String CoreDrumachineAudioProcessor::getLibraryFolder() const
+{
+    const juce::ScopedLock lock(voiceLock);
+    return extraState.getProperty("libraryFolder").toString();
+}
+void CoreDrumachineAudioProcessor::setLibraryFolder(const juce::String& path)
+{
+    const juce::ScopedLock lock(voiceLock);
+    extraState.setProperty("libraryFolder", path, nullptr);
+}
 
 void CoreDrumachineAudioProcessor::triggerPad(int pad, float velocity)
 {
@@ -184,11 +208,23 @@ void CoreDrumachineAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer
 void CoreDrumachineAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
     auto state = parameters.copyState();
-    state.appendChild(extraState.createCopy(), nullptr);
+    juce::ValueTree extraSnapshot;
+    std::array<juce::String, padCount> sampleNameSnapshot;
+    std::array<bool, padCount> sampleLoaded {};
+    {
+        const juce::ScopedLock lock(voiceLock);
+        extraSnapshot = extraState.createCopy();
+        for (int i = 0; i < padCount; ++i) {
+            const auto index = static_cast<size_t>(i);
+            sampleLoaded[index] = voices[index].data.getNumSamples() > 0;
+            sampleNameSnapshot[index] = sampleNames[index];
+        }
+    }
+    state.appendChild(extraSnapshot, nullptr);
     for (int i = 0; i < padCount; ++i) {
         const auto index = static_cast<size_t>(i);
-        state.setProperty("sample" + juce::String(i), voices[index].data.getNumSamples() > 0
-            ? sampleNames[index] : juce::String(), nullptr);
+        state.setProperty("sample" + juce::String(i),
+            sampleLoaded[index] ? sampleNameSnapshot[index] : juce::String(), nullptr);
         state.setProperty("modRate" + juce::String(i), modRates[index].load(), nullptr);
         state.setProperty("modDepth" + juce::String(i), modDepths[index].load(), nullptr);
         state.setProperty("modDestination" + juce::String(i), modDestinations[index].load(), nullptr);
@@ -202,17 +238,24 @@ void CoreDrumachineAudioProcessor::setStateInformation(const void* data, int siz
         if (state.isValid()) {
             parameters.replaceState(state);
             auto extra = state.getChildWithName("CORE_DRUMACHINE_STATE");
-            if (extra.isValid()) extraState = extra;
+            std::array<juce::String, padCount> samplePaths;
+            {
+                const juce::ScopedLock lock(voiceLock);
+                if (extra.isValid()) extraState = extra;
+                for (int i = 0; i < padCount; ++i) {
+                    const auto index = static_cast<size_t>(i);
+                    const auto name = state.getProperty("sample" + juce::String(i)).toString();
+                    if (name.isNotEmpty()) sampleNames[index] = name;
+                    samplePaths[index] = extraState.getProperty("samplePath" + juce::String(i)).toString();
+                }
+            }
             for (int i = 0; i < padCount; ++i) {
                 const auto index = static_cast<size_t>(i);
                 modRates[index].store(juce::jlimit(0.05f, 20.0f, static_cast<float>(state.getProperty("modRate" + juce::String(i), 2.0))));
                 modDepths[index].store(juce::jlimit(0.0f, 1.0f, static_cast<float>(state.getProperty("modDepth" + juce::String(i), 0.0))));
                 modDestinations[index].store(juce::jlimit(0, 2, static_cast<int>(state.getProperty("modDestination" + juce::String(i), 0))));
-                const auto name = state.getProperty("sample" + juce::String(i)).toString();
-                if (name.isNotEmpty()) sampleNames[static_cast<size_t>(i)] = name;
-                const auto path = extraState.getProperty("samplePath" + juce::String(i)).toString();
-                if (path.isNotEmpty()) {
-                    const juce::File sampleFile(path);
+                if (samplePaths[index].isNotEmpty()) {
+                    const juce::File sampleFile(samplePaths[index]);
                     if (sampleFile.existsAsFile())
                         loadSample(i, sampleFile);
                 }
