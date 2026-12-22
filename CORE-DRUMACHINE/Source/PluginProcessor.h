@@ -1,0 +1,56 @@
+#pragma once
+#include <JuceHeader.h>
+#include <array>
+#include <atomic>
+
+class CoreDrumachineAudioProcessor final : public juce::AudioProcessor
+{
+public:
+    CoreDrumachineAudioProcessor();
+    ~CoreDrumachineAudioProcessor() override = default;
+    void prepareToPlay(double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override;
+    bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
+    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+    const juce::String getName() const override { return JucePlugin_Name; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return false; }
+    bool isMidiEffect() const override { return false; }
+    double getTailLengthSeconds() const override { return 2.0; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return "Default Kit"; }
+    void changeProgramName(int, const juce::String&) override {}
+    void getStateInformation(juce::MemoryBlock&) override;
+    void setStateInformation(const void*, int) override;
+
+    bool loadSample(int pad, const juce::File& file);
+    juce::String getSampleName(int pad) const;
+    juce::String getLibraryFolder() const;
+    void setLibraryFolder(const juce::String& path);
+    void triggerPad(int pad, float velocity = 1.0f);
+    void setStep(int lane, int step, bool enabled);
+    bool getStep(int lane, int step) const;
+    void setMasterLevel(float level);
+    float getMasterLevel() const { return masterLevel.load(); }
+    static constexpr int padCount = 16;
+    static constexpr int stepCount = 16;
+    static constexpr int laneCount = 4;
+
+private:
+    struct PadVoice { juce::AudioBuffer<float> data; double position = 0.0; double increment = 1.0; float velocity = 1.0f; bool active = false; };
+    juce::AudioFormatManager formatManager;
+    std::array<PadVoice, padCount> voices;
+    std::array<juce::String, padCount> sampleNames;
+    std::array<std::array<std::atomic<bool>, stepCount>, laneCount> steps;
+    std::atomic<float> masterLevel { 0.8f };
+    juce::CriticalSection voiceLock;
+    double currentSampleRate = 44100.0;
+    int lastSequencerStep = -1;
+    juce::AudioProcessorValueTreeState parameters;
+    juce::ValueTree extraState { "CORE_DRUMACHINE_STATE" };
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(CoreDrumachineAudioProcessor)
+};
