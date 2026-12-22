@@ -179,13 +179,13 @@ void CoreDrumachineAudioProcessorEditor::paint(juce::Graphics& g)
     g.drawText("LENGTH", 730, 648, 70, 18, juce::Justification::centredLeft);
     g.drawText("STEP PROBABILITY", 866, 652, 220, 18, juce::Justification::centredLeft);
     g.drawText("STEP VELOCITY", 866, 692, 220, 18, juce::Justification::centredLeft);
-    g.drawText("PITCH / REVERSE", 862, 634, 226, 16, juce::Justification::centredLeft);
+    g.drawText("PITCH / REVERSE", 862, 444, 226, 16, juce::Justification::centredLeft);
 }
 
 void CoreDrumachineAudioProcessorEditor::drawWaveform(juce::Graphics& g)
 {
     const auto peaks = processor.getWaveformPreview(selectedPad);
-    const juce::Rectangle<float> area(862.0f, 372.0f, 228.0f, 104.0f);
+    const juce::Rectangle<float> area(862.0f, 372.0f, 228.0f, 68.0f);
     g.setColour(juce::Colour(0xff1a1d1f));
     g.fillRoundedRectangle(area, 5.0f);
     g.setColour(juce::Colour(0xff454b50));
@@ -220,13 +220,13 @@ void CoreDrumachineAudioProcessorEditor::resized()
     }
     refreshPadButtons();
     masterSlider.setBounds(920, 160, 110, 125);
-    modLabel.setBounds(862, 490, 220, 22);
-    modRateSlider.setBounds(866, 514, 82, 100);
-    modDepthSlider.setBounds(952, 514, 82, 100);
-    modDestinationBox.setBounds(862, 592, 226, 24);
-    modShapeBox.setBounds(862, 620, 226, 24);
-    padPitchSlider.setBounds(862, 650, 150, 30);
-    reverseButton.setBounds(1016, 650, 72, 30);
+    modLabel.setBounds(862, 486, 220, 20);
+    modRateSlider.setBounds(866, 508, 82, 72);
+    modDepthSlider.setBounds(952, 508, 82, 72);
+    modDestinationBox.setBounds(862, 584, 226, 22);
+    modShapeBox.setBounds(862, 608, 226, 22);
+    padPitchSlider.setBounds(862, 460, 142, 24);
+    reverseButton.setBounds(1012, 460, 76, 24);
     for (int i = 0; i < 64; ++i) {
         const int lane = i / 16, step = i % 16;
         stepButtons[static_cast<size_t>(i)]->setBounds(88 + step * 39, 674 + lane * 18, 32, 15);
