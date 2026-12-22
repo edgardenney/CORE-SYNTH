@@ -1,0 +1,158 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+
+CoreDrumachineAudioProcessor::CoreDrumachineAudioProcessor()
+    : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+      parameters(*this, nullptr, "PARAMETERS", {})
+{
+    formatManager.registerBasicFormats();
+    for (auto& lane : steps)
+        for (auto& step : lane) step.store(false);
+    for (int i = 0; i < laneCount; ++i)
+        for (int s = 0; s < stepCount; ++s)
+            steps[static_cast<size_t>(i)][static_cast<size_t>(s)].store(
+                (i == 0 && s % 4 == 0) || (i == 1 && (s == 4 || s == 12)) || (i == 2 && s % 2 == 0));
+}
+
+void CoreDrumachineAudioProcessor::prepareToPlay(double sampleRate, int)
+{
+    currentSampleRate = sampleRate;
+    lastSequencerStep = -1;
+}
+void CoreDrumachineAudioProcessor::releaseResources() {}
+bool CoreDrumachineAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
+{
+    const auto out = layouts.getMainOutputChannelSet();
+    return out == juce::AudioChannelSet::mono() || out == juce::AudioChannelSet::stereo();
+}
+
+bool CoreDrumachineAudioProcessor::loadSample(int pad, const juce::File& file)
+{
+    if (pad < 0 || pad >= padCount || !file.existsAsFile()) return false;
+    std::unique_ptr<juce::AudioFormatReader> reader(formatManager.createReaderFor(file));
+    if (reader == nullptr || reader->lengthInSamples <= 0 || reader->lengthInSamples > 100000000) return false;
+    juce::AudioBuffer<float> loaded(static_cast<int>(juce::jmin<juce::int64>(reader->numChannels, 2)),
+                                    static_cast<int>(reader->lengthInSamples));
+    reader->read(&loaded, 0, loaded.getNumSamples(), 0, true, true);
+    const juce::ScopedLock lock(voiceLock);
+    auto& voice = voices[static_cast<size_t>(pad)];
+    voice.data = std::move(loaded);
+    voice.position = 0.0;
+    voice.increment = reader->sampleRate / currentSampleRate;
+    voice.velocity = 1.0f;
+    voice.active = false;
+    sampleNames[static_cast<size_t>(pad)] = file.getFileName();
+    return true;
+}
+
+juce::String CoreDrumachineAudioProcessor::getSampleName(int pad) const
+{
+    if (pad < 0 || pad >= padCount) return {};
+    return sampleNames[static_cast<size_t>(pad)];
+}
+juce::String CoreDrumachineAudioProcessor::getLibraryFolder() const { return extraState.getProperty("libraryFolder").toString(); }
+void CoreDrumachineAudioProcessor::setLibraryFolder(const juce::String& path) { extraState.setProperty("libraryFolder", path, nullptr); }
+
+void CoreDrumachineAudioProcessor::triggerPad(int pad, float velocity)
+{
+    if (pad < 0 || pad >= padCount) return;
+    const juce::ScopedLock lock(voiceLock);
+    auto& voice = voices[static_cast<size_t>(pad)];
+    if (voice.data.getNumSamples() > 0) {
+        voice.position = 0.0;
+        voice.velocity = juce::jlimit(0.0f, 1.0f, velocity);
+        voice.active = true;
+    }
+}
+
+void CoreDrumachineAudioProcessor::setStep(int lane, int step, bool enabled)
+{
+    if (lane >= 0 && lane < laneCount && step >= 0 && step < stepCount)
+        steps[static_cast<size_t>(lane)][static_cast<size_t>(step)].store(enabled);
+}
+bool CoreDrumachineAudioProcessor::getStep(int lane, int step) const
+{
+    return lane >= 0 && lane < laneCount && step >= 0 && step < stepCount
+        && steps[static_cast<size_t>(lane)][static_cast<size_t>(step)].load();
+}
+void CoreDrumachineAudioProcessor::setMasterLevel(float level) { masterLevel.store(juce::jlimit(0.0f, 1.5f, level)); }
+
+void CoreDrumachineAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+{
+    juce::ScopedNoDenormals noDenormals;
+    buffer.clear();
+    if (auto* playHead = getPlayHead()) {
+        if (auto position = playHead->getPosition()) {
+            if (position->getIsPlaying() && position->getPpqPosition().hasValue()) {
+                const auto bpm = position->getBpm().orFallback(120.0);
+                const auto ppq = *position->getPpqPosition();
+                const int step = static_cast<int>(std::floor(std::fmod(std::max(0.0, ppq), 4.0) * 4.0)) % stepCount;
+                if (step != lastSequencerStep) {
+                    const int lanePads[laneCount] = { 0, 2, 6, 8 };
+                    for (int lane = 0; lane < laneCount; ++lane)
+                        if (getStep(lane, step)) triggerPad(lanePads[lane]);
+                    lastSequencerStep = step;
+                }
+                juce::ignoreUnused(bpm);
+            } else lastSequencerStep = -1;
+        }
+    }
+
+    for (const auto metadata : midi) {
+        const auto msg = metadata.getMessage();
+        if (msg.isNoteOn()) {
+            const int pad = msg.getNoteNumber() - 36;
+            if (pad >= 0 && pad < padCount) triggerPad(pad, msg.getFloatVelocity());
+        }
+    }
+
+    const juce::ScopedLock lock(voiceLock);
+    const int outChannels = buffer.getNumChannels();
+    const float master = masterLevel.load();
+    for (auto& voice : voices) {
+        if (!voice.active || voice.data.getNumSamples() == 0) continue;
+        const int sourceChannels = voice.data.getNumChannels();
+        for (int sample = 0; sample < buffer.getNumSamples(); ++sample) {
+            const int index = static_cast<int>(voice.position);
+            if (index >= voice.data.getNumSamples()) { voice.active = false; break; }
+            const float fraction = static_cast<float>(voice.position - index);
+            for (int ch = 0; ch < outChannels; ++ch) {
+                const int src = juce::jmin(ch, sourceChannels - 1);
+                const float a = voice.data.getSample(src, index);
+                const float b = index + 1 < voice.data.getNumSamples() ? voice.data.getSample(src, index + 1) : 0.0f;
+                buffer.addSample(ch, sample, (a + (b - a) * fraction) * voice.velocity * master);
+            }
+            voice.position += voice.increment;
+        }
+    }
+}
+
+void CoreDrumachineAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
+{
+    auto state = parameters.copyState();
+    state.appendChild(extraState.createCopy(), nullptr);
+    for (int i = 0; i < padCount; ++i)
+        state.setProperty("sample" + juce::String(i), voices[static_cast<size_t>(i)].data.getNumSamples() > 0
+            ? sampleNames[static_cast<size_t>(i)] : juce::String(), nullptr);
+    if (auto xml = state.createXml()) copyXmlToBinary(*xml, destData);
+}
+void CoreDrumachineAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
+{
+    if (auto xml = getXmlFromBinary(data, sizeInBytes)) {
+        auto state = juce::ValueTree::fromXml(*xml);
+        if (state.isValid()) {
+            parameters.replaceState(state);
+            for (int i = 0; i < padCount; ++i) {
+                const auto name = state.getProperty("sample" + juce::String(i)).toString();
+                if (name.isNotEmpty()) sampleNames[static_cast<size_t>(i)] = name;
+            }
+            auto extra = state.getChildWithName("CORE_DRUMACHINE_STATE");
+            if (extra.isValid()) extraState = extra;
+        }
+    }
+}
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
+{
+    return new CoreDrumachineAudioProcessor();
+}
