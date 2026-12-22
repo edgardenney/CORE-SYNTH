@@ -13,6 +13,7 @@ private:
     void chooseFolder();
     void refreshSamples();
     void selectSample(const juce::File& file);
+    void drawWaveform(juce::Graphics& g);
     CoreDrumachineAudioProcessor& processor;
     juce::TextButton folderButton { "ADD SAMPLE FOLDER" };
     juce::TextButton rescanButton { "RESCAN" };
