@@ -62,3 +62,5 @@ The intended full interface combines a sample browser, Atlas-inspired visual sam
 
 
 Build note: corrected escaped newline syntax in the pad-selection UI source.
+
+PRO milestone CI validation trigger.
