@@ -91,3 +91,6 @@ Sequencer implementation validation trigger.
 
 
 LFO waveform validation trigger.
+
+
+Pitch and reverse playback validation trigger.
