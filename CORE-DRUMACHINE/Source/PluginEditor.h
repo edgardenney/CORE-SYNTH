@@ -12,7 +12,7 @@ public:
 private:
     void chooseFolder();
     void refreshSamples();
-    void selectSample(const juce::File& file);
+    void selectSample(const juce::File& file);\n    void refreshPadButtons();
     void drawWaveform(juce::Graphics& g);
     CoreDrumachineAudioProcessor& processor;
     juce::TextButton folderButton { "ADD SAMPLE FOLDER" };

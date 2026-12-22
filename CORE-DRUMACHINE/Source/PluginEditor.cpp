@@ -34,7 +34,7 @@ CoreDrumachineAudioProcessorEditor::CoreDrumachineAudioProcessorEditor(CoreDruma
     for (int i = 0; i < 16; ++i) {
         padButtons[static_cast<size_t>(i)] = std::make_unique<juce::TextButton>(juce::String(i + 1).paddedLeft('0', 2) + "\nEMPTY");
         style(*padButtons[static_cast<size_t>(i)]);
-        padButtons[static_cast<size_t>(i)]->onClick = [this, i] { selectedPad = i; repaint(); };
+        padButtons[static_cast<size_t>(i)]->onClick = [this, i] { selectedPad = i; refreshPadButtons(); repaint(); };
         addAndMakeVisible(*padButtons[static_cast<size_t>(i)]);
     }
     for (int lane = 0; lane < 4; ++lane) for (int step = 0; step < 16; ++step) {
@@ -133,15 +133,25 @@ void CoreDrumachineAudioProcessorEditor::resized()
         const int x = 300 + (i % 4) * (padW + gap);
         const int y = 132 + (i / 4) * (padH + gap);
         padButtons[static_cast<size_t>(i)]->setBounds(x, y, padW, padH);
-        padButtons[static_cast<size_t>(i)]->setColour(juce::TextButton::buttonColourId, i == selectedPad ? orange : panel2);
-        padButtons[static_cast<size_t>(i)]->setColour(juce::TextButton::textColourOffId, i == selectedPad ? bg : text);
-        const auto name = processor.getSampleName(i);
-        padButtons[static_cast<size_t>(i)]->setButtonText(juce::String(i + 1).paddedLeft('0', 2) + "\n" + (name.isEmpty() ? "EMPTY" : name.substring(0, 15)));
+
     }
-    masterSlider.setBounds(920, 160, 110, 125);
+    refreshPadButtons();\n    masterSlider.setBounds(920, 160, 110, 125);
     for (int i = 0; i < 64; ++i) {
         const int lane = i / 16, step = i % 16;
         stepButtons[static_cast<size_t>(i)]->setBounds(88 + step * 39, 674 + lane * 18, 32, 15);
+    }
+}
+
+void CoreDrumachineAudioProcessorEditor::refreshPadButtons()
+{
+    for (int i = 0; i < 16; ++i) {
+        auto& button = *padButtons[static_cast<size_t>(i)];
+        const bool selected = (i == selectedPad);
+        button.setColour(juce::TextButton::buttonColourId, selected ? orange : panel2);
+        button.setColour(juce::TextButton::textColourOffId, selected ? bg : text);
+        const auto name = processor.getSampleName(i);
+        button.setButtonText(juce::String(i + 1).paddedLeft('0', 2) + "\\n"
+            + (name.isEmpty() ? "EMPTY" : name.substring(0, 15)));
     }
 }
 
@@ -180,7 +190,7 @@ void CoreDrumachineAudioProcessorEditor::selectSample(const juce::File& file)
     if (processor.loadSample(selectedPad, file)) {
         padButtons[static_cast<size_t>(selectedPad)]->setButtonText(
             juce::String(selectedPad + 1).paddedLeft('0', 2) + "\n" + file.getFileName().substring(0, 15));
-        processor.triggerPad(selectedPad);
+        refreshPadButtons();\n        processor.triggerPad(selectedPad);
     }
 }
 
