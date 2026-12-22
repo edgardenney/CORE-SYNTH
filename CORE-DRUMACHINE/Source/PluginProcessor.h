@@ -29,6 +29,7 @@ public:
 
     bool loadSample(int pad, const juce::File& file);
     juce::String getSampleName(int pad) const;
+    std::array<float, 64> getWaveformPreview(int pad) const;
     juce::String getLibraryFolder() const;
     void setLibraryFolder(const juce::String& path);
     void triggerPad(int pad, float velocity = 1.0f);
