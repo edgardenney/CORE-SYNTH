@@ -1,0 +1,41 @@
+# CORE//DRUMACHINE — VST3 development build
+
+Original product concept and design: **Edgars Dzenis**.
+
+CORE//DRUMACHINE is a JUCE/C++ drum sampler plugin for Windows and Bitwig Studio. This branch contains the first implementation milestone, not the complete Atlas-style product vision.
+
+## Implemented in this milestone
+- Standalone 64-bit VST3 instrument target.
+- 16 selectable drum pads.
+- MIDI note triggering: notes 36–51 map to pads 1–16.
+- WAV, AIFF, FLAC and other formats supported by JUCE basic audio formats.
+- Folder selection and recursive sample listing.
+- Sample assignment to the selected pad and immediate audition.
+- 4-lane, 16-step sequencer with host transport/PPQ synchronization.
+- Master level control and plugin state persistence for basic settings/library folder.
+- Dark graphite interface with orange accents.
+
+## Current limitations
+This is the first functional foundation. The full Atlas-inspired 2D sample map, drag-and-drop, waveform editor, per-pad envelopes/filters, pattern bank, MIDI export, advanced groove controls, multi-effects rack, kit/preset file management and full library indexing are planned follow-up milestones. The current sequencer has four lanes assigned to pads 1, 3, 7 and 9.
+
+## Build on Windows 11
+Requirements:
+- Visual Studio 2022 with Desktop development with C++.
+- CMake 3.22+ and Git.
+- Internet access for the first JUCE 8.0.10 download.
+
+From this directory:
+```powershell
+cmake -S . -B build -A x64
+cmake --build build --config Release --target CORE_DRUMACHINE_VST3 --parallel
+```
+
+Expected VST3 bundle:
+```
+build/CORE_DRUMACHINE_artefacts/Release/VST3/
+```
+
+Open the VST3 in Bitwig Studio as an instrument, create an instrument track, and send MIDI notes 36–51 to trigger the pads. Start the DAW transport to run the sequencer.
+
+## Product direction
+The intended full interface combines a sample browser, Atlas-inspired visual sample map, compact 4×4 pad grid, selected-pad editing panel, step sequencer, and master FX in one organized window. This first milestone establishes the plugin/audio foundation; it does not claim those future features are already complete.
