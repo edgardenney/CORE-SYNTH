@@ -17,6 +17,10 @@ CoreDrumachineAudioProcessor::CoreDrumachineAudioProcessor()
 void CoreDrumachineAudioProcessor::prepareToPlay(double sampleRate, int)
 {
     currentSampleRate = sampleRate;
+    const juce::ScopedLock lock(voiceLock);
+    for (size_t i = 0; i < voices.size(); ++i)
+        if (sourceSampleRates[i] > 0.0)
+            voices[i].increment = sourceSampleRates[i] / currentSampleRate;
     lastSequencerStep = -1;
 }
 void CoreDrumachineAudioProcessor::releaseResources() {}
@@ -34,14 +38,17 @@ bool CoreDrumachineAudioProcessor::loadSample(int pad, const juce::File& file)
     juce::AudioBuffer<float> loaded(static_cast<int>(juce::jmin<juce::int64>(reader->numChannels, 2)),
                                     static_cast<int>(reader->lengthInSamples));
     reader->read(&loaded, 0, loaded.getNumSamples(), 0, true, true);
+    const double loadedSampleRate = reader->sampleRate;
     const juce::ScopedLock lock(voiceLock);
     auto& voice = voices[static_cast<size_t>(pad)];
     voice.data = std::move(loaded);
     voice.position = 0.0;
-    voice.increment = reader->sampleRate / currentSampleRate;
+    sourceSampleRates[static_cast<size_t>(pad)] = loadedSampleRate;
+    voice.increment = loadedSampleRate / currentSampleRate;
     voice.velocity = 1.0f;
     voice.active = false;
     sampleNames[static_cast<size_t>(pad)] = file.getFileName();
+    extraState.setProperty("samplePath" + juce::String(pad), file.getFullPathName(), nullptr);
     return true;
 }
 
@@ -161,12 +168,18 @@ void CoreDrumachineAudioProcessor::setStateInformation(const void* data, int siz
         auto state = juce::ValueTree::fromXml(*xml);
         if (state.isValid()) {
             parameters.replaceState(state);
+            auto extra = state.getChildWithName("CORE_DRUMACHINE_STATE");
+            if (extra.isValid()) extraState = extra;
             for (int i = 0; i < padCount; ++i) {
                 const auto name = state.getProperty("sample" + juce::String(i)).toString();
                 if (name.isNotEmpty()) sampleNames[static_cast<size_t>(i)] = name;
+                const auto path = extraState.getProperty("samplePath" + juce::String(i)).toString();
+                if (path.isNotEmpty()) {
+                    const juce::File sampleFile(path);
+                    if (sampleFile.existsAsFile())
+                        loadSample(i, sampleFile);
+                }
             }
-            auto extra = state.getChildWithName("CORE_DRUMACHINE_STATE");
-            if (extra.isValid()) extraState = extra;
         }
     }
 }

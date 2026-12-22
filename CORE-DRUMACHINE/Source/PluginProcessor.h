@@ -46,6 +46,7 @@ private:
     juce::AudioFormatManager formatManager;
     std::array<PadVoice, padCount> voices;
     std::array<juce::String, padCount> sampleNames;
+    std::array<double, padCount> sourceSampleRates {};
     std::array<std::array<std::atomic<bool>, stepCount>, laneCount> steps;
     std::atomic<float> masterLevel { 0.8f };
     juce::CriticalSection voiceLock;
