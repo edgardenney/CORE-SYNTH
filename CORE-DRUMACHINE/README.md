@@ -87,3 +87,6 @@ Modulation state persistence included in this validation build.
 
 
 Sequencer implementation validation trigger.
+
+
+LFO waveform validation trigger.
