@@ -1,0 +1,21 @@
+name: Build CORE//DRUMACHINE VST3 (Windows)
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "CORE-DRUMACHINE/**"
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S CORE-DRUMACHINE -B CORE-DRUMACHINE/build -A x64
+      - name: Build VST3
+        run: cmake --build CORE-DRUMACHINE/build --config Release --target CORE_DRUMACHINE_VST3 --parallel
+      - name: Upload VST3
+        uses: actions/upload-artifact@v4
+        with:
+          name: CORE-DRUMACHINE-Windows-VST3
+          path: CORE-DRUMACHINE/build/CORE_DRUMACHINE_artefacts/Release/VST3/
+          if-no-files-found: error
