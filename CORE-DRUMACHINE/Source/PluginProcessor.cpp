@@ -185,9 +185,14 @@ void CoreDrumachineAudioProcessor::getStateInformation(juce::MemoryBlock& destDa
 {
     auto state = parameters.copyState();
     state.appendChild(extraState.createCopy(), nullptr);
-    for (int i = 0; i < padCount; ++i)
-        state.setProperty("sample" + juce::String(i), voices[static_cast<size_t>(i)].data.getNumSamples() > 0
-            ? sampleNames[static_cast<size_t>(i)] : juce::String(), nullptr);
+    for (int i = 0; i < padCount; ++i) {
+        const auto index = static_cast<size_t>(i);
+        state.setProperty("sample" + juce::String(i), voices[index].data.getNumSamples() > 0
+            ? sampleNames[index] : juce::String(), nullptr);
+        state.setProperty("modRate" + juce::String(i), modRates[index].load(), nullptr);
+        state.setProperty("modDepth" + juce::String(i), modDepths[index].load(), nullptr);
+        state.setProperty("modDestination" + juce::String(i), modDestinations[index].load(), nullptr);
+    }
     if (auto xml = state.createXml()) copyXmlToBinary(*xml, destData);
 }
 void CoreDrumachineAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
@@ -199,6 +204,10 @@ void CoreDrumachineAudioProcessor::setStateInformation(const void* data, int siz
             auto extra = state.getChildWithName("CORE_DRUMACHINE_STATE");
             if (extra.isValid()) extraState = extra;
             for (int i = 0; i < padCount; ++i) {
+                const auto index = static_cast<size_t>(i);
+                modRates[index].store(juce::jlimit(0.05f, 20.0f, static_cast<float>(state.getProperty("modRate" + juce::String(i), 2.0))));
+                modDepths[index].store(juce::jlimit(0.0f, 1.0f, static_cast<float>(state.getProperty("modDepth" + juce::String(i), 0.0))));
+                modDestinations[index].store(juce::jlimit(0, 2, static_cast<int>(state.getProperty("modDestination" + juce::String(i), 0))));
                 const auto name = state.getProperty("sample" + juce::String(i)).toString();
                 if (name.isNotEmpty()) sampleNames[static_cast<size_t>(i)] = name;
                 const auto path = extraState.getProperty("samplePath" + juce::String(i)).toString();
