@@ -47,9 +47,46 @@ CoreDrumachineAudioProcessorEditor::CoreDrumachineAudioProcessorEditor(CoreDruma
         b.setColour(juce::TextButton::buttonOnColourId, orange);
         b.setColour(juce::TextButton::textColourOffId, muted);
         b.setColour(juce::TextButton::textColourOnId, bg);
-        b.onClick = [this, lane, step, index] { processor.setStep(lane, step, stepButtons[static_cast<size_t>(index)]->getToggleState()); };
+        b.onClick = [this, lane, step, index] {
+            selectedLane = lane;
+            selectedStep = step;
+            processor.setStep(lane, step, stepButtons[static_cast<size_t>(index)]->getToggleState());
+            stepProbabilitySlider.setValue(processor.getStepProbability(lane, step), juce::dontSendNotification);
+            stepVelocitySlider.setValue(processor.getStepVelocity(lane, step), juce::dontSendNotification);
+        };
         addAndMakeVisible(b);
     }
+    for (int lane = 0; lane < 4; ++lane) {
+        auto& lengthBox = laneLengthBoxes[static_cast<size_t>(lane)];
+        lengthBox.addItem("4", 4);
+        lengthBox.addItem("8", 8);
+        lengthBox.addItem("12", 12);
+        lengthBox.addItem("16", 16);
+        lengthBox.setSelectedId(processor.getLaneLength(lane), juce::dontSendNotification);
+        lengthBox.setColour(juce::ComboBox::backgroundColourId, panel2);
+        lengthBox.setColour(juce::ComboBox::textColourId, text);
+        lengthBox.onChange = [this, lane] {
+            processor.setLaneLength(lane, laneLengthBoxes[static_cast<size_t>(lane)].getSelectedId());
+        };
+        addAndMakeVisible(lengthBox);
+    }
+    for (auto* slider : { &stepProbabilitySlider, &stepVelocitySlider }) {
+        slider->setSliderStyle(juce::Slider::LinearHorizontal);
+        slider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 42, 16);
+        slider->setColour(juce::Slider::trackColourId, orange);
+        slider->setColour(juce::Slider::textBoxTextColourId, text);
+        addAndMakeVisible(*slider);
+    }
+    stepProbabilitySlider.setRange(0.0, 1.0, 0.01);
+    stepProbabilitySlider.setValue(1.0);
+    stepProbabilitySlider.onValueChange = [this] {
+        processor.setStepProbability(selectedLane, selectedStep, static_cast<float>(stepProbabilitySlider.getValue()));
+    };
+    stepVelocitySlider.setRange(0.0, 1.0, 0.01);
+    stepVelocitySlider.setValue(1.0);
+    stepVelocitySlider.onValueChange = [this] {
+        processor.setStepVelocity(selectedLane, selectedStep, static_cast<float>(stepVelocitySlider.getValue()));
+    };
     folderButton.onClick = [this] { chooseFolder(); };
     rescanButton.onClick = [this] { refreshSamples(); };
     style(folderButton, true); style(rescanButton);
@@ -121,6 +158,9 @@ void CoreDrumachineAudioProcessorEditor::paint(juce::Graphics& g)
     g.drawText("SNARE", 22, 697, 58, 18, juce::Justification::centredLeft);
     g.drawText("HAT", 22, 716, 58, 18, juce::Justification::centredLeft);
     g.drawText("PERC", 22, 735, 58, 18, juce::Justification::centredLeft);
+    g.drawText("LENGTH", 730, 648, 70, 18, juce::Justification::centredLeft);
+    g.drawText("STEP PROBABILITY", 866, 652, 220, 18, juce::Justification::centredLeft);
+    g.drawText("STEP VELOCITY", 866, 692, 220, 18, juce::Justification::centredLeft);
 }
 
 void CoreDrumachineAudioProcessorEditor::drawWaveform(juce::Graphics& g)
@@ -169,6 +209,10 @@ void CoreDrumachineAudioProcessorEditor::resized()
         const int lane = i / 16, step = i % 16;
         stepButtons[static_cast<size_t>(i)]->setBounds(88 + step * 39, 674 + lane * 18, 32, 15);
     }
+    for (int lane = 0; lane < 4; ++lane)
+        laneLengthBoxes[static_cast<size_t>(lane)].setBounds(730, 674 + lane * 18, 52, 16);
+    stepProbabilitySlider.setBounds(866, 674, 220, 28);
+    stepVelocitySlider.setBounds(866, 710, 220, 28);
 }
 
 void CoreDrumachineAudioProcessorEditor::refreshPadButtons()

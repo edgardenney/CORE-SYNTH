@@ -35,6 +35,12 @@ public:
     void triggerPad(int pad, float velocity = 1.0f);
     void setStep(int lane, int step, bool enabled);
     bool getStep(int lane, int step) const;
+    void setStepProbability(int lane, int step, float probability);
+    float getStepProbability(int lane, int step) const;
+    void setStepVelocity(int lane, int step, float velocity);
+    float getStepVelocity(int lane, int step) const;
+    void setLaneLength(int lane, int length);
+    int getLaneLength(int lane) const;
     void setMasterLevel(float level);
     void setPadModulation(int pad, float rateHz, float depth, int destination);
     float getPadModRate(int pad) const;
@@ -53,12 +59,15 @@ private:
     std::array<double, padCount> sourceSampleRates {};
     std::array<std::array<std::atomic<float>, 64>, padCount> waveformPeaks;
     std::array<std::array<std::atomic<bool>, stepCount>, laneCount> steps;
+    std::array<std::array<std::atomic<float>, stepCount>, laneCount> stepProbabilities;
+    std::array<std::array<std::atomic<float>, stepCount>, laneCount> stepVelocities;
+    std::array<std::atomic<int>, laneCount> laneLengths;
     std::atomic<float> masterLevel { 0.8f };
     std::array<std::atomic<float>, padCount> modRates, modDepths;
     std::array<std::atomic<int>, padCount> modDestinations;
     mutable juce::CriticalSection voiceLock;
     double currentSampleRate = 44100.0;
-    int lastSequencerStep = -1;
+    juce::int64 lastSequencerStep = -1;
     juce::AudioProcessorValueTreeState parameters;
     juce::ValueTree extraState { "CORE_DRUMACHINE_STATE" };
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(CoreDrumachineAudioProcessor)

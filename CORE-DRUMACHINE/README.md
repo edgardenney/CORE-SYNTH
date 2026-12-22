@@ -75,3 +75,11 @@ Modulation state persistence included in this validation build.
 ### Sample preview and state-safety update
 - Waveform peaks are calculated when a sample is loaded and published through atomic preview values, so the editor no longer scans live playback buffers while painting.
 - Sample labels, library-folder state and sample-path snapshots are guarded during updates; replaced sample buffers are retired after leaving the critical section.
+
+
+### Advanced sequencer foundation
+- Four sequencer lanes have independent pattern lengths (1–16 steps; UI presets 4/8/12/16).
+- Individual steps store probability and velocity, editable from the selected-step controls.
+- Probability decisions use a deterministic per-step hash so the audio callback does not call a global random generator.
+- Lane lengths, enabled steps, probability and velocity are stored in the DAW project state.
+- Audio rendering and pad triggering use a non-blocking critical-section attempt; if sample/state work briefly owns the voice lock, the callback skips that block/trigger rather than waiting on the audio thread.

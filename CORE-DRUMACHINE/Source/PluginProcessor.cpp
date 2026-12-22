@@ -12,8 +12,14 @@ CoreDrumachineAudioProcessor::CoreDrumachineAudioProcessor()
         modDestinations[static_cast<size_t>(i)].store(0);
         for (auto& peak : waveformPeaks[static_cast<size_t>(i)]) peak.store(0.0f);
     }
-    for (auto& lane : steps)
-        for (auto& step : lane) step.store(false);
+    for (int lane = 0; lane < laneCount; ++lane) {
+        laneLengths[static_cast<size_t>(lane)].store(stepCount);
+        for (int step = 0; step < stepCount; ++step) {
+            steps[static_cast<size_t>(lane)][static_cast<size_t>(step)].store(false);
+            stepProbabilities[static_cast<size_t>(lane)][static_cast<size_t>(step)].store(1.0f);
+            stepVelocities[static_cast<size_t>(lane)][static_cast<size_t>(step)].store(1.0f);
+        }
+    }
     for (int i = 0; i < laneCount; ++i)
         for (int s = 0; s < stepCount; ++s)
             steps[static_cast<size_t>(i)][static_cast<size_t>(s)].store(
@@ -106,14 +112,14 @@ void CoreDrumachineAudioProcessor::setLibraryFolder(const juce::String& path)
 
 void CoreDrumachineAudioProcessor::triggerPad(int pad, float velocity)
 {
-    if (pad < 0 || pad >= padCount) return;
-    const juce::ScopedLock lock(voiceLock);
+    if (pad < 0 || pad >= padCount || !voiceLock.tryEnter()) return;
     auto& voice = voices[static_cast<size_t>(pad)];
     if (voice.data.getNumSamples() > 0) {
         voice.position = 0.0;
         voice.velocity = juce::jlimit(0.0f, 1.0f, velocity);
         voice.active = true;
     }
+    voiceLock.exit();
 }
 
 void CoreDrumachineAudioProcessor::setStep(int lane, int step, bool enabled)
@@ -125,6 +131,35 @@ bool CoreDrumachineAudioProcessor::getStep(int lane, int step) const
 {
     return lane >= 0 && lane < laneCount && step >= 0 && step < stepCount
         && steps[static_cast<size_t>(lane)][static_cast<size_t>(step)].load();
+}
+void CoreDrumachineAudioProcessor::setStepProbability(int lane, int step, float probability)
+{
+    if (lane >= 0 && lane < laneCount && step >= 0 && step < stepCount)
+        stepProbabilities[static_cast<size_t>(lane)][static_cast<size_t>(step)].store(juce::jlimit(0.0f, 1.0f, probability));
+}
+float CoreDrumachineAudioProcessor::getStepProbability(int lane, int step) const
+{
+    return lane >= 0 && lane < laneCount && step >= 0 && step < stepCount
+        ? stepProbabilities[static_cast<size_t>(lane)][static_cast<size_t>(step)].load() : 1.0f;
+}
+void CoreDrumachineAudioProcessor::setStepVelocity(int lane, int step, float velocity)
+{
+    if (lane >= 0 && lane < laneCount && step >= 0 && step < stepCount)
+        stepVelocities[static_cast<size_t>(lane)][static_cast<size_t>(step)].store(juce::jlimit(0.0f, 1.0f, velocity));
+}
+float CoreDrumachineAudioProcessor::getStepVelocity(int lane, int step) const
+{
+    return lane >= 0 && lane < laneCount && step >= 0 && step < stepCount
+        ? stepVelocities[static_cast<size_t>(lane)][static_cast<size_t>(step)].load() : 1.0f;
+}
+void CoreDrumachineAudioProcessor::setLaneLength(int lane, int length)
+{
+    if (lane >= 0 && lane < laneCount)
+        laneLengths[static_cast<size_t>(lane)].store(juce::jlimit(1, stepCount, length));
+}
+int CoreDrumachineAudioProcessor::getLaneLength(int lane) const
+{
+    return lane >= 0 && lane < laneCount ? laneLengths[static_cast<size_t>(lane)].load() : stepCount;
 }
 void CoreDrumachineAudioProcessor::setMasterLevel(float level) { masterLevel.store(juce::jlimit(0.0f, 1.5f, level)); }
 void CoreDrumachineAudioProcessor::setPadModulation(int pad, float rateHz, float depth, int destination)
@@ -146,16 +181,24 @@ void CoreDrumachineAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer
     if (auto* playHead = getPlayHead()) {
         if (auto position = playHead->getPosition()) {
             if (position->getIsPlaying() && position->getPpqPosition().hasValue()) {
-                const auto bpm = position->getBpm().orFallback(120.0);
                 const auto ppq = *position->getPpqPosition();
-                const int step = static_cast<int>(std::floor(std::fmod(std::max(0.0, ppq), 4.0) * 4.0)) % stepCount;
-                if (step != lastSequencerStep) {
+                const juce::int64 absoluteStep = static_cast<juce::int64>(std::floor(std::max(0.0, ppq) * 4.0));
+                if (absoluteStep != lastSequencerStep) {
                     const int lanePads[laneCount] = { 0, 2, 6, 8 };
-                    for (int lane = 0; lane < laneCount; ++lane)
-                        if (getStep(lane, step)) triggerPad(lanePads[lane]);
-                    lastSequencerStep = step;
+                    for (int lane = 0; lane < laneCount; ++lane) {
+                        const int laneLength = getLaneLength(lane);
+                        const int laneStep = static_cast<int>(absoluteStep % laneLength);
+                        if (!getStep(lane, laneStep)) continue;
+                        const float probability = getStepProbability(lane, laneStep);
+                        const auto seed = static_cast<std::uint32_t>(absoluteStep * 747796405ULL
+                            + static_cast<juce::uint64>(lane + 1) * 2891336453ULL + 277803737ULL);
+                        const auto randomBits = ((seed >> ((seed >> 28U) + 4U)) ^ seed) * 277803737U;
+                        const float randomValue = static_cast<float>((randomBits >> 8U) & 0x00ffffffU) / 16777215.0f;
+                        if (randomValue <= probability)
+                            triggerPad(lanePads[lane], getStepVelocity(lane, laneStep));
+                    }
+                    lastSequencerStep = absoluteStep;
                 }
-                juce::ignoreUnused(bpm);
             } else lastSequencerStep = -1;
         }
     }
@@ -168,7 +211,7 @@ void CoreDrumachineAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer
         }
     }
 
-    const juce::ScopedLock lock(voiceLock);
+    if (!voiceLock.tryEnter()) return;
     const int outChannels = buffer.getNumChannels();
     const float master = masterLevel.load();
     for (auto& voice : voices) {
@@ -203,6 +246,7 @@ void CoreDrumachineAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer
             voice.position += voice.increment * pitchMultiplier;
         }
     }
+    voiceLock.exit();
 }
 
 void CoreDrumachineAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
@@ -229,6 +273,15 @@ void CoreDrumachineAudioProcessor::getStateInformation(juce::MemoryBlock& destDa
         state.setProperty("modDepth" + juce::String(i), modDepths[index].load(), nullptr);
         state.setProperty("modDestination" + juce::String(i), modDestinations[index].load(), nullptr);
     }
+    for (int lane = 0; lane < laneCount; ++lane) {
+        state.setProperty("laneLength" + juce::String(lane), getLaneLength(lane), nullptr);
+        for (int step = 0; step < stepCount; ++step) {
+            const auto key = juce::String(lane) + "_" + juce::String(step);
+            state.setProperty("stepEnabled" + key, getStep(lane, step), nullptr);
+            state.setProperty("stepProbability" + key, getStepProbability(lane, step), nullptr);
+            state.setProperty("stepVelocity" + key, getStepVelocity(lane, step), nullptr);
+        }
+    }
     if (auto xml = state.createXml()) copyXmlToBinary(*xml, destData);
 }
 void CoreDrumachineAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
@@ -247,6 +300,15 @@ void CoreDrumachineAudioProcessor::setStateInformation(const void* data, int siz
                     const auto name = state.getProperty("sample" + juce::String(i)).toString();
                     if (name.isNotEmpty()) sampleNames[index] = name;
                     samplePaths[index] = extraState.getProperty("samplePath" + juce::String(i)).toString();
+                }
+            }
+            for (int lane = 0; lane < laneCount; ++lane) {
+                setLaneLength(lane, static_cast<int>(state.getProperty("laneLength" + juce::String(lane), stepCount)));
+                for (int step = 0; step < stepCount; ++step) {
+                    const auto key = juce::String(lane) + "_" + juce::String(step);
+                    setStep(lane, step, static_cast<bool>(state.getProperty("stepEnabled" + key, getStep(lane, step))));
+                    setStepProbability(lane, step, static_cast<float>(state.getProperty("stepProbability" + key, 1.0)));
+                    setStepVelocity(lane, step, static_cast<float>(state.getProperty("stepVelocity" + key, 1.0)));
                 }
             }
             for (int i = 0; i < padCount; ++i) {

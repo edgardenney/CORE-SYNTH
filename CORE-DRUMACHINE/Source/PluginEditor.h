@@ -20,7 +20,8 @@ private:
     juce::TextButton folderButton { "ADD SAMPLE FOLDER" };
     juce::TextButton rescanButton { "RESCAN" };
     juce::Label titleLabel, presetLabel, bpmLabel, browserLabel, mapLabel, editLabel, sequencerLabel;
-    juce::Slider masterSlider, modRateSlider, modDepthSlider;
+    juce::Slider masterSlider, modRateSlider, modDepthSlider, stepProbabilitySlider, stepVelocitySlider;
+    std::array<juce::ComboBox, 4> laneLengthBoxes;
     juce::ComboBox modDestinationBox;
     juce::Label modLabel;
     std::array<std::unique_ptr<juce::TextButton>, 16> padButtons;
@@ -28,6 +29,8 @@ private:
     std::array<std::unique_ptr<juce::TextButton>, 10> sampleButtons;
     std::vector<juce::File> sampleFiles;
     int selectedPad = 0;
+    int selectedLane = 0;
+    int selectedStep = 0;
     juce::File currentFolder;
     std::unique_ptr<juce::FileChooser> chooser;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(CoreDrumachineAudioProcessorEditor)
