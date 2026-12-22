@@ -50,6 +50,25 @@ juce::String CoreDrumachineAudioProcessor::getSampleName(int pad) const
     if (pad < 0 || pad >= padCount) return {};
     return sampleNames[static_cast<size_t>(pad)];
 }
+std::array<float, 64> CoreDrumachineAudioProcessor::getWaveformPreview(int pad) const
+{
+    std::array<float, 64> peaks {};
+    if (pad < 0 || pad >= padCount) return peaks;
+    const auto& data = voices[static_cast<size_t>(pad)].data;
+    const int length = data.getNumSamples();
+    if (length <= 0 || data.getNumChannels() <= 0) return peaks;
+    for (int i = 0; i < 64; ++i) {
+        const int first = (i * length) / 64;
+        const int last = juce::jmax(first + 1, ((i + 1) * length) / 64);
+        float peak = 0.0f;
+        for (int n = first; n < juce::jmin(last, length); ++n)
+            for (int ch = 0; ch < data.getNumChannels(); ++ch)
+                peak = juce::jmax(peak, std::abs(data.getSample(ch, n)));
+        peaks[static_cast<size_t>(i)] = peak;
+    }
+    return peaks;
+}
+
 juce::String CoreDrumachineAudioProcessor::getLibraryFolder() const { return extraState.getProperty("libraryFolder").toString(); }
 void CoreDrumachineAudioProcessor::setLibraryFolder(const juce::String& path) { extraState.setProperty("libraryFolder", path, nullptr); }
 
