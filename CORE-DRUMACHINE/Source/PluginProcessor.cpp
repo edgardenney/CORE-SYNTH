@@ -245,12 +245,12 @@ void CoreDrumachineAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer
         if (!voice.active || voice.data.getNumSamples() == 0) continue;
         const int sourceChannels = voice.data.getNumChannels();
         for (int sample = 0; sample < buffer.getNumSamples(); ++sample) {
+            const auto padIndex = static_cast<size_t>(&voice - voices.data());
             const int index = static_cast<int>(voice.position);
             const bool reversed = padReverse[padIndex].load();
             if (index < 0 || index >= voice.data.getNumSamples()) { voice.active = false; break; }
             const int nextIndex = reversed ? index - 1 : index + 1;
             const float fraction = static_cast<float>(voice.position - index);
-            const auto padIndex = static_cast<size_t>(&voice - voices.data());
             const float rate = modRates[padIndex].load();
             const float depth = modDepths[padIndex].load();
             const int destination = modDestinations[padIndex].load();
