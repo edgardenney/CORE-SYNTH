@@ -16,6 +16,10 @@ CORE//DRUMACHINE is a JUCE/C++ drum sampler plugin for Windows and Bitwig Studio
 - Master level control and plugin state persistence for basic settings/library folder.
 - Dark graphite interface with orange accents.
 
+## CORE//DRUMACHINE PRO architecture
+
+The complete integrated PRO product specification, including the Nerve-inspired workflow concepts and modular drum modulation design, is maintained in [PRO_SPEC.md](PRO_SPEC.md). It distinguishes current implementation from planned work.
+
 ## CORE//DRUMACHINE PRO roadmap
 The PRO architecture is planned as one integrated instrument:
 - Advanced Sample Editor: multi-layer pads, slicing, transient tools, start/end/loop, reverse, pitch and envelopes.
