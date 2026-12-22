@@ -11,6 +11,7 @@ CORE//DRUMACHINE is a JUCE/C++ drum sampler plugin for Windows and Bitwig Studio
 - WAV, AIFF, FLAC and other formats supported by JUCE basic audio formats.
 - Folder selection and recursive sample listing.
 - Sample assignment to the selected pad and immediate audition.
+- Per-pad sample file paths are stored in plugin state and existing files are reloaded when the DAW restores the project.
 - 4-lane, 16-step sequencer with host transport/PPQ synchronization.
 - Master level control and plugin state persistence for basic settings/library folder.
 - Dark graphite interface with orange accents.
