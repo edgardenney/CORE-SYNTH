@@ -70,3 +70,8 @@ Build note: corrected escaped newline syntax in the pad-selection UI source.
 PRO milestone CI validation trigger.
 
 Modulation state persistence included in this validation build.
+
+
+### Sample preview and state-safety update
+- Waveform peaks are calculated when a sample is loaded and published through atomic preview values, so the editor no longer scans live playback buffers while painting.
+- Sample labels, library-folder state and sample-path snapshots are guarded during updates; replaced sample buffers are retired after leaving the critical section.
