@@ -49,6 +49,10 @@ public:
     float getPadPitch(int pad) const;
     void setPadReverse(int pad, bool reversed);
     bool getPadReverse(int pad) const;
+    void setPadSampleStart(int pad, float normalized);
+    float getPadSampleStart(int pad) const;
+    void setPadSampleEnd(int pad, float normalized);
+    float getPadSampleEnd(int pad) const;
     float getPadModRate(int pad) const;
     float getPadModDepth(int pad) const;
     int getPadModDestination(int pad) const;
@@ -73,6 +77,7 @@ private:
     std::array<std::atomic<int>, padCount> modDestinations, modShapes;
     std::array<std::atomic<float>, padCount> padPitch;
     std::array<std::atomic<bool>, padCount> padReverse;
+    std::array<std::atomic<float>, padCount> padSampleStart, padSampleEnd;
     mutable juce::CriticalSection voiceLock;
     double currentSampleRate = 44100.0;
     juce::int64 lastSequencerStep = -1;

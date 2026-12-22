@@ -129,6 +129,22 @@ CoreDrumachineAudioProcessorEditor::CoreDrumachineAudioProcessorEditor(CoreDruma
     modShapeBox.onChange = [this] { processor.setPadModShape(selectedPad, modShapeBox.getSelectedId() - 1); };
     addAndMakeVisible(modShapeBox);
     refreshModulationControls();
+    for (auto* slider : { &padStartSlider, &padEndSlider }) {
+        slider->setSliderStyle(juce::Slider::LinearHorizontal);
+        slider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 42, 16);
+        slider->setRange(0.0, 1.0, 0.001);
+        slider->setColour(juce::Slider::trackColourId, orange);
+        slider->setColour(juce::Slider::textBoxTextColourId, text);
+        addAndMakeVisible(*slider);
+    }
+    padStartSlider.onValueChange = [this] {
+        processor.setPadSampleStart(selectedPad, static_cast<float>(padStartSlider.getValue()));
+        padEndSlider.setValue(juce::jmax(padEndSlider.getValue(), padStartSlider.getValue() + 0.01), juce::dontSendNotification);
+    };
+    padEndSlider.onValueChange = [this] {
+        processor.setPadSampleEnd(selectedPad, static_cast<float>(padEndSlider.getValue()));
+        padStartSlider.setValue(juce::jmin(padStartSlider.getValue(), padEndSlider.getValue() - 0.01), juce::dontSendNotification);
+    };
     padPitchSlider.setSliderStyle(juce::Slider::LinearHorizontal);
     padPitchSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 48, 18);
     padPitchSlider.setRange(-24.0, 24.0, 0.1);
@@ -166,11 +182,11 @@ void CoreDrumachineAudioProcessorEditor::paint(juce::Graphics& g)
     g.drawText("MASTER LEVEL", 1000, 120, 90, 18, juce::Justification::centred);
     g.setColour(text);
     g.setFont(juce::Font(14.0f, juce::Font::bold));
-    g.drawText("SELECTED PAD  " + juce::String(selectedPad + 1).paddedLeft('0', 2), 862, 310, 230, 22, juce::Justification::centredLeft);
+    g.drawText("SELECTED PAD  " + juce::String(selectedPad + 1).paddedLeft('0', 2), 862, 280, 230, 22, juce::Justification::centredLeft);
     g.setColour(muted);
     g.setFont(11.0f);
     g.drawText(processor.getSampleName(selectedPad).isEmpty() ? "No sample loaded" : processor.getSampleName(selectedPad),
-               862, 336, 230, 20, juce::Justification::centredLeft);
+               862, 304, 230, 20, juce::Justification::centredLeft);
     drawWaveform(g);
     g.drawText("KICK", 22, 678, 58, 18, juce::Justification::centredLeft);
     g.drawText("SNARE", 22, 697, 58, 18, juce::Justification::centredLeft);
@@ -179,13 +195,15 @@ void CoreDrumachineAudioProcessorEditor::paint(juce::Graphics& g)
     g.drawText("LENGTH", 730, 648, 70, 18, juce::Justification::centredLeft);
     g.drawText("STEP PROBABILITY", 866, 652, 220, 18, juce::Justification::centredLeft);
     g.drawText("STEP VELOCITY", 866, 692, 220, 18, juce::Justification::centredLeft);
-    g.drawText("PITCH / REVERSE", 862, 444, 226, 16, juce::Justification::centredLeft);
+    g.drawText("START", 862, 390, 105, 16, juce::Justification::centredLeft);
+    g.drawText("END", 862, 418, 105, 16, juce::Justification::centredLeft);
+    g.drawText("PITCH / REVERSE", 862, 446, 226, 16, juce::Justification::centredLeft);
 }
 
 void CoreDrumachineAudioProcessorEditor::drawWaveform(juce::Graphics& g)
 {
     const auto peaks = processor.getWaveformPreview(selectedPad);
-    const juce::Rectangle<float> area(862.0f, 372.0f, 228.0f, 68.0f);
+    const juce::Rectangle<float> area(862.0f, 330.0f, 228.0f, 54.0f);
     g.setColour(juce::Colour(0xff1a1d1f));
     g.fillRoundedRectangle(area, 5.0f);
     g.setColour(juce::Colour(0xff454b50));
@@ -220,13 +238,15 @@ void CoreDrumachineAudioProcessorEditor::resized()
     }
     refreshPadButtons();
     masterSlider.setBounds(920, 160, 110, 125);
-    modLabel.setBounds(862, 486, 220, 20);
-    modRateSlider.setBounds(866, 508, 82, 72);
-    modDepthSlider.setBounds(952, 508, 82, 72);
-    modDestinationBox.setBounds(862, 584, 226, 22);
-    modShapeBox.setBounds(862, 608, 226, 22);
-    padPitchSlider.setBounds(862, 460, 142, 24);
-    reverseButton.setBounds(1012, 460, 76, 24);
+    padStartSlider.setBounds(910, 386, 178, 22);
+    padEndSlider.setBounds(910, 414, 178, 22);
+    padPitchSlider.setBounds(862, 462, 142, 22);
+    reverseButton.setBounds(1012, 462, 76, 22);
+    modLabel.setBounds(862, 488, 220, 18);
+    modRateSlider.setBounds(866, 506, 82, 62);
+    modDepthSlider.setBounds(952, 506, 82, 62);
+    modDestinationBox.setBounds(862, 570, 226, 22);
+    modShapeBox.setBounds(862, 594, 226, 22);
     for (int i = 0; i < 64; ++i) {
         const int lane = i / 16, step = i % 16;
         stepButtons[static_cast<size_t>(i)]->setBounds(88 + step * 39, 674 + lane * 18, 32, 15);
@@ -257,6 +277,8 @@ void CoreDrumachineAudioProcessorEditor::refreshModulationControls()
     modDestinationBox.setSelectedId(processor.getPadModDestination(selectedPad) + 1, juce::dontSendNotification);
     modShapeBox.setSelectedId(processor.getPadModShape(selectedPad) + 1, juce::dontSendNotification);
     padPitchSlider.setValue(processor.getPadPitch(selectedPad), juce::dontSendNotification);
+    padStartSlider.setValue(processor.getPadSampleStart(selectedPad), juce::dontSendNotification);
+    padEndSlider.setValue(processor.getPadSampleEnd(selectedPad), juce::dontSendNotification);
     reverseButton.setButtonText(processor.getPadReverse(selectedPad) ? "REVERSE ON" : "REVERSE OFF");
 }
 
