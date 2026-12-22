@@ -135,7 +135,8 @@ void CoreDrumachineAudioProcessorEditor::resized()
         padButtons[static_cast<size_t>(i)]->setBounds(x, y, padW, padH);
 
     }
-    refreshPadButtons();\n    masterSlider.setBounds(920, 160, 110, 125);
+    refreshPadButtons();
+    masterSlider.setBounds(920, 160, 110, 125);
     for (int i = 0; i < 64; ++i) {
         const int lane = i / 16, step = i % 16;
         stepButtons[static_cast<size_t>(i)]->setBounds(88 + step * 39, 674 + lane * 18, 32, 15);
@@ -150,7 +151,7 @@ void CoreDrumachineAudioProcessorEditor::refreshPadButtons()
         button.setColour(juce::TextButton::buttonColourId, selected ? orange : panel2);
         button.setColour(juce::TextButton::textColourOffId, selected ? bg : text);
         const auto name = processor.getSampleName(i);
-        button.setButtonText(juce::String(i + 1).paddedLeft('0', 2) + "\\n"
+        button.setButtonText(juce::String(i + 1).paddedLeft('0', 2) + "\n"
             + (name.isEmpty() ? "EMPTY" : name.substring(0, 15)));
     }
 }
@@ -190,7 +191,8 @@ void CoreDrumachineAudioProcessorEditor::selectSample(const juce::File& file)
     if (processor.loadSample(selectedPad, file)) {
         padButtons[static_cast<size_t>(selectedPad)]->setButtonText(
             juce::String(selectedPad + 1).paddedLeft('0', 2) + "\n" + file.getFileName().substring(0, 15));
-        refreshPadButtons();\n        processor.triggerPad(selectedPad);
+        refreshPadButtons();
+        processor.triggerPad(selectedPad);
     }
 }
 
