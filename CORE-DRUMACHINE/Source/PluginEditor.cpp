@@ -85,10 +85,35 @@ void CoreDrumachineAudioProcessorEditor::paint(juce::Graphics& g)
     g.setColour(muted); g.setFont(12.0f);
     g.drawText("PAD OUTPUT  |  MIDI NOTES 36–51", 858, 604, 230, 18, juce::Justification::centredRight);
     g.drawText("MASTER LEVEL", 1000, 120, 90, 18, juce::Justification::centred);
+    g.setColour(text);
+    g.setFont(juce::Font(14.0f, juce::Font::bold));
+    g.drawText("SELECTED PAD  " + juce::String(selectedPad + 1).paddedLeft('0', 2), 862, 310, 230, 22, juce::Justification::centredLeft);
+    g.setColour(muted);
+    g.setFont(11.0f);
+    g.drawText(processor.getSampleName(selectedPad).isEmpty() ? "No sample loaded" : processor.getSampleName(selectedPad),
+               862, 336, 230, 20, juce::Justification::centredLeft);
+    drawWaveform(g);
     g.drawText("KICK", 22, 678, 58, 18, juce::Justification::centredLeft);
     g.drawText("SNARE", 22, 697, 58, 18, juce::Justification::centredLeft);
     g.drawText("HAT", 22, 716, 58, 18, juce::Justification::centredLeft);
     g.drawText("PERC", 22, 735, 58, 18, juce::Justification::centredLeft);
+}
+
+void CoreDrumachineAudioProcessorEditor::drawWaveform(juce::Graphics& g)
+{
+    const auto peaks = processor.getWaveformPreview(selectedPad);
+    const juce::Rectangle<float> area(862.0f, 372.0f, 228.0f, 104.0f);
+    g.setColour(juce::Colour(0xff1a1d1f));
+    g.fillRoundedRectangle(area, 5.0f);
+    g.setColour(juce::Colour(0xff454b50));
+    g.drawHorizontalLine(static_cast<int>(area.getCentreY()), area.getX(), area.getRight());
+    g.setColour(orange);
+    const float centre = area.getCentreY();
+    for (int i = 0; i < 64; ++i) {
+        const float height = peaks[static_cast<size_t>(i)] * area.getHeight() * 0.46f;
+        const float x = area.getX() + 2.0f + i * 3.5f;
+        g.drawLine(x, centre - height, x, centre + height, 2.0f);
+    }
 }
 
 void CoreDrumachineAudioProcessorEditor::resized()
