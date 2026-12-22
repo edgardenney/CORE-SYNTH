@@ -32,7 +32,7 @@ CoreDrumachineAudioProcessorEditor::CoreDrumachineAudioProcessorEditor(CoreDruma
         addAndMakeVisible(*l);
     }
     for (int i = 0; i < 16; ++i) {
-        padButtons[static_cast<size_t>(i)] = std::make_unique<juce::TextButton>(juce::String(i + 1, 10) + "\nEMPTY");
+        padButtons[static_cast<size_t>(i)] = std::make_unique<juce::TextButton>(juce::String(i + 1).paddedLeft('0', 2) + "\nEMPTY");
         style(*padButtons[static_cast<size_t>(i)]);
         padButtons[static_cast<size_t>(i)]->onClick = [this, i] { selectedPad = i; repaint(); };
         addAndMakeVisible(*padButtons[static_cast<size_t>(i)]);
