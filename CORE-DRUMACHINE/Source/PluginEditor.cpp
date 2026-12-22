@@ -1,0 +1,165 @@
+#include "PluginEditor.h"
+
+namespace {
+const juce::Colour bg(0xff17191b), panel(0xff24282b), panel2(0xff30363a), orange(0xffed922f), text(0xffeef0f1), muted(0xffaeb5ba);
+}
+
+CoreDrumachineAudioProcessorEditor::CoreDrumachineAudioProcessorEditor(CoreDrumachineAudioProcessor& p)
+    : AudioProcessorEditor(&p), processor(p)
+{
+    setSize(1120, 760);
+    auto style = [](juce::TextButton& b, bool active = false) {
+        b.setColour(juce::TextButton::buttonColourId, active ? orange : panel2);
+        b.setColour(juce::TextButton::textColourOffId, active ? bg : text);
+        b.setColour(juce::TextButton::buttonOnColourId, orange);
+        b.setColour(juce::TextButton::textColourOnId, bg);
+        b.setClickingTogglesState(false);
+    };
+    titleLabel.setText("CORE//DRUMACHINE", juce::dontSendNotification);
+    titleLabel.setFont(juce::Font(juce::FontOptions(25.0f, juce::Font::bold)));
+    titleLabel.setColour(juce::Label::textColourId, text);
+    addAndMakeVisible(titleLabel);
+    presetLabel.setText("DRUM SAMPLER  •  STEP SEQUENCER  •  FX ENGINE", juce::dontSendNotification);
+    presetLabel.setColour(juce::Label::textColourId, muted);
+    addAndMakeVisible(presetLabel);
+    browserLabel.setText("SAMPLE LIBRARY", juce::dontSendNotification);
+    mapLabel.setText("16 DRUM PADS", juce::dontSendNotification);
+    editLabel.setText("SELECTED PAD", juce::dontSendNotification);
+    sequencerLabel.setText("STEP SEQUENCER  •  16 STEPS", juce::dontSendNotification);
+    for (auto* l : { &browserLabel, &mapLabel, &editLabel, &sequencerLabel }) {
+        l->setColour(juce::Label::textColourId, orange);
+        l->setFont(juce::Font(juce::FontOptions(15.0f, juce::Font::bold)));
+        addAndMakeVisible(*l);
+    }
+    for (int i = 0; i < 16; ++i) {
+        padButtons[static_cast<size_t>(i)] = std::make_unique<juce::TextButton>(juce::String(i + 1, 10) + "\nEMPTY");
+        style(*padButtons[static_cast<size_t>(i)]);
+        padButtons[static_cast<size_t>(i)]->onClick = [this, i] { selectedPad = i; repaint(); };
+        addAndMakeVisible(*padButtons[static_cast<size_t>(i)]);
+    }
+    for (int lane = 0; lane < 4; ++lane) for (int step = 0; step < 16; ++step) {
+        const int index = lane * 16 + step;
+        stepButtons[static_cast<size_t>(index)] = std::make_unique<juce::TextButton>();
+        auto& b = *stepButtons[static_cast<size_t>(index)];
+        b.setClickingTogglesState(true);
+        b.setToggleState(processor.getStep(lane, step), juce::dontSendNotification);
+        b.setColour(juce::TextButton::buttonColourId, panel2);
+        b.setColour(juce::TextButton::buttonOnColourId, orange);
+        b.setColour(juce::TextButton::textColourOffId, muted);
+        b.setColour(juce::TextButton::textColourOnId, bg);
+        b.onClick = [this, lane, step, index] { processor.setStep(lane, step, stepButtons[static_cast<size_t>(index)]->getToggleState()); };
+        addAndMakeVisible(b);
+    }
+    folderButton.onClick = [this] { chooseFolder(); };
+    rescanButton.onClick = [this] { refreshSamples(); };
+    style(folderButton, true); style(rescanButton);
+    addAndMakeVisible(folderButton); addAndMakeVisible(rescanButton);
+    for (int i = 0; i < 10; ++i) {
+        sampleButtons[static_cast<size_t>(i)] = std::make_unique<juce::TextButton>("—");
+        style(*sampleButtons[static_cast<size_t>(i)]);
+        sampleButtons[static_cast<size_t>(i)]->onClick = [this, i] {
+            if (i < static_cast<int>(sampleFiles.size())) selectSample(sampleFiles[static_cast<size_t>(i)]);
+        };
+        addAndMakeVisible(*sampleButtons[static_cast<size_t>(i)]);
+    }
+    masterSlider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+    masterSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 70, 18);
+    masterSlider.setRange(0.0, 1.5, 0.01);
+    masterSlider.setValue(processor.getMasterLevel());
+    masterSlider.setColour(juce::Slider::rotarySliderFillColourId, orange);
+    masterSlider.setColour(juce::Slider::textBoxTextColourId, text);
+    masterSlider.onValueChange = [this] { processor.setMasterLevel(static_cast<float>(masterSlider.getValue())); };
+    addAndMakeVisible(masterSlider);
+    const auto folder = processor.getLibraryFolder();
+    if (folder.isNotEmpty()) { currentFolder = juce::File(folder); refreshSamples(); }
+}
+
+void CoreDrumachineAudioProcessorEditor::paint(juce::Graphics& g)
+{
+    g.fillAll(bg);
+    g.setColour(panel); g.fillRoundedRectangle(12.0f, 92.0f, 260.0f, 540.0f, 9.0f);
+    g.fillRoundedRectangle(284.0f, 92.0f, 550.0f, 540.0f, 9.0f);
+    g.fillRoundedRectangle(846.0f, 92.0f, 262.0f, 540.0f, 9.0f);
+    g.fillRoundedRectangle(12.0f, 644.0f, 1096.0f, 104.0f, 9.0f);
+    g.setColour(orange); g.fillRect(12, 82, 1096, 2);
+    g.setColour(muted); g.setFont(12.0f);
+    g.drawText("PAD OUTPUT  |  MIDI NOTES 36–51", 858, 604, 230, 18, juce::Justification::centredRight);
+    g.drawText("MASTER LEVEL", 1000, 120, 90, 18, juce::Justification::centred);
+    g.drawText("KICK", 22, 678, 58, 18, juce::Justification::centredLeft);
+    g.drawText("SNARE", 22, 697, 58, 18, juce::Justification::centredLeft);
+    g.drawText("HAT", 22, 716, 58, 18, juce::Justification::centredLeft);
+    g.drawText("PERC", 22, 735, 58, 18, juce::Justification::centredLeft);
+}
+
+void CoreDrumachineAudioProcessorEditor::resized()
+{
+    titleLabel.setBounds(22, 12, 390, 38);
+    presetLabel.setBounds(24, 49, 420, 22);
+    browserLabel.setBounds(24, 98, 220, 24);
+    mapLabel.setBounds(300, 98, 250, 24);
+    editLabel.setBounds(862, 98, 220, 24);
+    sequencerLabel.setBounds(22, 648, 340, 24);
+    folderButton.setBounds(22, 130, 150, 30);
+    rescanButton.setBounds(178, 130, 80, 30);
+    for (int i = 0; i < 10; ++i)
+        sampleButtons[static_cast<size_t>(i)]->setBounds(22, 170 + i * 40, 238, 34);
+    const int padW = 122, padH = 112, gap = 10;
+    for (int i = 0; i < 16; ++i) {
+        const int x = 300 + (i % 4) * (padW + gap);
+        const int y = 132 + (i / 4) * (padH + gap);
+        padButtons[static_cast<size_t>(i)]->setBounds(x, y, padW, padH);
+        padButtons[static_cast<size_t>(i)]->setColour(juce::TextButton::buttonColourId, i == selectedPad ? orange : panel2);
+        padButtons[static_cast<size_t>(i)]->setColour(juce::TextButton::textColourOffId, i == selectedPad ? bg : text);
+        const auto name = processor.getSampleName(i);
+        padButtons[static_cast<size_t>(i)]->setButtonText(juce::String(i + 1).paddedLeft('0', 2) + "\n" + (name.isEmpty() ? "EMPTY" : name.substring(0, 15)));
+    }
+    masterSlider.setBounds(920, 160, 110, 125);
+    for (int i = 0; i < 64; ++i) {
+        const int lane = i / 16, step = i % 16;
+        stepButtons[static_cast<size_t>(i)]->setBounds(88 + step * 39, 674 + lane * 18, 32, 15);
+    }
+}
+
+void CoreDrumachineAudioProcessorEditor::chooseFolder()
+{
+    chooser = std::make_unique<juce::FileChooser>("Choose a folder containing drum samples", currentFolder, "*");
+    chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+        [this](const juce::FileChooser& fc) {
+            const auto folder = fc.getResult();
+            if (folder.isDirectory()) {
+                currentFolder = folder;
+                processor.setLibraryFolder(folder.getFullPathName());
+                refreshSamples();
+            }
+        });
+}
+
+void CoreDrumachineAudioProcessorEditor::refreshSamples()
+{
+    sampleFiles.clear();
+    if (currentFolder.isDirectory()) {
+        juce::Array<juce::File> found;
+        currentFolder.findChildFiles(found, juce::File::findFiles, true, "*.wav;*.aif;*.aiff;*.flac;*.ogg");
+        for (const auto& file : found) {
+            if (sampleFiles.size() >= 10) break;
+            sampleFiles.push_back(file);
+        }
+    }
+    for (int i = 0; i < 10; ++i)
+        sampleButtons[static_cast<size_t>(i)]->setButtonText(i < static_cast<int>(sampleFiles.size())
+            ? sampleFiles[static_cast<size_t>(i)].getFileName() : "—");
+}
+
+void CoreDrumachineAudioProcessorEditor::selectSample(const juce::File& file)
+{
+    if (processor.loadSample(selectedPad, file)) {
+        padButtons[static_cast<size_t>(selectedPad)]->setButtonText(
+            juce::String(selectedPad + 1).paddedLeft('0', 2) + "\n" + file.getFileName().substring(0, 15));
+        processor.triggerPad(selectedPad);
+    }
+}
+
+juce::AudioProcessorEditor* CoreDrumachineAudioProcessor::createEditor()
+{
+    return new CoreDrumachineAudioProcessorEditor(*this);
+}
