@@ -44,3 +44,6 @@ The intended full interface combines a sample browser, Atlas-inspired visual sam
 
 ### UI update — 2026-12-22
 - Pad selection now refreshes immediately: the selected pad highlight and loaded sample labels update without reopening or resizing the plugin.
+
+
+Build note: corrected escaped newline syntax in the pad-selection UI source.
