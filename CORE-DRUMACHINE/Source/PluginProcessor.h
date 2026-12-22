@@ -43,6 +43,8 @@ public:
     int getLaneLength(int lane) const;
     void setMasterLevel(float level);
     void setPadModulation(int pad, float rateHz, float depth, int destination);
+    void setPadModShape(int pad, int shape);
+    int getPadModShape(int pad) const;
     float getPadModRate(int pad) const;
     float getPadModDepth(int pad) const;
     int getPadModDestination(int pad) const;
@@ -52,7 +54,7 @@ public:
     static constexpr int laneCount = 4;
 
 private:
-    struct PadVoice { juce::AudioBuffer<float> data; double position = 0.0; double increment = 1.0; double lfoPhase = 0.0; float velocity = 1.0f; bool active = false; };
+    struct PadVoice { juce::AudioBuffer<float> data; double position = 0.0; double increment = 1.0; double lfoPhase = 0.0; juce::uint64 lfoCycle = 0; float velocity = 1.0f; bool active = false; };
     juce::AudioFormatManager formatManager;
     std::array<PadVoice, padCount> voices;
     std::array<juce::String, padCount> sampleNames;
@@ -64,7 +66,7 @@ private:
     std::array<std::atomic<int>, laneCount> laneLengths;
     std::atomic<float> masterLevel { 0.8f };
     std::array<std::atomic<float>, padCount> modRates, modDepths;
-    std::array<std::atomic<int>, padCount> modDestinations;
+    std::array<std::atomic<int>, padCount> modDestinations, modShapes;
     mutable juce::CriticalSection voiceLock;
     double currentSampleRate = 44100.0;
     juce::int64 lastSequencerStep = -1;

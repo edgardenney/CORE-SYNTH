@@ -122,6 +122,12 @@ CoreDrumachineAudioProcessorEditor::CoreDrumachineAudioProcessorEditor(CoreDruma
     modDestinationBox.setColour(juce::ComboBox::textColourId, text);
     modDestinationBox.onChange = [this] { processor.setPadModulation(selectedPad, static_cast<float>(modRateSlider.getValue()), static_cast<float>(modDepthSlider.getValue()), modDestinationBox.getSelectedId() - 1); };
     addAndMakeVisible(modDestinationBox);
+    const juce::StringArray modShapes { "Sine", "Triangle", "Saw Up", "Saw Down", "Square", "Sample & Hold" };
+    for (int i = 0; i < modShapes.size(); ++i) modShapeBox.addItem(modShapes[i], i + 1);
+    modShapeBox.setColour(juce::ComboBox::backgroundColourId, panel2);
+    modShapeBox.setColour(juce::ComboBox::textColourId, text);
+    modShapeBox.onChange = [this] { processor.setPadModShape(selectedPad, modShapeBox.getSelectedId() - 1); };
+    addAndMakeVisible(modShapeBox);
     refreshModulationControls();
     masterSlider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
     masterSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 70, 18);
@@ -204,7 +210,8 @@ void CoreDrumachineAudioProcessorEditor::resized()
     modLabel.setBounds(862, 490, 220, 22);
     modRateSlider.setBounds(866, 514, 82, 100);
     modDepthSlider.setBounds(952, 514, 82, 100);
-    modDestinationBox.setBounds(862, 616, 226, 24);
+    modDestinationBox.setBounds(862, 592, 226, 24);
+    modShapeBox.setBounds(862, 620, 226, 24);
     for (int i = 0; i < 64; ++i) {
         const int lane = i / 16, step = i % 16;
         stepButtons[static_cast<size_t>(i)]->setBounds(88 + step * 39, 674 + lane * 18, 32, 15);
@@ -233,6 +240,7 @@ void CoreDrumachineAudioProcessorEditor::refreshModulationControls()
     modRateSlider.setValue(processor.getPadModRate(selectedPad), juce::dontSendNotification);
     modDepthSlider.setValue(processor.getPadModDepth(selectedPad), juce::dontSendNotification);
     modDestinationBox.setSelectedId(processor.getPadModDestination(selectedPad) + 1, juce::dontSendNotification);
+    modShapeBox.setSelectedId(processor.getPadModShape(selectedPad) + 1, juce::dontSendNotification);
 }
 
 void CoreDrumachineAudioProcessorEditor::chooseFolder()

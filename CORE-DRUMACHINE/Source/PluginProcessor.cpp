@@ -10,6 +10,7 @@ CoreDrumachineAudioProcessor::CoreDrumachineAudioProcessor()
         modRates[static_cast<size_t>(i)].store(2.0f);
         modDepths[static_cast<size_t>(i)].store(0.0f);
         modDestinations[static_cast<size_t>(i)].store(0);
+        modShapes[static_cast<size_t>(i)].store(0);
         for (auto& peak : waveformPeaks[static_cast<size_t>(i)]) peak.store(0.0f);
     }
     for (int lane = 0; lane < laneCount; ++lane) {
@@ -171,6 +172,14 @@ void CoreDrumachineAudioProcessor::setPadModulation(int pad, float rateHz, float
     modDestinations[i].store(juce::jlimit(0, 2, destination));
 }
 float CoreDrumachineAudioProcessor::getPadModRate(int pad) const { return pad >= 0 && pad < padCount ? modRates[static_cast<size_t>(pad)].load() : 2.0f; }
+void CoreDrumachineAudioProcessor::setPadModShape(int pad, int shape)
+{
+    if (pad >= 0 && pad < padCount) modShapes[static_cast<size_t>(pad)].store(juce::jlimit(0, 5, shape));
+}
+int CoreDrumachineAudioProcessor::getPadModShape(int pad) const
+{
+    return pad >= 0 && pad < padCount ? modShapes[static_cast<size_t>(pad)].load() : 0;
+}
 float CoreDrumachineAudioProcessor::getPadModDepth(int pad) const { return pad >= 0 && pad < padCount ? modDepths[static_cast<size_t>(pad)].load() : 0.0f; }
 int CoreDrumachineAudioProcessor::getPadModDestination(int pad) const { return pad >= 0 && pad < padCount ? modDestinations[static_cast<size_t>(pad)].load() : 0; }
 
@@ -225,9 +234,21 @@ void CoreDrumachineAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer
             const float rate = modRates[padIndex].load();
             const float depth = modDepths[padIndex].load();
             const int destination = modDestinations[padIndex].load();
-            const float lfo = std::sin(static_cast<float>(voice.lfoPhase));
+            const double phase = voice.lfoPhase / juce::MathConstants<double>::twoPi;
+            const int shape = modShapes[padIndex].load();
+            float lfo = 0.0f;
+            if (shape == 0) lfo = std::sin(static_cast<float>(voice.lfoPhase));
+            else if (shape == 1) lfo = static_cast<float>(1.0 - 4.0 * std::abs(phase - 0.5));
+            else if (shape == 2) lfo = static_cast<float>(2.0 * phase - 1.0);
+            else if (shape == 3) lfo = static_cast<float>(1.0 - 2.0 * phase);
+            else if (shape == 4) lfo = phase < 0.5 ? 1.0f : -1.0f;
+            else {
+                auto hash = static_cast<std::uint32_t>(voice.lfoCycle + static_cast<juce::uint64>(padIndex + 1) * 0x9e3779b9ULL);
+                hash ^= hash >> 16U; hash *= 0x7feb352dU; hash ^= hash >> 15U; hash *= 0x846ca68bU; hash ^= hash >> 16U;
+                lfo = static_cast<float>(hash & 0x00ffffffU) / 8388607.5f - 1.0f;
+            }
             voice.lfoPhase += juce::MathConstants<double>::twoPi * static_cast<double>(rate) / currentSampleRate;
-            if (voice.lfoPhase >= juce::MathConstants<double>::twoPi) voice.lfoPhase -= juce::MathConstants<double>::twoPi;
+            if (voice.lfoPhase >= juce::MathConstants<double>::twoPi) { voice.lfoPhase -= juce::MathConstants<double>::twoPi; ++voice.lfoCycle; }
             const float mod = lfo * depth;
             float gain = 1.0f;
             double pitchMultiplier = 1.0;
@@ -272,6 +293,7 @@ void CoreDrumachineAudioProcessor::getStateInformation(juce::MemoryBlock& destDa
         state.setProperty("modRate" + juce::String(i), modRates[index].load(), nullptr);
         state.setProperty("modDepth" + juce::String(i), modDepths[index].load(), nullptr);
         state.setProperty("modDestination" + juce::String(i), modDestinations[index].load(), nullptr);
+        state.setProperty("modShape" + juce::String(i), modShapes[index].load(), nullptr);
     }
     for (int lane = 0; lane < laneCount; ++lane) {
         state.setProperty("laneLength" + juce::String(lane), getLaneLength(lane), nullptr);
@@ -316,6 +338,7 @@ void CoreDrumachineAudioProcessor::setStateInformation(const void* data, int siz
                 modRates[index].store(juce::jlimit(0.05f, 20.0f, static_cast<float>(state.getProperty("modRate" + juce::String(i), 2.0))));
                 modDepths[index].store(juce::jlimit(0.0f, 1.0f, static_cast<float>(state.getProperty("modDepth" + juce::String(i), 0.0))));
                 modDestinations[index].store(juce::jlimit(0, 2, static_cast<int>(state.getProperty("modDestination" + juce::String(i), 0))));
+                modShapes[index].store(juce::jlimit(0, 5, static_cast<int>(state.getProperty("modShape" + juce::String(i), 0))));
                 if (samplePaths[index].isNotEmpty()) {
                     const juce::File sampleFile(samplePaths[index]);
                     if (sampleFile.existsAsFile())
